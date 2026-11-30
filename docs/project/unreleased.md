@@ -1,4 +1,8 @@
 # Unreleased changes
+- Tool-call images now follow the call that produced them, before later work
+  and the answer, instead of collecting at the end of the turn. Per-call strips
+  remain visible with process details folded and keep the existing image viewer.
+
 - The built-in employee sidebar group is removed, including rows from existing
   profiles. Employee sessions, task history, memories and plugin APIs are kept.
 

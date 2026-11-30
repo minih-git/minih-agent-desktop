@@ -19,6 +19,7 @@ import { slotSsr } from "./helpers/slot-ssr.mjs";
 const here = dirname(fileURLToPath(import.meta.url));
 register(pathToFileURL(join(here, "helpers/ts-import-hooks.mjs")));
 const { turnToolImages } = await import("../src/features/chat/transcript/turn-tool-images.ts");
+const { segmentTurnImages, imageSegmentActivePart } = await import("../src/features/chat/transcript/turn-image-segments.ts");
 
 const image = { type: "image", data: "cG5n", mimeType: "image/png" };
 const message = (toolResult, toolName = "Read") => ({ toolName, toolResult });
@@ -207,5 +208,40 @@ test("the strip's classes exist and keep the row horizontal and scrollable", () 
   assert.match(rule(".tool-image-strip-item img"), /object-fit: cover/);
   for (const name of ["tool-images", "tool-image-strip", "tool-image-strip-item", "tool-image-strip-placeholder"]) {
     assert.match(css, new RegExp(`\\.${name}[ ,{]`), `${name} is painted by the stylesheet`);
+  }
+});
+
+test("image segments split mixed activity at each producing call without changing message order", () => {
+  const tool = (id, result, toolName = "Read") => ({ kind: "tool", message: { id, toolName, toolResult: result, createdAt: id } });
+  const items = [tool("text", { stdout: "done" }), tool("first", { images: [image] }),
+    tool("second", { content: [image] }), tool("last", { stdout: "done" })];
+  const activity = { kind: "activity", items, endedAt: "end" };
+  const narration = { kind: "message", message: { id: "narration", content: "Continue" } };
+  const source = [activity, narration];
+  const saved = JSON.stringify(source);
+  const segments = segmentTurnImages(source);
+  assert.deepEqual(segments.map((segment) => segment.imageMessage?.id), ["first", "second", undefined]);
+  assert.deepEqual(segments.flatMap((segment) => segment.parts.flatMap((part) =>
+    part.kind === "activity" ? part.items.map((item) => item.message.id) : [part.message.id])),
+  ["text", "first", "second", "last", "narration"]);
+  assert.deepEqual(segments.map((segment) => imageSegmentActivePart(segment, activity)?.items.at(-1)?.message.id),
+    [undefined, undefined, "last"], "only the chunk owning the live activity tail is active");
+  assert.equal(imageSegmentActivePart(segments[2], narration), narration);
+  assert.equal(imageSegmentActivePart(segments[0]), undefined);
+  assert.equal(JSON.stringify(source), saved, "render projection must not mutate persisted messages");
+  assert.deepEqual(segmentTurnImages(JSON.parse(saved)), segments);
+});
+
+test("plain parts retain identity and generating calls keep their gallery position even on errors", () => {
+  const plain = { kind: "activity", items: [{ kind: "tool", message: { id: "plain", toolName: "Bash", toolResult: { stdout: "done" } } }] };
+  assert.equal(segmentTurnImages([plain])[0].parts[0], plain);
+  assert.deepEqual(segmentTurnImages([]), []);
+  for (const toolResult of [undefined, { kind: "image-generation-error", errorCode: "IMAGE_NOT_CONFIGURED" },
+    { kind: "generated-images", results: [{ status: "succeeded", path: "/scratch/generated.png" }] }]) {
+    const generated = { kind: "activity", items: [{ kind: "tool", message: { id: "generated", toolName: "GenerateImages", toolResult } }] };
+    const segments = segmentTurnImages([generated, plain]);
+    assert.equal(segments[0].parts[0], generated);
+    assert.equal(segments[0].imageMessage, generated.items[0].message);
+    assert.equal(segments[1].parts[0], plain);
   }
 });

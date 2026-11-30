@@ -143,14 +143,16 @@ references. Mirrored content/details images are deduplicated in first-seen
 order. Arbitrary text is not scanned for image paths; remote URLs are not
 fetched by this projection.
 
-Tool images are context, not an answer, so they are not a card each: all
-non-generating tool images of one assistant turn — Read, screenshots, MCP and
-plugin results alike — merge into one horizontal row of small tiles of a
-single size (96×80, `object-fit: cover`, shared radius token), in reading
-order, with one strip per turn. A generated batch keeps the large per-call
-gallery described above; only non-`GenerateImages` results are tiled. Each
-tile is a focusable button labelled with the localized `chat.toolImages` name
-and its position, and the row itself is a labelled group. A row wider than the
+Tool images are context, not an answer: each non-generating tool call — Read,
+screenshots, MCP and plugin results alike — owns one horizontal row of small
+tiles of a single size (96×80, `object-fit: cover`, shared radius token).
+The row follows its call's chronological process chunk, outside folded details,
+before later tool calls, progress text and the final answer. Calls never merge
+their images at the turn tail. This applies to every transcript density, live
+updates and restored history. Generated batches keep the large per-call gallery
+at the same chronological position. Each tile is a focusable button labelled
+with the localized `chat.toolImages` name and its position within the call,
+and the row itself is a labelled group. A row wider than the
 transcript scrolls sideways: wheel and trackpad scrolling work as usual, and a
 pointer press that travels past a 4px threshold scrolls the row while the
 click the browser pairs with that gesture is dropped, so a drag never opens a
@@ -170,7 +172,7 @@ Existing persisted structured results restore the same strips after reload;
 no new storage, protocol, permission or model-context format is introduced.
 
 Validation: `apps/desktop/test/chat-tool-images.test.mjs` covers projection,
-per-turn merging, field order and keys, deduplication, unsafe input,
+per-call segmentation, chronological order and live-tail identity, field order and keys, deduplication, unsafe input,
 saved-record parity, the drag threshold and click suppression, the rendered
 strip (tiles, labels, placeholder) and its stylesheet rules. The
 `tool-images.tsx` probe in `node scripts/e2e-tool-images.mjs` exercises
