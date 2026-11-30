@@ -2,6 +2,18 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const enEntries: ChangelogEntry[] = [
   {
+    version: "1.13.0",
+    date: "2026-11-30",
+    highlights: [
+      "A plugin page can now take you straight to a task's conversation: click the card in the plugin's own panel, view or floating widget, and the project and conversation switch as if you had picked them in the sidebar. Only conversations that some task actually owns open this way, so a page cannot use it to point at an unrelated one.",
+      "A plugin page can also open its own view: a sidebar view opens as its full page and a work-panel view opens as a tab. Only views the plugin declares in its own manifest can be opened this way.",
+      "The task summaries a plugin reads now say when the stage last changed, which questions are waiting for your answer and their options, the code for why a task is blocked, and a short summary of what was delivered. A plugin holding task read access is also told about every task's stage change as it happens instead of having to poll. The conversation itself — prompts, messages, reports — is still never handed to a plugin.",
+      "A plugin can archive the tasks it created once they have finished, failed, or been stopped by you. A task that is still running, or one another plugin created, is refused.",
+      "A plugin's manifest can now ask for a larger task quota than the default ten open tasks and twenty new ones an hour; the app caps a request at fifty and one hundred, and the update or local-install confirmation lists the limits that will actually apply.",
+      "These are the host capabilities the Super Agent scheduling board plugin is being built on; that plugin is still in development and not yet in the marketplace.",
+    ],
+  },
+  {
     version: "1.12.1",
     date: "2026-11-28",
     highlights: [
