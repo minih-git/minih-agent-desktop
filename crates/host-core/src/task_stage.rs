@@ -42,9 +42,11 @@ pub struct TaskWaiting {
 /// asking nine questions at once is confusing the person, so the newest eight
 /// are the ones kept.
 pub const MAX_WAITING_REQUESTS: usize = 8;
-const MAX_WAITING_QUESTION_CHARS: usize = 500;
-const MAX_WAITING_OPTIONS: usize = 4;
-const MAX_WAITING_OPTION_CHARS: usize = 160;
+// The task ledger's plugin projection reuses these bounds, so they are crate
+// visibility rather than private: one bound describes one stored shape.
+pub(crate) const MAX_WAITING_QUESTION_CHARS: usize = 500;
+pub(crate) const MAX_WAITING_OPTIONS: usize = 4;
+pub(crate) const MAX_WAITING_OPTION_CHARS: usize = 160;
 pub(crate) const MAX_BLOCKER_FIELD_CHARS: usize = 600;
 
 /// The blocker a person's own stop leaves behind. A reason, not an explanation:
@@ -754,7 +756,7 @@ pub struct TaskResult {
     pub reported_at: String,
 }
 
-const MAX_RESULT_SUMMARY_CHARS: usize = 1_200;
+pub(crate) const MAX_RESULT_SUMMARY_CHARS: usize = 1_200;
 const MAX_ACCEPTANCE_ITEMS: usize = 12;
 const MAX_ACCEPTANCE_CRITERION_CHARS: usize = 240;
 const MAX_ACCEPTANCE_NOTE_CHARS: usize = 300;

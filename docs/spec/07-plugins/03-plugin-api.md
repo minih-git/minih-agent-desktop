@@ -1771,6 +1771,20 @@ Semantics:
   `level` is not supported: schema v43 has no level column, and this API was
   not released with that field. The host rate limit is specified in §8.3 of
   [04-plugin-security.md](04-plugin-security.md).
+- **What the redacted row carries.** Every `roster`, `list` and `get` answer is
+  a host projection: no prompt, no transcript, no report, no mandate. Eight
+  fields are the card's, and each is bounded host-side. `stageChangedAt` is when
+  the stage last moved (a row from a build without the column reads as its
+  creation). `waiting` is the open questions — `{ question, options }` only,
+  at most 8 entries, 500 characters and 4 options each, re-bounded on read
+  because a row written before those bounds existed still has to fit; a
+  permission request names a tool and a reason, which is the conversation's
+  business, so it is not reshaped into a question. `blocker` is a code —
+  `stopped`, `delivery`, `error`, or `blocked` when the employee reported the
+  trouble in its own words — never that prose. `result` is
+  `{ summary }` at most 1,200 characters, present only at `person/accept`, which
+  is the stage a delivery is settled into; a new turn clears it, and accepting or
+  archiving keeps the stage.
 - **Tasks are scoped twice.** `tasks.read` provides sanitized `roster` and
   `list` projections without prompts, conversations or credentials. `get`,
   `create`, `send` and `stop` require `tasks.manage`; `get`, `send` and `stop`
@@ -1787,9 +1801,16 @@ Semantics:
   include overwriting and clearing content; deletion through commands or external
   tools and external operations require individual approval. `tasks.stop` uses
   the same stop path as the user's stop button.
+  A `tasks:changed` event carries `{ taskId, stage, stageChangedAt }` and nothing
+  else. It reaches two kinds of recipient: the plugin that created the task,
+  whatever else it holds (the surface `tasks.manage` always had), and every
+  loaded plugin holding `tasks.read`, for **every** task — that list is what its
+  read capability already answers, and the event makes it live instead of
+  polled. Both are handed the same three facts; no title, question or transcript
+  travels with them. An unloaded plugin is not a recipient, and a disabled one
+  holds no grant.
   Each plugin may hold ten unarchived tasks and create twenty per rolling hour,
-  in addition to the employee's limit. A `tasks:changed` event carries only
-  `{ taskId, stage }` to the creating plugin. The host writes one localized
+  in addition to the employee's limit. The host writes one localized
   inbox announcement per task without using `notify.center` quota. Its session
   target is host-owned and checked against the task ledger; ordinary plugin
   notifications cannot provide session links. Uninstall leaves tasks intact but

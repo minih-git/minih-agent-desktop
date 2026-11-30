@@ -38,6 +38,7 @@ import {
 import { PersistenceOutbox } from "./persistence-outbox";
 import { Logger } from "./logger";
 import { describeError, installMainProcessErrorHandlers } from "./main-process-errors";
+import { createPluginTaskStageEvents } from "./plugin-task-stage-events";
 import {
   ModelsDevCatalog,
   catalogModelConfigFor,
@@ -750,22 +751,18 @@ let emitAgentEvent: (envelope: AgentEventEnvelope) => void = () => undefined;
 
 // The one writer of the task channel (ADR bot-sessions-and-steward §7): the
 // employee IPC handlers announce what they create or archive, and the delivery
-// service announces the stages a settle, failure or cancellation moved.
+// service announces the stages a settle, failure or cancellation moved. One
+// stage change reaches the plugin that created the task and every loaded plugin
+// holding `tasks.read`; the fan-out lives beside the ledger answer it needs.
 const taskChanges = createTaskChangeAnnouncer({
   sendToRenderer,
   getHost,
   log: (message, data) => logger.app("runtime", "warn", message, { data }),
-  onStageChanged: ({ id, stage }) => {
-    const host = getHost();
-    if (!host) return;
-    void host.call<{ pluginId: string | null }>("pluginTasks.owner", { taskId: id })
-      .then(({ pluginId }) => {
-        if (pluginId && getHost() === host) plugins.deliverTaskChanged(pluginId, { taskId: id, stage });
-      })
-      .catch((error: unknown) => logger.app("plugin", "warn", "plugin task event could not be routed", {
-        data: { taskId: id, error: String(error) },
-      }));
-  },
+  onStageChanged: createPluginTaskStageEvents({
+    getHost,
+    plugins,
+    log: (message, data) => logger.app("plugin", "warn", message, { data }),
+  }),
 });
 // The waiting channel reports through the same announcer: a question opening or
 // closing is task news even when the stage did not move (slice 4a).

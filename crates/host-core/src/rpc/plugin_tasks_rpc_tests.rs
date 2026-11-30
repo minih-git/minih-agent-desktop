@@ -498,10 +498,13 @@ async fn owner_answers_for_any_task() {
     let owner = employee(&state, "Router 后端", "accept-edits").await;
     let task_id = seed_task(&state, "acme.ci", &owner).await;
 
-    assert_eq!(
-        ok(&state, "pluginTasks.owner", json!({ "taskId": task_id })).await,
-        json!({ "pluginId": "acme.ci" })
-    );
+    // The same answer carries the task's stage: Main decides who hears about a
+    // stage change and what the event says with one call, not two reads.
+    let owned = ok(&state, "pluginTasks.owner", json!({ "taskId": task_id })).await;
+    assert_eq!(owned["pluginId"], json!("acme.ci"));
+    assert_eq!(owned["taskId"], json!(task_id));
+    assert_eq!(owned["stage"], json!("queued"));
+    assert!(owned["stageChangedAt"].is_i64());
 
     let person_task = {
         let st = state.lock().await;
@@ -518,15 +521,14 @@ async fn owner_answers_for_any_task() {
             .unwrap()
             .to_string()
     };
-    assert_eq!(
-        ok(
-            &state,
-            "pluginTasks.owner",
-            json!({ "taskId": person_task })
-        )
-        .await,
-        json!({ "pluginId": null })
-    );
+    let unowned = ok(
+        &state,
+        "pluginTasks.owner",
+        json!({ "taskId": person_task }),
+    )
+    .await;
+    assert_eq!(unowned["pluginId"], json!(null));
+    assert_eq!(unowned["stage"], json!("queued"));
 
     let unknown = call(
         &state,
@@ -671,6 +673,26 @@ async fn an_unknown_method_is_refused() {
         .unwrap();
     assert_eq!(error.code, -32601);
     assert_eq!(error_code(&error), "METHOD_NOT_FOUND");
+}
+
+/// The RPC answer — not only the data layer — carries the stage facts a card
+/// draws, and a task that has just been created has no question, blocker or
+/// delivery summary to report.
+#[tokio::test]
+async fn the_ledger_answers_with_the_stage_facts_every_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = open_at(dir.path());
+    install(&state, dir.path(), "acme.ci", &["tasks.read"], None).await;
+    let owner = employee(&state, "Router 后端", "accept-edits").await;
+    seed_task(&state, "acme.ci", &owner).await;
+
+    let ledger = ok(&state, "pluginTasks.list", json!({ "pluginId": "acme.ci" })).await;
+    let row = &ledger["tasks"][0];
+    assert_eq!(row["stage"], json!("queued"));
+    assert!(row["stageChangedAt"].is_i64(), "the stage has no clock");
+    assert_eq!(row["waiting"], json!([]));
+    assert_eq!(row["blocker"], json!(null));
+    assert_eq!(row["result"], json!(null));
 }
 
 /// A refusal, with the method named when the call unexpectedly succeeded.

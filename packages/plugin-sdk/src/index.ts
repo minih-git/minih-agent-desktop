@@ -1461,15 +1461,22 @@ export type PluginThemeSummary = {
 
 /**
  * One redacted row of `pi.tasks.list` / `pi.tasks.get`. The host projects it
- * from the task ledger: no prompt, no transcript, no question, no progress and
- * no report, so a plugin can render a workbench without ever holding the
- * conversation the task runs.
+ * from the task ledger: no prompt, no transcript, no progress and no report, so
+ * a plugin can render a workbench without ever holding the conversation the
+ * task runs.
+ *
+ * Three fields beyond the stage are the card's, not the conversation's: the
+ * questions the task waits on, a blocker's code, and — at the review stage —
+ * one line about what was delivered. Each is bounded host-side and carries none
+ * of the employee's own prose about what it tried.
  */
 export type PluginTaskSummary = {
   taskId: string;
   title: string;
   /** Host stage vocabulary (`queued`, `working`, `person/answer`, …). */
   stage: string;
+  /** When the stage last moved. A stage that never moved reads as creation. */
+  stageChangedAt: number;
   origin: "steward" | "direct";
   /** The plugin that created the task, or null for one a person started. */
   pluginId: string | null;
@@ -1480,6 +1487,29 @@ export type PluginTaskSummary = {
   projectId: number | null;
   createdAt: number;
   archivedAt: number | null;
+  /**
+   * The questions the task is blocked on right now, newest last: at most 8
+   * entries, 500 characters and 4 options each. Only a question is here — a
+   * permission request names a tool, which is the conversation's business.
+   */
+  waiting: PluginTaskWaiting[];
+  /**
+   * Why the task is stuck, as a code: `stopped`, `delivery`, `error`, or
+   * `blocked` when the employee reported the trouble in its own words. `null`
+   * when the task is not blocked.
+   */
+  blocker: { reason: string } | null;
+  /**
+   * What the employee delivered, at the review stage only: one summary of at
+   * most 1,200 characters. `null` before the work reached `person/accept`.
+   */
+  result: { summary: string } | null;
+};
+
+/** One open question on a task: what was asked, and the answers offered. */
+export type PluginTaskWaiting = {
+  question: string;
+  options: string[];
 };
 
 /**
@@ -1565,16 +1595,25 @@ export type PluginTaskSendInput = {
 };
 
 /**
- * `tasks:changed` host event: a task this plugin created moved stage.
+ * `tasks:changed` host event: a task moved stage.
  *
- * The recipient is resolved from the host's task ledger, not from what this
- * process remembers of its own run, so a plugin keeps receiving its tasks'
- * stage changes after the app restarts. Delivered only to the owning plugin,
- * and only while it is loaded.
+ * Two kinds of recipient, and only two. The plugin that created the task hears
+ * about it whatever else it holds — that is the surface `tasks.manage` always
+ * had. A loaded plugin holding `tasks.read` hears about **every** task's stage,
+ * because that is what the task list it may already read is for; the event adds
+ * timeliness, not content. Nothing about the conversation travels: the payload
+ * is the id, the stage and when that stage began.
+ *
+ * The recipients are resolved from the host's task ledger, not from what this
+ * process remembers of its own run, so a plugin keeps receiving stage changes
+ * for tasks created before the app restarted. An unloaded plugin has no
+ * recipient, and a frame for a process that no longer exists is dropped.
  */
 export type PluginTaskChangedEvent = {
   taskId: string;
   stage: string;
+  /** When this stage began, so a card can order its own refreshes. */
+  stageChangedAt: number;
 };
 /**
  * `pi.ui.openSession` input: the conversation to jump to.

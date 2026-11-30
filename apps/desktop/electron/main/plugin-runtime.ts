@@ -315,6 +315,20 @@ export type PluginPanelBridgeContext = {
   droppedPath?: string;
 };
 
+/**
+ * What one stage change says about a task, before it is fanned out.
+ *
+ * `ownerPluginId` is the host's ledger answer: the plugin that created the task,
+ * or null for one a person started. The rest is the whole payload a plugin
+ * receives — no title, no question, no transcript.
+ */
+export type PluginTaskStageFacts = {
+  taskId: string;
+  stage: string;
+  stageChangedAt: number;
+  ownerPluginId: string | null;
+};
+
 /** Transport to one plugin host process (ADR 0008). */
 export type PluginProcessHandle = {
   postMessage: (message: unknown) => void;
@@ -4058,27 +4072,49 @@ export class PluginRuntime {
   }
 
   /**
-   * Forward one stage change to the plugin that owns the task.
+   * Announce one stage change to every plugin that should hear it.
    *
-   * `pluginId` is the host's own answer: the caller resolves the owner from the
-   * task ledger (`pluginTasks.owner`) — the same row a restart still holds — and
-   * passes it here, so a task created before this process started reaches the
-   * plugin that created it. Nothing in this process remembers task ownership: a
-   * map filled by `create` would answer for the tasks this run happens to
-   * create and stay silent for every task that outlived it.
+   * Two recipients, and no others. The plugin that created the task hears about
+   * it whatever else it holds — the surface `tasks.manage` always had. A loaded
+   * plugin holding `tasks.read` hears about **every** task's stage, because it
+   * may already list them all; the event makes that list live instead of polled,
+   * and it carries no content the ledger did not already answer with.
+   *
+   * The owner is the host's own answer, resolved from the task ledger
+   * (`pluginTasks.owner`) — the same row a restart still holds — so a task
+   * created before this process started reaches the plugin that created it.
+   * Nothing in this process remembers task ownership: a map filled by `create`
+   * would answer for the tasks this run happens to create and stay silent for
+   * every task that outlived it.
    *
    * An unloaded plugin has no recipient, and a frame for a process that no
    * longer exists is dropped rather than queued.
    */
-  deliverTaskChanged(pluginId: string, event: PluginTaskChangedEvent): void {
-    if (!pluginId) return;
+  deliverTaskChanged(facts: PluginTaskStageFacts): void {
+    const recipients = new Set<string>();
+    if (facts.ownerPluginId) recipients.add(facts.ownerPluginId);
+    // The permission is the installed grant, not the manifest's wish: a plugin
+    // whose `tasks.read` the person refused hears only about its own tasks.
+    for (const [pluginId, loaded] of this.loaded) {
+      if (loaded.permissions.has("tasks.read")) recipients.add(pluginId);
+    }
+    const event: PluginTaskChangedEvent = {
+      taskId: facts.taskId,
+      stage: facts.stage,
+      stageChangedAt: facts.stageChangedAt,
+    };
+    for (const pluginId of recipients) this.postTaskChanged(pluginId, event);
+  }
+
+  /** One `tasks:changed` frame, for one recipient that exists right now. */
+  private postTaskChanged(pluginId: string, event: PluginTaskChangedEvent): void {
     const loaded = this.loaded.get(pluginId);
     if (!loaded?.child || loaded.disposing) return;
     try {
       loaded.child.postMessage({
         t: "event",
         event: "tasks:changed",
-        args: [{ taskId: event.taskId, stage: event.stage }],
+        args: [event],
       });
     } catch (error) {
       this.services.audit?.({

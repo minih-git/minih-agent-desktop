@@ -464,11 +464,13 @@ fn a_task_belongs_to_the_plugin_that_created_it_and_to_nobody_else() {
         .unwrap_err()
         .to_string()
         .starts_with("NOT_FOUND:"));
-    assert_eq!(owner_of(&db, person_id), json!({ "pluginId": null }));
-    assert_eq!(
-        owner_of(&db, &mine.task.id),
-        json!({ "pluginId": "acme.ci" })
-    );
+    // The owner call also says where the task stands: one answer decides both
+    // who hears about a stage change and what the event says.
+    let person_owner = owner_of(&db, person_id);
+    assert_eq!(person_owner["pluginId"], json!(null));
+    assert_eq!(person_owner["stage"], json!("queued"));
+    assert!(person_owner["stageChangedAt"].is_i64());
+    assert_eq!(owner_of(&db, &mine.task.id)["pluginId"], json!("acme.ci"));
     assert!(crate::plugin_tasks::owner(&db, "no-such-task")
         .unwrap_err()
         .to_string()
@@ -606,15 +608,19 @@ fn the_ledger_is_redacted_and_pages_by_cursor() {
         keys,
         [
             "archivedAt",
+            "blocker",
             "createdAt",
             "employeeId",
             "origin",
             "pluginId",
             "projectId",
+            "result",
             "sessionId",
             "stage",
+            "stageChangedAt",
             "taskId",
             "title",
+            "waiting",
         ],
         "the row is the declared summary and nothing else"
     );
@@ -806,3 +812,7 @@ fn task_notification_links_require_matching_owner_and_session() {
     assert!(altered.dedupe_key.is_none());
     assert!(altered.link_json.is_none());
 }
+
+/// The stage facts one workbench card draws, at each stage of a task.
+#[path = "plugin_tasks_tests_stage_facts.rs"]
+mod stage_facts;

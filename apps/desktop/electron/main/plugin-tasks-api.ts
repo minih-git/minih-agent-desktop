@@ -56,10 +56,12 @@ export const PLUGIN_TASK_API_METHODS: readonly PluginTaskApiMethod[] = [
  * projects `create` down to the two ids a plugin may hold.
  *
  * `owner` is not a `pi.tasks.*` method: it is the host's ledger answer to
- * "which plugin created this task" (`pluginTasks.owner`), and it is how a stage
- * event finds its recipient. Routing must not be remembered in this process:
- * a map filled by `create` answers only for the tasks this run happened to
- * create, so every task that outlived a restart would go silent.
+ * "which plugin created this task, and where does it stand" (`pluginTasks
+ * .owner`), and it is how one stage change finds both its recipients and its
+ * payload. Routing must not be remembered in this process: a map filled by
+ * `create` answers only for the tasks this run happened to create, so every task
+ * that outlived a restart would go silent. `NOT_FOUND` means no row exists, so
+ * nothing is announced.
  */
 export type PluginTaskService = {
   call: (
@@ -68,7 +70,7 @@ export type PluginTaskService = {
     input: unknown,
     manifestMaxPermission: PluginTaskPermissionMode,
   ) => Promise<unknown>;
-  owner?: (taskId: string) => Promise<string | null>;
+  owner?: (taskId: string) => Promise<PluginTaskOwnerAnswer | null>;
   /**
    * Which task owns a conversation, resolved over the ledger and the caller's
    * `tasks.read`. `NOT_FOUND` when no task owns it — `ui.openSession` needs to
@@ -76,6 +78,14 @@ export type PluginTaskService = {
    * recognized.
    */
   sessionTask?: (pluginId: string, sessionId: string) => Promise<string>;
+};
+
+/** `pluginTasks.owner`: the creator (or null) and the stage facts of one task. */
+export type PluginTaskOwnerAnswer = {
+  taskId: string;
+  pluginId: string | null;
+  stage: string;
+  stageChangedAt: number;
 };
 
 export type PluginTasksHostService = {

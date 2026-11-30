@@ -108,7 +108,20 @@ function createTaskHost(options = {}) {
       calls.push({ pluginId, method, input, manifestMaxPermission });
       return answers[method](input);
     },
-    owner: async (taskId) => owners.get(taskId) ?? null,
+    // The host's answer to `pluginTasks.owner`: who created the task and where
+    // it stands. A task with no row is `NOT_FOUND`, exactly like the real
+    // method, so the caller cannot announce a change nobody has.
+    owner: async (taskId) => {
+      if (!owners.has(taskId)) {
+        throw Object.assign(new Error("NOT_FOUND: task"), { code: "NOT_FOUND" });
+      }
+      return {
+        taskId,
+        pluginId: owners.get(taskId),
+        stage: "queued",
+        stageChangedAt: 1_796_000_000_000,
+      };
+    },
   };
   return { service, calls, owners };
 }
@@ -506,31 +519,48 @@ test("tasks:changed follows the host ledger, not what this run created", async (
   await runtime.loadFromPath(dir, ["tasks.read", "tasks.manage"]);
   await runtime.loadFromPath(other, ["tasks.read"]);
 
-  // What the main process does: ask the host who owns the task, then deliver.
+  // What the main process does: ask the ledger who owns the task and where it
+  // stands, then hand the three facts to the one fan-out.
+  const read = (file) =>
+    readFileSync(file, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
   async function deliver(taskId, stage) {
     const owner = await taskHost.service.owner(taskId);
-    if (owner) runtime.deliverTaskChanged(owner, { taskId, stage });
+    runtime.deliverTaskChanged({
+      taskId,
+      stage,
+      stageChangedAt: owner.stageChangedAt,
+      ownerPluginId: owner.pluginId,
+    });
   }
 
   await deliver("t-legacy", "working");
   await settle();
-  assert.deepEqual(JSON.parse(readFileSync(events, "utf8").trim().split("\n")[0]), {
-    taskId: "t-legacy",
-    stage: "working",
-  });
+  const first = { taskId: "t-legacy", stage: "working", stageChangedAt: 1_796_000_000_000 };
+  // The creator hears about its own task once: it is also a reader, and a second
+  // frame for one change would be a second refresh.
+  assert.deepEqual(read(events), [first]);
+  // Another plugin that may read the task list hears the same change.
+  assert.deepEqual(read(join(sandbox, "bystander.events")), [first]);
 
-  // A person's own task has no plugin owner, and a task nobody created has no
-  // row at all: neither may fan out to a plugin that did not start it.
-  await deliver("t-personal", "working");
-  await deliver("t-unknown", "working");
-  // Naming one plugin delivers to that plugin only, never to every listener.
-  runtime.deliverTaskChanged("probe.tasks.bystander", { taskId: "t-legacy", stage: "working" });
+  // A task the person started has no plugin owner, and both readers still hear
+  // it: the ledger is the list they are allowed to read.
+  await deliver("t-personal", "person/accept");
   await settle();
+  const personal = {
+    taskId: "t-personal",
+    stage: "person/accept",
+    stageChangedAt: 1_796_000_000_000,
+  };
+  assert.deepEqual(read(events), [first, personal]);
+  assert.deepEqual(read(join(sandbox, "bystander.events")), [first, personal]);
 
-  assert.deepEqual(readFileSync(events, "utf8").trim().split("\n"), [
-    JSON.stringify({ taskId: "t-legacy", stage: "working" }),
-  ]);
-  assert.deepEqual(readFileSync(join(sandbox, "bystander.events"), "utf8").trim().split("\n"), [
-    JSON.stringify({ taskId: "t-legacy", stage: "working" }),
-  ]);
+  // A task nobody has has no row to read: the lookup refuses, and nothing is
+  // announced for it.
+  await assert.rejects(() => deliver("t-unknown", "working"), (error) => error.code === "NOT_FOUND");
+  await settle();
+  assert.deepEqual(read(events), [first, personal]);
+  assert.deepEqual(read(join(sandbox, "bystander.events")), [first, personal]);
 });
