@@ -66,11 +66,11 @@ use std::sync::Arc;
 
 use tokio::sync::Mutex;
 
+use super::worktree_rpc::to_rpc;
 use super::{json, rpc_err, AppState, JsonRpcError, Value};
 use crate::plugin_tasks::{self, Grant};
 use crate::plugins::PluginSummary;
 use crate::session_worktrees::git::GitRunner;
-use super::worktree_rpc::to_rpc;
 use crate::task_workspace;
 
 #[cfg(test)]
@@ -367,10 +367,7 @@ fn declared_tasks(plugin: &PluginSummary) -> Result<DeclaredTasks, JsonRpcError>
             "INTERNAL",
         ));
     }
-    let Some(manage) = manifest
-        .get("tasks")
-        .and_then(|tasks| tasks.get("manage"))
-    else {
+    let Some(manage) = manifest.get("tasks").and_then(|tasks| tasks.get("manage")) else {
         return Ok(declared);
     };
     declared.max_permission = manage

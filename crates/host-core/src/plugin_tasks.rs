@@ -58,9 +58,9 @@ mod roster;
 
 // The tests read `ArchiveStep` to tell the two endings apart; the binary only
 // calls the two functions.
+pub use archive::archive;
 #[allow(unused_imports)]
 pub(crate) use archive::{archivable, ArchiveStep};
-pub use archive::archive;
 pub use ledger::{get, list, owner, session_task, LedgerQuery};
 pub use roster::{employee, roster, Employee};
 

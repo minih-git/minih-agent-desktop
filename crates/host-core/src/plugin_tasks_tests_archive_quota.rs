@@ -46,9 +46,8 @@ fn a_task_may_end_at_the_review_stage_a_failure_or_the_persons_own_stop() {
     ] {
         let created = staged(&db, "acme.bot", &owner, stage);
         assert_eq!(
-            archivable(&db, "acme.bot", &created.task.id).unwrap_or_else(|error| {
-                panic!("{stage} should be archivable: {error}")
-            }),
+            archivable(&db, "acme.bot", &created.task.id)
+                .unwrap_or_else(|error| { panic!("{stage} should be archivable: {error}") }),
             expected,
             "{stage}"
         );
@@ -76,7 +75,10 @@ fn work_that_is_still_running_is_not_the_plugins_to_throw_away() {
     .unwrap();
     for (label, task_id) in [
         ("person/answer", queued.task.id.as_str()),
-        ("queued", task(&db, "acme.bot", &owner, "Untouched").task.id.as_str()),
+        (
+            "queued",
+            task(&db, "acme.bot", &owner, "Untouched").task.id.as_str(),
+        ),
         (
             "delivery-blocked",
             staged(&db, "acme.bot", &owner, "delivery-blocked")
@@ -85,7 +87,9 @@ fn work_that_is_still_running_is_not_the_plugins_to_throw_away() {
                 .as_str(),
         ),
     ] {
-        let error = archivable(&db, "acme.bot", task_id).unwrap_err().to_string();
+        let error = archivable(&db, "acme.bot", task_id)
+            .unwrap_err()
+            .to_string();
         assert!(
             error.starts_with("INVALID_STATE:"),
             "{label} answered {error}"
@@ -140,10 +144,7 @@ fn a_declared_quota_is_bounded_by_the_host_ceiling() {
         Grant::with_limits("acme.bot", None, open, hourly).unwrap()
     };
     assert_eq!(grant(None, None).max_open_tasks, MAX_OPEN_TASKS_PER_PLUGIN);
-    assert_eq!(
-        grant(None, None).max_creates_per_hour,
-        HOURLY_CREATE_LIMIT
-    );
+    assert_eq!(grant(None, None).max_creates_per_hour, HOURLY_CREATE_LIMIT);
     assert_eq!(grant(Some(25), Some(40)).max_open_tasks, 25);
     assert_eq!(grant(Some(25), Some(40)).max_creates_per_hour, 40);
     assert_eq!(
@@ -155,7 +156,10 @@ fn a_declared_quota_is_bounded_by_the_host_ceiling() {
         HOURLY_CREATE_CEILING
     );
     // Zero and negatives read as "not declared", not as "no tasks at all".
-    assert_eq!(grant(Some(0), Some(-4)).max_open_tasks, MAX_OPEN_TASKS_PER_PLUGIN);
+    assert_eq!(
+        grant(Some(0), Some(-4)).max_open_tasks,
+        MAX_OPEN_TASKS_PER_PLUGIN
+    );
 }
 
 /// The declared quota is what `create` measures against, so a plugin that asked
