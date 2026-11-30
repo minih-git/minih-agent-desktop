@@ -1435,7 +1435,8 @@ pi.events.off(event, handler)
   不论来自设置页还是宿主对话框。插件读不到值，所以这个事件就是它重新读取
   `credentials.list` 的信号
 - `appearance:changed` —— 载荷是 `PluginAppearance`，在应用配色或语言变化时发送，
-  因此插件进程可以像打开的面板一样实时重标文案（ADR 0280）。
+  因此插件进程可以像打开的面板一样实时重标文案（ADR 0280）。偏好为 `system`，或
+  `plugin:` 主题已不再注册时，操作系统切换日间/夜间也会发送，载荷带上新的 `base`。
 - `session:modelChanged` — `{ sessionId, modelKey, thinkingLevel }`，在成功的
   `session.configure` 改变 provider、模型或 thinking level 之后发送
 - `session:turnEnded` —— 载荷为
@@ -1510,7 +1511,8 @@ window.pluginBridge.on(event, handler)
 事件发给独立面板窗口和停靠的工作面板视图。今天已投递的事件：
 
 - `appearance:changed` —— 载荷是上面的 `PluginAppearance`，在应用的配色或
-  语言发生变化时发送，因此面板可以实时重新着色和重新标注文案。
+  语言发生变化时发送，因此面板可以实时重新着色和重新标注文案。偏好为 `system`，
+  或 `plugin:` 主题已不再注册时，操作系统切换日间/夜间也会发送，`base` 为重新解析的结果。
 - `workspace:changed` —— 载荷是 `workspace.get()` 的对象或 `null`，在打开的项目变化时发送：
   主文件夹的 `path` 与 `name`，以及在该文件夹属于某个项目组时的 `projectId` 与 `roots`（ADR 0263）。
 - `view:open`（仅限停靠的工作面板视图；独立 `ui.panel` 窗口不会收到）——载荷为
