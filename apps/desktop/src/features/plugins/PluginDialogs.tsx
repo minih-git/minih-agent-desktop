@@ -85,6 +85,7 @@ export function PluginDialogs({
                 t={t}
                 permissions={pendingReview.permissions}
                 newPermissions={pendingReview.addedPermissions}
+                taskLimits={pendingReview.taskLimits}
               />
             </div>
 
@@ -279,10 +280,13 @@ function PermissionGroups({
   t,
   permissions,
   newPermissions,
+  taskLimits,
 }: {
   t: PluginsPageModel["t"];
   permissions: string[];
   newPermissions: string[];
+  /** The quotas the manifest declared, when the review could read it. */
+  taskLimits?: { maxOpenTasks: number; maxCreatesPerHour: number };
 }) {
   if (!permissions.length) {
     return <p className="plugins-modal-lede">{t("plugins.noPermissions")}</p>;
@@ -328,7 +332,17 @@ function PermissionGroups({
         );
       })}
       {permissions.includes("tasks.manage") ? (
-        <p className="plugins-modal-lede">{t("plugins.taskPermissionCeiling")}</p>
+        <>
+          <p className="plugins-modal-lede">{t("plugins.taskPermissionCeiling")}</p>
+          {taskLimits ? (
+            <p className="plugins-modal-lede" data-task-quotas="">
+              {t("plugins.taskQuotas", {
+                open: taskLimits.maxOpenTasks,
+                hourly: taskLimits.maxCreatesPerHour,
+              })}
+            </p>
+          ) : null}
+        </>
       ) : null}
     </>
   );

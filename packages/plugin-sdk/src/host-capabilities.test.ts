@@ -422,7 +422,19 @@ describe("validateManifest host capability blocks", () => {
     ).toMatch(/maxPermission/);
     expect(validateManifest({ ...base, tasks: "auto" }).error).toMatch(/manifest\.tasks must be an object/);
   });
+  it("accepts a declared task quota and refuses one nobody could use", () => {
+    const quota = (manage: Record<string, unknown>) =>
+      validateManifest({ ...base, tasks: { manage }, permissions: ["tasks.manage"] });
+    expect(quota({ maxOpenTasks: 25, maxCreatesPerHour: 40 }).ok).toBe(true);
+    // The host clamps anything above its own ceiling, so a large number is not
+    // an install failure; zero and fractions are, because neither is a quota.
+    expect(quota({ maxOpenTasks: 500 }).ok).toBe(true);
+    expect(quota({ maxOpenTasks: 0 }).error).toMatch(/maxOpenTasks/);
+    expect(quota({ maxCreatesPerHour: 1.5 }).error).toMatch(/maxCreatesPerHour/);
+    expect(quota({ maxOpenTasks: "10" as unknown as number }).error).toMatch(/maxOpenTasks/);
+  });
 });
+
 
 describe("validateContributions host capability shapes", () => {
   it("reports a malformed capability block through the contribution check", () => {

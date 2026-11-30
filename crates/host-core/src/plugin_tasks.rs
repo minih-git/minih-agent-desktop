@@ -52,9 +52,15 @@ use uuid::Uuid;
 /// The read-only views of the person's team and of its tasks: plain queries
 /// over rows this module writes, kept in their own files so this one stays the
 /// create and drive path.
+mod archive;
 mod ledger;
 mod roster;
 
+// The tests read `ArchiveStep` to tell the two endings apart; the binary only
+// calls the two functions.
+#[allow(unused_imports)]
+pub(crate) use archive::{archivable, ArchiveStep};
+pub use archive::archive;
 pub use ledger::{get, list, owner, session_task, LedgerQuery};
 pub use roster::{employee, roster, Employee};
 
@@ -63,12 +69,21 @@ pub use roster::{employee, roster, Employee};
 mod tests;
 
 /// How many tasks one plugin may hold open (unarchived) at once, across every
-/// employee. A bound, not a workflow: a plugin with more than this is not
-/// tracking its own work.
+/// How many tasks one plugin may hold open (unarchived) at once when its
+/// manifest declares nothing, across every employee. A bound, not a workflow: a
+/// plugin with more than this is not tracking its own work.
 pub const MAX_OPEN_TASKS_PER_PLUGIN: i64 = 10;
 
-/// New tasks one plugin may create per rolling hour.
+/// New tasks one plugin may create per rolling hour when its manifest declares
+/// nothing.
 pub const HOURLY_CREATE_LIMIT: i64 = 20;
+
+/// The widest open-task quota a manifest may reach. A declaration is bounded,
+/// not trusted: the person's whole task list stays readable at a glance.
+pub const MAX_OPEN_TASKS_CEILING: i64 = 50;
+
+/// The widest hourly create quota a manifest may reach.
+pub const HOURLY_CREATE_CEILING: i64 = 100;
 
 /// Rolling window the hourly budget is measured over.
 const HOURLY_WINDOW_MS: i64 = 60 * 60 * 1_000;
@@ -130,10 +145,39 @@ pub struct Grant {
     /// `manifest.tasks.manage.maxPermission`; [`DEFAULT_PERMISSION`] when the
     /// manifest declares none.
     pub max_permission: String,
+    /// `manifest.tasks.manage.maxOpenTasks`, clamped to
+    /// [`MAX_OPEN_TASKS_CEILING`]; [`MAX_OPEN_TASKS_PER_PLUGIN`] when absent.
+    pub max_open_tasks: i64,
+    /// `manifest.tasks.manage.maxCreatesPerHour`, clamped to
+    /// [`HOURLY_CREATE_CEILING`]; [`HOURLY_CREATE_LIMIT`] when absent.
+    pub max_creates_per_hour: i64,
+}
+
+/// One declared quota, bounded by the host's own ceiling.
+///
+/// A declaration can only raise the quota up to that ceiling: a manifest asking
+/// for a thousand tasks gets [`MAX_OPEN_TASKS_CEILING`]. A zero or negative
+/// number is read as "not declared" rather than as "no tasks at all", because a
+/// plugin that cannot create anything has no other way to say so.
+fn quota(declared: Option<i64>, default: i64, ceiling: i64) -> i64 {
+    match declared.filter(|value| *value > 0) {
+        Some(value) => value.min(ceiling),
+        None => default,
+    }
 }
 
 impl Grant {
     pub fn new(plugin_id: &str, max_permission: Option<&str>) -> Result<Self> {
+        Self::with_limits(plugin_id, max_permission, None, None)
+    }
+
+    /// The same authorization, with the quotas the installed manifest declared.
+    pub fn with_limits(
+        plugin_id: &str,
+        max_permission: Option<&str>,
+        max_open_tasks: Option<i64>,
+        max_creates_per_hour: Option<i64>,
+    ) -> Result<Self> {
         let plugin_id = plugin_id.trim();
         if plugin_id.is_empty() || plugin_id.chars().count() > MAX_ID_CHARS {
             return Err(anyhow!("INVALID_ARGUMENT: pluginId required"));
@@ -153,6 +197,16 @@ impl Grant {
         Ok(Self {
             plugin_id: plugin_id.to_string(),
             max_permission,
+            max_open_tasks: quota(
+                max_open_tasks,
+                MAX_OPEN_TASKS_PER_PLUGIN,
+                MAX_OPEN_TASKS_CEILING,
+            ),
+            max_creates_per_hour: quota(
+                max_creates_per_hour,
+                HOURLY_CREATE_LIMIT,
+                HOURLY_CREATE_CEILING,
+            ),
         })
     }
 }
@@ -305,16 +359,18 @@ pub fn create(db: &Database, grant: &Grant, request: CreateRequest<'_>) -> Resul
     };
     let tx = db.conn().unchecked_transaction()?;
     let open = open_plugin_tasks(&tx, &grant.plugin_id)?;
-    if open >= MAX_OPEN_TASKS_PER_PLUGIN {
+    if open >= grant.max_open_tasks {
         return Err(anyhow!(
-            "LIMIT_EXCEEDED: this plugin already holds {open} open tasks"
+            "LIMIT_EXCEEDED: this plugin already holds {open} open tasks (its quota is {})",
+            grant.max_open_tasks
         ));
     }
     let now = now_ms();
     let in_window = created_in_window(&tx, &grant.plugin_id, now)?;
-    if in_window >= HOURLY_CREATE_LIMIT {
+    if in_window >= grant.max_creates_per_hour {
         return Err(anyhow!(
-            "RATE_LIMITED: this plugin already created {in_window} tasks in the last hour"
+            "RATE_LIMITED: this plugin already created {in_window} tasks in the last hour (its quota is {})",
+            grant.max_creates_per_hour
         ));
     }
     let task = tasks::create_in(

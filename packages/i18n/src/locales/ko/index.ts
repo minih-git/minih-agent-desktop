@@ -3065,6 +3065,7 @@ sklm: {
     uiSessionUnavailable: "해당 작업의 대화를 열 수 없습니다.",
     uiViewNeedsSession: "이 플러그인 뷰를 열기 전에 대화를 먼저 여세요.",
     uiViewUnavailable: "해당 플러그인 뷰를 열 수 없습니다.",
+    taskQuotas: "미완료 작업을 최대 {{open}}개 보관하고 시간당 최대 {{hourly}}개를 만들 수 있습니다.",
     hostTooOld: "이 플러그인은 Minih-Agent-Desktop {{required}} 이상이 필요합니다. 앱을 업데이트한 뒤 다시 설치하세요.",
     hostTooOldGeneric: "이 플러그인은 더 새로운 Minih-Agent-Desktop이 필요합니다. 앱을 업데이트한 뒤 다시 설치하세요.",
     webhook: en.plugins.webhook,

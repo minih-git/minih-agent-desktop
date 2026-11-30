@@ -3052,6 +3052,7 @@ sklm: {
     uiSessionUnavailable: "No se pudo abrir la conversación de esa tarea.",
     uiViewNeedsSession: "Abre una conversación antes de abrir esta vista del complemento.",
     uiViewUnavailable: "No se pudo abrir esa vista del complemento.",
+    taskQuotas: "Puede mantener hasta {{open}} tareas abiertas y crear hasta {{hourly}} por hora.",
     webhook: en.plugins.webhook,
     schedules: en.plugins.schedules,
     interruptionTitle: "El trabajo del complemento finalizará",

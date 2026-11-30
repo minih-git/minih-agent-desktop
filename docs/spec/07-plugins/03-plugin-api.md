@@ -1810,7 +1810,15 @@ Semantics:
   travels with them. An unloaded plugin is not a recipient, and a disabled one
   holds no grant.
   Each plugin may hold ten unarchived tasks and create twenty per rolling hour,
-  in addition to the employee's limit. The host writes one localized
+  in addition to the employee's limit; `manifest.tasks.manage.maxOpenTasks`
+  (up to 50) and `maxCreatesPerHour` (up to 100) raise those two quotas, and the
+  host clamps anything larger. `tasks.archive` ends one of the caller's own
+  tasks at `failed`, at `person/accept` — accepting it on the way out, exactly
+  as the person's own accept does — or on a task the person stopped. Anything
+  still running is `INVALID_STATE`, another plugin's task is `NOT_FOUND`, and
+  the archive runs the person's own path, so a workspace still holding unpushed
+  work refuses it. A `tasks:changed` event carries
+  `{ taskId, stage, stageChangedAt }` and nothing else. The host writes one localized
   inbox announcement per task without using `notify.center` quota. Its session
   target is host-owned and checked against the task ledger; ordinary plugin
   notifications cannot provide session links. Uninstall leaves tasks intact but
@@ -1844,6 +1852,7 @@ type PluginApiError = {
  | "INVALID_ARGUMENT"
  | "TIMEOUT"
  | "UNSUPPORTED"
+ | "INVALID_STATE" // the task exists but is not in a state this call accepts
  | "LIMIT_EXCEEDED" // a per-plugin cap is full (e.g. bus subscriptions)
  | "RATE_LIMITED" // a rolling window is exhausted (e.g. bus publishes)
  | "CONFIRMATION_REQUIRED" // a dangerous desktop operation without confirm: true

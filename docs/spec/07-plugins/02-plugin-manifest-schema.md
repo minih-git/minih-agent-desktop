@@ -707,6 +707,10 @@ type PluginTasksContrib = {
   manage?: {
     /** Ceiling for a task this plugin creates; omitted means accept-edits. */
     maxPermission?: "ask" | "accept-edits" | "auto";
+    /** Open tasks this plugin may hold at once; omitted means 10, clamped to 50. */
+    maxOpenTasks?: number;
+    /** Tasks this plugin may create per rolling hour; omitted means 20, clamped to 100. */
+    maxCreatesPerHour?: number;
   };
 };
 // manifest.tasks
@@ -733,6 +737,10 @@ type PluginTasksContrib = {
 - `tasks.manage.maxPermission` accepts only the three known modes. An unknown
   word is refused rather than read as `accept-edits`, and `auto` is never
   implied: the install review asks for it separately from the permission list
+- `tasks.manage.maxOpenTasks` and `tasks.manage.maxCreatesPerHour` are positive
+  integers. Omitted keeps the host default (10 open tasks, 20 per rolling hour);
+  a declared number above the host ceiling (50 / 100) is clamped, not refused,
+  and the install review shows the effective number rather than the wish
 - The capability permissions (`credentials.use`, `inbound.webhook`,
   `scheduler`, `tasks.manage`) and raw TCP (`manifest.net.tcp`, §5.3.2) are the
   four switches that must be declared alongside the field that uses them

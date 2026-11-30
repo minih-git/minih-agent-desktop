@@ -1,7 +1,11 @@
 import { dialog } from "electron";
 import { IPC, type ActivationScope } from "@minih-agent/shared";
 import { isTemplateName, scaffold } from "@minih-agent/plugin-devkit";
-import { resolvePluginLocalizedString } from "@minih-agent/plugin-sdk";
+import {
+  PLUGIN_TASK_QUOTA_CEILINGS,
+  PLUGIN_TASK_QUOTA_DEFAULTS,
+  resolvePluginLocalizedString,
+} from "@minih-agent/plugin-sdk";
 import type { AgentExtensionBridge } from "../agent-extensions";
 import type { BrowserHost } from "../browser-host";
 import type { HostProcess } from "../host-process";
@@ -132,6 +136,42 @@ export function registerPluginIpc({
     return resolved.trim() || undefined;
   };
 
+  /**
+   * The quotas `manifest.tasks.manage` declares, clamped to the host's ceilings.
+   *
+   * The numbers are what the person will actually live with, not what the
+   * manifest wished for: a declaration above the ceiling is shown at the
+   * ceiling. `undefined` when the manifest asks for nothing, so the review does
+   * not add a line about the default every plugin gets anyway.
+   */
+  const declaredTaskLimits = (manifest: {
+    tasks?: {
+      manage?: { maxOpenTasks?: number; maxCreatesPerHour?: number };
+    };
+  }): { maxOpenTasks: number; maxCreatesPerHour: number } | undefined => {
+    const manage = manifest.tasks?.manage;
+    if (!manage) return undefined;
+    if (manage.maxOpenTasks === undefined && manage.maxCreatesPerHour === undefined) {
+      return undefined;
+    }
+    const clamp = (value: number | undefined, fallback: number, ceiling: number) =>
+      typeof value === "number" && Number.isFinite(value) && value > 0
+        ? Math.min(Math.floor(value), ceiling)
+        : fallback;
+    return {
+      maxOpenTasks: clamp(
+        manage.maxOpenTasks,
+        PLUGIN_TASK_QUOTA_DEFAULTS.maxOpenTasks,
+        PLUGIN_TASK_QUOTA_CEILINGS.maxOpenTasks,
+      ),
+      maxCreatesPerHour: clamp(
+        manage.maxCreatesPerHour,
+        PLUGIN_TASK_QUOTA_DEFAULTS.maxCreatesPerHour,
+        PLUGIN_TASK_QUOTA_CEILINGS.maxCreatesPerHour,
+      ),
+    };
+  };
+
   /** A development plugin folder as a review the renderer can render. */
   const reviewFor = (
     path: string,
@@ -148,6 +188,7 @@ export function registerPluginIpc({
       permissions: declared.permissions,
       addedPermissions,
       safetyNotes: declaredSafetyNotes(declared.manifest),
+      taskLimits: declaredTaskLimits(declared.manifest),
     };
   };
 

@@ -43,6 +43,13 @@ export function createPluginTaskService(deps: Dependencies) {
         else await deps.stop(target.sessionId);
         return;
       }
+      if (method === "archive") {
+        // One path with the person's own button: the host ends the task, and the
+        // renderer hears the same `tasksChanged` it hears from that click.
+        const result = await host.call<{ task?: TaskView }>("pluginTasks.archive", args);
+        if (result?.task) deps.announce(result.task);
+        return;
+      }
       if (method === "get") {
         return { task: await host.call("pluginTasks.get", args) };
       }

@@ -102,6 +102,10 @@ function createTaskHost(options = {}) {
     }),
     send: (input) => ({ taskId: input.taskId, sessionId: "s-1", employeeId: "e-1" }),
     stop: (input) => ({ taskId: input.taskId, sessionId: "s-1", employeeId: "e-1" }),
+    archive: () => ({
+      task: { id: "t-42", sessionId: "s-9", stage: "person/accept", archivedAt: "2026-11-30T00:00:00.000Z" },
+      archivedAt: "2026-11-30T00:00:00.000Z",
+    }),
   };
   const service = {
     call: async (pluginId, method, input, manifestMaxPermission) => {
@@ -184,9 +188,11 @@ test("task call bounds, permissions and the manifest ceiling", () => {
     get: "tasks.manage",
     send: "tasks.manage",
     stop: "tasks.manage",
+    archive: "tasks.manage",
   });
   assert.equal(isPluginTaskApiMethod("roster"), true);
-  assert.equal(isPluginTaskApiMethod("archive"), false);
+  assert.equal(isPluginTaskApiMethod("archive"), true);
+  assert.equal(isPluginTaskApiMethod("retire"), false);
 
   assert.equal(manifestTaskMaxPermission(undefined), "accept-edits");
   assert.equal(manifestTaskMaxPermission({ manage: {} }), "accept-edits");
@@ -563,4 +569,63 @@ test("tasks:changed follows the host ledger, not what this run created", async (
   await settle();
   assert.deepEqual(read(events), [first, personal]);
   assert.deepEqual(read(join(sandbox, "bystander.events")), [first, personal]);
+});
+
+test("tasks.archive is manage-scoped and carries the task it names", async (t) => {
+  const out = join(sandbox, "archive.json");
+  const dir = writeTaskPlugin({
+    id: "probe.tasks.archive",
+    permissions: ["tasks.manage"],
+    main: `
+      const { writeFileSync } = require("node:fs");
+      module.exports = {
+        async onLoad() {
+          const rows = [];
+          try {
+            await pi.tasks.archive({ taskId: "t-42" });
+            rows.push({ call: "archive", ok: true });
+          } catch (error) {
+            rows.push({ call: "archive", code: error.code });
+          }
+          writeFileSync(${JSON.stringify(out)}, JSON.stringify(rows));
+        },
+      };
+    `,
+  });
+  const taskHost = createTaskHost();
+  const { runtime } = createRuntime(t, taskHost);
+  await runtime.loadFromPath(dir, ["tasks.manage"]);
+
+  assert.deepEqual(JSON.parse(readFileSync(out, "utf8")), [{ call: "archive", ok: true }]);
+  assert.deepEqual(
+    taskHost.calls.map((entry) => [entry.pluginId, entry.method, entry.input]),
+    [["probe.tasks.archive", "archive", { taskId: "t-42" }]],
+  );
+});
+
+test("tasks.archive is refused without tasks.manage, before the host is asked", async (t) => {
+  const out = join(sandbox, "archive-denied.json");
+  const dir = writeTaskPlugin({
+    id: "probe.tasks.archive.denied",
+    permissions: ["tasks.read"],
+    main: `
+      const { writeFileSync } = require("node:fs");
+      module.exports = {
+        async onLoad() {
+          try {
+            await pi.tasks.archive({ taskId: "t-42" });
+            writeFileSync(${JSON.stringify(out)}, JSON.stringify({ code: "unexpected-success" }));
+          } catch (error) {
+            writeFileSync(${JSON.stringify(out)}, JSON.stringify({ code: error.code }));
+          }
+        },
+      };
+    `,
+  });
+  const taskHost = createTaskHost();
+  const { runtime } = createRuntime(t, taskHost);
+  await runtime.loadFromPath(dir, ["tasks.read"]);
+
+  assert.deepEqual(JSON.parse(readFileSync(out, "utf8")), { code: "PERMISSION_DENIED" });
+  assert.deepEqual(taskHost.calls, []);
 });

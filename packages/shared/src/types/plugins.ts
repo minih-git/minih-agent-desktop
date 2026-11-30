@@ -121,6 +121,12 @@ export type PluginPermissionReview = {
    * evidence of limited access (spec 07-plugins/04 §4.1).
    */
   safetyNotes?: string;
+  /**
+   * The quotas `manifest.tasks.manage` declares, so the confirmation can list
+   * what the plugin asks of the person's task list. Absent means the manifest
+   * declared none and the host's own defaults apply.
+   */
+  taskLimits?: { maxOpenTasks: number; maxCreatesPerHour: number };
 };
 
 /**

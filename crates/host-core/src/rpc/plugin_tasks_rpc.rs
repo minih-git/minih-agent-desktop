@@ -15,6 +15,7 @@
 //! | `pluginTasks.get` | `{ pluginId, taskId }` | `tasks.manage` | one `pluginTasks.list` row |
 //! | `pluginTasks.send` | `{ pluginId, taskId, prompt }` | `tasks.manage` | `{ taskId, sessionId, employeeId }` |
 //! | `pluginTasks.stop` | `{ pluginId, taskId }` | `tasks.manage` | `{ taskId, sessionId, employeeId }` |
+//! | `pluginTasks.archive` | `{ pluginId, taskId }` | `tasks.manage` | the archived task row and `archivedAt` |
 //! | `pluginTasks.owner` | `{ taskId }` | none (host-internal) | `{ pluginId }` |
 //! | `pluginTasks.sessionTask` | `{ pluginId, sessionId }` | `tasks.read` | `{ taskId }` |
 //!
@@ -69,6 +70,7 @@ use super::{json, rpc_err, AppState, JsonRpcError, Value};
 use crate::plugin_tasks::{self, Grant};
 use crate::plugins::PluginSummary;
 use crate::session_worktrees::git::GitRunner;
+use super::worktree_rpc::to_rpc;
 use crate::task_workspace;
 
 #[cfg(test)]
@@ -148,6 +150,27 @@ pub(super) async fn handle(
             let st = state.lock().await;
             grant(&st, &plugin_id, &[READ])?;
             plugin_tasks::session_task(&st.db, session_id).map_err(map)
+        }
+        // Ending the plugin's own work. The stage decides, and it is checked
+        // before any git work: a running task is refused without its workspace
+        // being touched.
+        "pluginTasks.archive" => {
+            let plugin_id = plugin_id(&params)?;
+            let task_id = required_str(&params, "taskId")?;
+            {
+                let st = state.lock().await;
+                let grant = grant(&st, &plugin_id, &[MANAGE])?;
+                plugin_tasks::archivable(&st.db, &grant.plugin_id, task_id).map_err(map)?;
+            }
+            // The person's own archive path, with the same rule: unpushed work
+            // refuses the archive, and a git failure is a refusal rather than a
+            // zero the caller would read as "safe to discard".
+            task_workspace::cleanup_for_archive(&state, &GitRunner::default(), task_id, false)
+                .await
+                .map_err(to_rpc)?;
+            let st = state.lock().await;
+            let grant = grant(&st, &plugin_id, &[MANAGE])?;
+            plugin_tasks::archive(&st.db, &grant.plugin_id, task_id).map_err(map)
         }
         // Host-internal: which plugin owns this task. No plugin id in the
         // params and no plugin permission to check — the caller is the host.
@@ -287,19 +310,41 @@ fn grant(st: &AppState, plugin_id: &str, wanted: &[&str]) -> Result<Grant, JsonR
             "PERMISSION_DENIED",
         ));
     }
-    Grant::new(plugin_id, declared_ceiling(&plugin)?.as_deref()).map_err(map)
+    let declared = declared_tasks(&plugin)?;
+    Grant::with_limits(
+        plugin_id,
+        declared.max_permission.as_deref(),
+        declared.max_open_tasks,
+        declared.max_creates_per_hour,
+    )
+    .map_err(map)
 }
 
-/// `manifest.tasks.manage.maxPermission`, or `None` when the manifest declares
-/// no ceiling (the data layer then uses `accept-edits`).
-fn declared_ceiling(plugin: &PluginSummary) -> Result<Option<String>, JsonRpcError> {
+/// What `manifest.tasks.manage` declares, as the installed plugin wrote it.
+///
+/// `None` for a field the manifest does not mention: the data layer then uses
+/// its own default, and clamps any number it was given to the host's ceiling. A
+/// manifest that does not describe the row it is installed as is not evidence
+/// for anything, and is refused rather than read as "nothing declared".
+struct DeclaredTasks {
+    max_permission: Option<String>,
+    max_open_tasks: Option<i64>,
+    max_creates_per_hour: Option<i64>,
+}
+
+fn declared_tasks(plugin: &PluginSummary) -> Result<DeclaredTasks, JsonRpcError> {
+    let mut declared = DeclaredTasks {
+        max_permission: None,
+        max_open_tasks: None,
+        max_creates_per_hour: None,
+    };
     let Some(path) = plugin
         .path
         .as_deref()
         .map(str::trim)
         .filter(|path| !path.is_empty())
     else {
-        return Ok(None);
+        return Ok(declared);
     };
     let raw = std::fs::read_to_string(Path::new(path).join("manifest.json")).map_err(|error| {
         rpc_err(
@@ -315,8 +360,6 @@ fn declared_ceiling(plugin: &PluginSummary) -> Result<Option<String>, JsonRpcErr
             "INTERNAL",
         )
     })?;
-    // A manifest that does not describe the row it is installed as is not
-    // evidence for anything.
     if manifest.get("id").and_then(Value::as_str) != Some(plugin.id.as_str()) {
         return Err(rpc_err(
             1000,
@@ -324,12 +367,19 @@ fn declared_ceiling(plugin: &PluginSummary) -> Result<Option<String>, JsonRpcErr
             "INTERNAL",
         ));
     }
-    Ok(manifest
+    let Some(manage) = manifest
         .get("tasks")
         .and_then(|tasks| tasks.get("manage"))
-        .and_then(|manage| manage.get("maxPermission"))
+    else {
+        return Ok(declared);
+    };
+    declared.max_permission = manage
+        .get("maxPermission")
         .and_then(Value::as_str)
-        .map(str::to_owned))
+        .map(str::to_owned);
+    declared.max_open_tasks = manage.get("maxOpenTasks").and_then(Value::as_i64);
+    declared.max_creates_per_hour = manage.get("maxCreatesPerHour").and_then(Value::as_i64);
+    Ok(declared)
 }
 
 /// One `CODE: message` failure from the data layer, in the host's error shape.
@@ -346,7 +396,9 @@ fn map(error: anyhow::Error) -> JsonRpcError {
         "PERMISSION_DENIED" => 1003,
         "RATE_LIMITED" => 1006,
         "NOT_FOUND" => 1007,
-        "CONFLICT" | "IDEMPOTENCY_CONFLICT" => 1008,
+        // A task that exists and is not in a state this call accepts: the same
+        // class as a conflict, and the code the plugin SDK's error union names.
+        "CONFLICT" | "IDEMPOTENCY_CONFLICT" | "INVALID_STATE" => 1008,
         _ => return rpc_err(1000, message, "INTERNAL"),
     };
     rpc_err(rpc_code, message, &code)

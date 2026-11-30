@@ -227,8 +227,34 @@ export const DEFAULT_PLUGIN_TASK_PERMISSION_MODE: PluginTaskPermissionMode = "ac
 export type PluginTasksContrib = {
   manage?: {
     maxPermission?: PluginTaskPermissionMode;
+    /**
+     * Open (unarchived) tasks this plugin may hold at once, added on top of what
+     * the employee already carries. Omitted keeps the host default of 10; the
+     * host clamps anything larger to its own ceiling of 50.
+     */
+    maxOpenTasks?: number;
+    /**
+     * Tasks this plugin may create per rolling hour. Omitted keeps the host
+     * default of 20; the host clamps anything larger to its own ceiling of 100.
+     */
+    maxCreatesPerHour?: number;
   };
 };
+
+/**
+ * The host's own ceilings for `manifest.tasks.manage`: a declaration may not
+ * exceed them, and the host clamps anything that does.
+ */
+export const PLUGIN_TASK_QUOTA_CEILINGS = {
+  maxOpenTasks: 50,
+  maxCreatesPerHour: 100,
+} as const;
+
+/** What the person's task list gives a plugin that declares no quota. */
+export const PLUGIN_TASK_QUOTA_DEFAULTS = {
+  maxOpenTasks: 10,
+  maxCreatesPerHour: 20,
+} as const;
 
 function isContribId(value: string): boolean {
   return CONTRIB_ID.test(value);
@@ -634,13 +660,31 @@ export function validateTasksContribution(raw: unknown): string | undefined {
   if (!tasks.manage || typeof tasks.manage !== "object" || Array.isArray(tasks.manage)) {
     return "manifest.tasks.manage must be an object";
   }
-  const manage = tasks.manage as { maxPermission?: unknown };
-  if (manage.maxPermission === undefined) return undefined;
-  if (
-    typeof manage.maxPermission !== "string" ||
-    !(PLUGIN_TASK_PERMISSION_MODES as readonly string[]).includes(manage.maxPermission)
-  ) {
-    return `manifest.tasks.manage.maxPermission must be one of ${PLUGIN_TASK_PERMISSION_MODES.join(", ")}`;
+  const manage = tasks.manage as {
+    maxPermission?: unknown;
+    maxOpenTasks?: unknown;
+    maxCreatesPerHour?: unknown;
+  };
+  if (manage.maxPermission !== undefined) {
+    if (
+      typeof manage.maxPermission !== "string" ||
+      !(PLUGIN_TASK_PERMISSION_MODES as readonly string[]).includes(manage.maxPermission)
+    ) {
+      return `manifest.tasks.manage.maxPermission must be one of ${PLUGIN_TASK_PERMISSION_MODES.join(", ")}`;
+    }
+  }
+  for (const [field, ceiling] of [
+    ["maxOpenTasks", PLUGIN_TASK_QUOTA_CEILINGS.maxOpenTasks],
+    ["maxCreatesPerHour", PLUGIN_TASK_QUOTA_CEILINGS.maxCreatesPerHour],
+  ] as const) {
+    const value = manage[field];
+    if (value === undefined) continue;
+    // A quota is a positive whole number. The host clamps anything above its own
+    // ceiling, so a larger declaration is not an error the author has to fix;
+    // zero and fractions are, because neither describes a usable quota.
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
+      return `manifest.tasks.manage.${field} must be a positive integer (the host ceiling is ${ceiling})`;
+    }
   }
   return undefined;
 }

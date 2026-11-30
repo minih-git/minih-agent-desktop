@@ -667,7 +667,7 @@ async fn session_task_needs_the_task_read_capability() {
 async fn an_unknown_method_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let state = open_at(dir.path());
-    let error = call(&state, "pluginTasks.archive", json!({}))
+    let error = call(&state, "pluginTasks.retire", json!({}))
         .await
         .err()
         .unwrap();
@@ -693,6 +693,53 @@ async fn the_ledger_answers_with_the_stage_facts_every_time() {
     assert_eq!(row["waiting"], json!([]));
     assert_eq!(row["blocker"], json!(null));
     assert_eq!(row["result"], json!(null));
+}
+
+/// `pluginTasks.archive`: the plugin ends its own work, and only its own.
+///
+/// The stage is checked before any git work, so a task that is still running is
+/// refused without its workspace being touched; another plugin's task is
+/// `NOT_FOUND`, exactly like a task nobody has.
+#[tokio::test]
+async fn archive_ends_only_the_callers_own_finished_task() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = open_at(dir.path());
+    install(&state, dir.path(), "acme.ci", &["tasks.manage"], None).await;
+    install(&state, dir.path(), "acme.other", &["tasks.manage"], None).await;
+    let owner = employee(&state, "Router 后端", "accept-edits").await;
+    let task_id = seed_task(&state, "acme.ci", &owner).await;
+    let running = call(
+        &state,
+        "pluginTasks.archive",
+        json!({ "pluginId": "acme.ci", "taskId": task_id }),
+    )
+    .await
+    .expect_err("a queued task is not the plugin's to throw away");
+    assert_eq!(error_code(&running), "INVALID_STATE");
+    let theirs = call(
+        &state,
+        "pluginTasks.archive",
+        json!({ "pluginId": "acme.other", "taskId": task_id }),
+    )
+    .await
+    .expect_err("another plugin's task is not found");
+    assert_eq!(error_code(&theirs), "NOT_FOUND");
+    // Review stage: the same turn ending the person triggers.
+    {
+        let st = state.lock().await;
+        let task = crate::tasks::get_task(&st.db, &task_id).unwrap().unwrap();
+        crate::task_stage::turn_ended(&st.db, st.db.conn(), &task.session_id, "completed", None)
+            .unwrap();
+    }
+    let archived = ok(
+        &state,
+        "pluginTasks.archive",
+        json!({ "pluginId": "acme.ci", "taskId": task_id }),
+    )
+    .await;
+    assert!(archived["task"]["archivedAt"].is_string());
+    // Archiving reviewed work is consenting to it.
+    assert!(archived["task"]["acceptedAt"].is_string());
 }
 
 /// A refusal, with the method named when the call unexpectedly succeeded.

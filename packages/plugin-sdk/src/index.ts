@@ -1727,6 +1727,16 @@ export type PluginHostApi = {
     get: (input: PluginTaskRef) => Promise<PluginTaskGetResult>;
     send: (input: PluginTaskSendInput) => Promise<void>;
     stop: (input: PluginTaskRef) => Promise<void>;
+    /**
+     * End one of this plugin's own tasks.
+     *
+     * Allowed at `failed`, at the review stage `person/accept` and on a task the
+     * person stopped; anything still running is `INVALID_STATE`. A reviewed task
+     * is accepted on the way out, exactly as the person's own accept does. The
+     * archive runs the same path the person's button does, so a workspace that
+     * still holds unpushed work refuses it (`WORKSPACE_HAS_UNSAVED_WORK`).
+     */
+    archive: (input: PluginTaskRef) => Promise<void>;
   };
   /** Host-rendered interaction surface for a declared OAuth provider. */
   providers: {
@@ -3346,6 +3356,8 @@ export {
 } from "./net-policy.js";
 export {
   DEFAULT_PLUGIN_TASK_PERMISSION_MODE,
+  PLUGIN_TASK_QUOTA_CEILINGS,
+  PLUGIN_TASK_QUOTA_DEFAULTS,
   MAX_CREDENTIAL_INSTANCES,
   MAX_WEBHOOK_BODY_BYTES,
   MAX_WEBHOOK_RATE_PER_MINUTE,

@@ -816,3 +816,7 @@ fn task_notification_links_require_matching_owner_and_session() {
 /// The stage facts one workbench card draws, at each stage of a task.
 #[path = "plugin_tasks_tests_stage_facts.rs"]
 mod stage_facts;
+
+/// Ending a plugin's own work, and the quotas a manifest may declare.
+#[path = "plugin_tasks_tests_archive_quota.rs"]
+mod archive_quota;

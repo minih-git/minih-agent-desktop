@@ -775,6 +775,7 @@ const HOST_API_ALLOWLIST = new Set([
   "tasks.get",
   "tasks.send",
   "tasks.stop",
+  "tasks.archive",
 ]);
 
 /** Load must finish (module eval + onLoad) inside this budget. */
@@ -3914,7 +3915,8 @@ export class PluginRuntime {
       case "tasks.create":
       case "tasks.get":
       case "tasks.send":
-      case "tasks.stop": {
+      case "tasks.stop":
+      case "tasks.archive": {
         return this.runPluginTaskCall(loaded, api, args[0]);
       }
       default: {

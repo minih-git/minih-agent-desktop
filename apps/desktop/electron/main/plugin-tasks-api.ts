@@ -17,7 +17,14 @@ import {
  * third task-shaped switch.
  */
 
-export type PluginTaskApiMethod = "roster" | "list" | "create" | "get" | "send" | "stop";
+export type PluginTaskApiMethod =
+  | "roster"
+  | "list"
+  | "create"
+  | "get"
+  | "send"
+  | "stop"
+  | "archive";
 
 /**
  * Read methods answer over the person's own tasks; the manage methods reach only
@@ -34,6 +41,7 @@ export const PLUGIN_TASK_API_PERMISSIONS: Record<
   get: "tasks.manage",
   send: "tasks.manage",
   stop: "tasks.manage",
+  archive: "tasks.manage",
 };
 
 /** The host method the main process calls for each `pi.tasks.*` name. */
@@ -44,6 +52,7 @@ export const PLUGIN_TASK_API_METHODS: readonly PluginTaskApiMethod[] = [
   "get",
   "send",
   "stop",
+  "archive",
 ];
 
 /**
@@ -257,7 +266,8 @@ export function preparePluginTaskCall(
       };
     }
     case "get":
-    case "stop": {
+    case "stop":
+    case "archive": {
       return { input: { taskId: taskIdOf(input) }, maxPermission: manifestMaxPermission };
     }
     case "send": {

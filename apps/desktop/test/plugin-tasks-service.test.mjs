@@ -70,3 +70,32 @@ test("workspace preparation failure announces the created task without starting 
   await assert.rejects(service.call("p", "create", { prompt: "work" }), /task-2.*workspace.*git failed/);
   assert.deepEqual(seen, ["task-2"]);
 });
+
+test("archiving ends the task through the host and announces the archived row", async () => {
+  const calls = [];
+  const archived = {
+    id: "task-2",
+    sessionId: "session-2",
+    stage: "person/accept",
+    archivedAt: "2026-11-30T00:00:00.000Z",
+  };
+  const service = createPluginTaskService({
+    getHost: () => ({
+      async call(method, params) {
+        calls.push([method, params]);
+        if (method === "pluginTasks.archive") return { task: archived, archivedAt: archived.archivedAt };
+        throw new Error(`unexpected ${method}`);
+      },
+    }),
+    start: async () => assert.fail("archiving must not start a turn"),
+    stop: async () => assert.fail("archiving must not stop a turn"),
+    announce: (...args) => calls.push(["announce", ...args]),
+    notify: () => {},
+  });
+  // The plugin's own answer is nothing: the row it may keep comes from `list`.
+  assert.equal(await service.call("plugin-a", "archive", { taskId: "task-2" }), undefined);
+  assert.deepEqual(calls, [
+    ["pluginTasks.archive", { pluginId: "plugin-a", taskId: "task-2" }],
+    ["announce", archived],
+  ]);
+});

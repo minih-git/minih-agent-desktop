@@ -3022,6 +3022,7 @@ export const ptBR = {
     uiSessionUnavailable: "Não foi possível abrir a conversa dessa tarefa.",
     uiViewNeedsSession: "Abra uma conversa antes de abrir esta visualização do plugin.",
     uiViewUnavailable: "Não foi possível abrir essa visualização do plugin.",
+    taskQuotas: "Pode manter até {{open}} tarefas abertas e criar até {{hourly}} por hora.",
     hostTooOld: "Este plugin precisa do Minih-Agent-Desktop {{required}} ou mais recente. Atualize o app e instale novamente.",
     hostTooOldGeneric: "Este plugin precisa de uma versão mais recente do Minih-Agent-Desktop. Atualize o app e instale novamente.",
     webhook: en.plugins.webhook,

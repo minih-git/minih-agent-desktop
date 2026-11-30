@@ -3063,6 +3063,7 @@ sklm: {
     archived: "已归档",
   },
   plugins: {
+    taskQuotas: "它最多保留 {{open}} 个未归档任务，每小时最多新建 {{hourly}} 个。",
     hostTooOld: "此插件需要 Minih-Agent-Desktop {{required}} 或更高版本。请先升级应用，再重新安装。",
     hostTooOldGeneric: "此插件需要更高版本的 Minih-Agent-Desktop。请先升级应用，再重新安装。",
     uiSessionUnavailable: "无法打开该任务的会话。",

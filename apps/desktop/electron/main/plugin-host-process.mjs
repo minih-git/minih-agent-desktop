@@ -285,6 +285,7 @@ function buildApi() {
       get: (input) => call("tasks.get", [input ?? {}]),
       send: (input) => call("tasks.send", [input ?? {}]),
       stop: (input) => call("tasks.stop", [input ?? {}]),
+      archive: (input) => call("tasks.archive", [input ?? {}]),
     },
     fs: {
       readText: (path) => call("fs.readText", [path]),

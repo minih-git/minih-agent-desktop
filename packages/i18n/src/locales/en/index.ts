@@ -3095,6 +3095,7 @@ sklm: {
     archived: "Archived",
   },
   plugins: {
+    taskQuotas: "It may hold up to {{open}} open tasks and create up to {{hourly}} per hour.",
     hostTooOld: "This plugin needs Minih-Agent-Desktop {{required}} or newer. Update the app, then install it again.",
     hostTooOldGeneric: "This plugin needs a newer Minih-Agent-Desktop. Update the app, then install it again.",
     uiSessionUnavailable: "Couldn't open that task's conversation.",
