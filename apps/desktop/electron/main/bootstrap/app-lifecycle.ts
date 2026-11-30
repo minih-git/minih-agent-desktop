@@ -31,6 +31,7 @@ import type { HostProcess } from "../host-process";
 import { syncPluginDisplayLocale } from "../plugin-display-locale";
 import { createPowerSaveBlockerController } from "../keep-awake";
 import type { PluginAppearance } from "../../shared/plugin-panel-chrome";
+import { followOsAppearance, resolvePluginPanelBase } from "./appearance-os-follow";
 
 export type ApplicationLifecycleState = {
   windowCreationPromise: Promise<void> | null;
@@ -615,18 +616,39 @@ export function createApplicationLifecycle({
         ? preference
         : "system";
     applyNativeThemeSource({ theme: preference });
-    if (isThemeColorScheme(preference)) {
-      appearanceState.pluginPanelTheme = preference;
-    } else if (typeof preference === "string" && preference.startsWith("plugin:")) {
-      const pluginTheme = plugins.getThemes().find((theme) => theme.id === preference);
-      appearanceState.pluginPanelTheme =
-        pluginTheme?.base ?? (nativeTheme.shouldUseDarkColors ? "dark" : "light");
-    } else {
-      appearanceState.pluginPanelTheme = nativeTheme.shouldUseDarkColors ? "dark" : "light";
-    }
+    appearanceState.pluginPanelTheme = resolvePluginPanelBase(
+      appearanceState.appThemePreference,
+      pluginThemeBase(appearanceState.appThemePreference),
+      nativeTheme,
+    ).base;
     // Panels mirror the app's palette/language live; push any change now.
     broadcastAppearance();
   }
+
+  /** Base of the contributed theme `preference` selects, when it still exists. */
+  function pluginThemeBase(preference: string): "light" | "dark" | undefined {
+    if (!preference.startsWith("plugin:")) return undefined;
+    return plugins.getThemes().find((theme) => theme.id === preference)?.base;
+  }
+
+  /**
+   * A `system` preference — and a retired `plugin:` id, which falls back to it
+   * — resolves through the OS, but the base above is only captured when the
+   * preference is written. Follow the OS for those preferences so panels and
+   * docked views repaint when macOS switches appearance (ADR 0260).
+   */
+  const disposeOsAppearanceFollow = followOsAppearance({
+    source: nativeTheme,
+    currentPreference: () => appearanceState.appThemePreference,
+    pluginThemeBase,
+    applyBase: (base) => {
+      appearanceState.pluginPanelTheme = base;
+    },
+    notifyChanged: broadcastAppearance,
+  });
+  // The listener lives as long as the app; releasing it on quit keeps a late
+  // native event from running against a torn-down host.
+  app.once("will-quit", disposeOsAppearanceFollow);
 
   /** Keep native labels and accelerators aligned with persisted app settings. */
   function applyApplicationMenuSettings(settings?: {

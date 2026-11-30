@@ -1893,7 +1893,9 @@ Delivered today:
   re-read `credentials.list`.
 - `appearance:changed` — payload is `PluginAppearance`, sent whenever the app
   palette or language changes, so a plugin process can relabel live the same way
-  an open panel does (ADR 0280).
+  an open panel does (ADR 0280). A `system` preference — or a `plugin:` id whose
+  theme is no longer registered — also repaints when the OS appearance changes,
+  so the payload arrives on a macOS light/dark switch with its new `base`.
 - `session:modelChanged` — `{ sessionId, modelKey, thinkingLevel }`, sent after
   a successful `session.configure` that changes provider, model, or thinking
   level.
@@ -2020,6 +2022,8 @@ Delivered today:
 
 - `appearance:changed` — payload is the `PluginAppearance` above, sent whenever
   the app's palette or language changes, so a panel can restyle and relabel live.
+  Under a `system` preference (or a `plugin:` id whose theme is no longer
+  registered) an OS light/dark switch sends it too, with the re-resolved `base`.
 - `workspace:changed` — payload is the `workspace.get()` object or `null`,
   sent when the open project changes: the primary `path` and `name`, plus
   `projectId` and `roots` when the folder belongs to a project group
