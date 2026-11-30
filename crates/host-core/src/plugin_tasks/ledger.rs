@@ -55,10 +55,7 @@ fn waiting_projection(raw: Option<&str>) -> Value {
         .and_then(|encoded| serde_json::from_str(encoded).ok())
         .unwrap_or_default();
     let mut out = Vec::new();
-    for item in items
-        .iter()
-        .take(crate::task_stage::MAX_WAITING_REQUESTS)
-    {
+    for item in items.iter().take(crate::task_stage::MAX_WAITING_REQUESTS) {
         let Some(question) = item
             .question
             .as_deref()

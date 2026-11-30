@@ -127,13 +127,8 @@ fn the_ledger_projects_the_stage_facts_a_card_needs() {
     );
 
     // A failed delivery names its own reason, and that code is the whole answer.
-    crate::task_stage::block_delivery(
-        &db,
-        &created.task.id,
-        "push",
-        "the remote refused the ref",
-    )
-    .unwrap();
+    crate::task_stage::block_delivery(&db, &created.task.id, "push", "the remote refused the ref")
+        .unwrap();
     let blocked_delivery = row();
     assert_eq!(blocked_delivery["blocker"], json!({ "reason": "delivery" }));
     assert!(
