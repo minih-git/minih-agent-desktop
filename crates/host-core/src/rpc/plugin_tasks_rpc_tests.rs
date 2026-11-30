@@ -589,6 +589,78 @@ async fn roster_and_ledger_carry_no_prompt() {
     assert_eq!(error_code(&bad), "INVALID_ARGUMENT");
 }
 
+/// `pluginTasks.sessionTask` answers which task a conversation belongs to.
+///
+/// Wider than `owner` on purpose: any task counts, whoever started it, because
+/// the caller is asking whether a session is a destination the person could
+/// reach from the sidebar. A conversation no task owns is `NOT_FOUND`, and a
+/// plugin without `tasks.read` never gets that far.
+#[tokio::test]
+async fn session_task_answers_for_any_task_and_refuses_other_conversations() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = open_at(dir.path());
+    install(&state, dir.path(), "acme.ci", &["tasks.read"], None).await;
+    install(&state, dir.path(), "acme.other", &["tasks.read"], None).await;
+    let owner = employee(&state, "Router 后端", "accept-edits").await;
+    let task_id = seed_task(&state, "acme.ci", &owner).await;
+    let task_session = {
+        let st = state.lock().await;
+        crate::tasks::get_task(&st.db, &task_id)
+            .unwrap()
+            .unwrap()
+            .session_id
+    };
+    // The task's own conversation resolves, and a plugin that did not create
+    // it still reaches the answer: `tasks.read` is the whole gate.
+    assert_eq!(
+        ok(
+            &state,
+            "pluginTasks.sessionTask",
+            json!({ "pluginId": "acme.other", "sessionId": task_session }),
+        )
+        .await,
+        json!({ "taskId": task_id })
+    );
+
+    let hand_written = {
+        let st = state.lock().await;
+        crate::sessions::create_session_with_options(
+            &st.db,
+            crate::sessions::SessionCreateOptions {
+                title: Some("Typed by hand".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id
+    };
+    let not_a_task = call(
+        &state,
+        "pluginTasks.sessionTask",
+        json!({ "pluginId": "acme.ci", "sessionId": hand_written }),
+    )
+    .await
+    .expect_err("a conversation no task owns is not a destination");
+    assert_eq!(error_code(&not_a_task), "NOT_FOUND");
+}
+
+/// The read capability is checked before the ledger is read, so `sessionTask`
+/// cannot become a way to probe which conversations a task holds.
+#[tokio::test]
+async fn session_task_needs_the_task_read_capability() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = open_at(dir.path());
+    install(&state, dir.path(), "acme.ci", &["ui.view"], None).await;
+    let error = call(
+        &state,
+        "pluginTasks.sessionTask",
+        json!({ "pluginId": "acme.ci", "sessionId": "any-session" }),
+    )
+    .await
+    .expect_err("the read capability is required");
+    assert_eq!(error_code(&error), "PERMISSION_DENIED");
+}
+
 #[tokio::test]
 async fn an_unknown_method_is_refused() {
     let dir = tempfile::tempdir().unwrap();

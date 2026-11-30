@@ -21,6 +21,7 @@ import type {
   PlanResolutionResult,
   PlanningState,
   PlanningStateEvent,
+  PluginNotificationTarget,
   PluginSummary,
   PluginTheme,
   PluginViewMeta,
@@ -410,6 +411,12 @@ export type AppState = {
   markAllNotificationsRead: () => Promise<void>;
   clearNotifications: () => Promise<void>;
   openNotification: (id: string) => Promise<void>;
+  /**
+   * Open a resolved plugin target through the shell's one navigation path: the
+   * notification bell and `pi.ui.openView` all end here, so a sidebar page and
+   * a work-panel tab open the same way whichever surface asked for them.
+   */
+  openPluginTarget: (target: PluginNotificationTarget) => Promise<void>;
   /** Drop a session's sidebar outcome badge and read its task notifications. */
   acknowledgeSessionOutcome: (sessionId: string) => Promise<void>;
   restorePendingPlan: (sessionId: string) => Promise<PendingPlanRefreshResult>;

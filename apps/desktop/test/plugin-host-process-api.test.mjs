@@ -150,6 +150,14 @@ export default async function () {}
   const expected = [...new Set(Object.values(PERMISSION_API_HINTS).flat())].sort();
   const missing = expected.filter((api) => !paths.has(api));
   assert.deepEqual(missing, [], `the plugin host process is missing ${missing.join(", ")}`);
+  // The two page-only jumps are the other way round: no permission maps to them
+  // (a panel page's click is the whole grant), so the devkit table cannot catch
+  // them and the names are asserted here instead. Declared in the SDK,
+  // allowlisted by the broker, and built by `buildApi()` — a missing one is an
+  // API no plugin page can ever call.
+  for (const api of ["ui.openSession", "ui.openView"]) {
+    assert.ok(paths.has(api), `the plugin host process is missing ${api}`);
+  }
 });
 
 test("models.list, embeddings.embed and conversations.* reach the broker with their payload", async (t) => {

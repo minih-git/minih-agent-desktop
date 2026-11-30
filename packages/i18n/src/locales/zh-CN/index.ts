@@ -3065,6 +3065,9 @@ sklm: {
   plugins: {
     hostTooOld: "此插件需要 Minih-Agent-Desktop {{required}} 或更高版本。请先升级应用，再重新安装。",
     hostTooOldGeneric: "此插件需要更高版本的 Minih-Agent-Desktop。请先升级应用，再重新安装。",
+    uiSessionUnavailable: "无法打开该任务的会话。",
+    uiViewNeedsSession: "请先打开一个会话，再打开这个插件视图。",
+    uiViewUnavailable: "无法打开该插件视图。",
     webhook: {
       title: "Webhook",
       permissionLabel: "接收 Webhook 请求",

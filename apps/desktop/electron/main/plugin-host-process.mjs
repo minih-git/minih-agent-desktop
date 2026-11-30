@@ -251,6 +251,10 @@ function buildApi() {
       getNotificationPermission: () => call("ui.getNotificationPermission"),
       requestNotificationPermission: () => call("ui.requestNotificationPermission"),
       showNativeNotification: (input) => call("ui.showNativeNotification", [input]),
+      // A page's own click, forwarded to the shell. The broker refuses the
+      // same two names from this process: they stand for a user gesture.
+      openSession: (input) => call("ui.openSession", [input ?? {}]),
+      openView: (input) => call("ui.openView", [input ?? {}]),
     },
     project: {
       create: (input) => call("project.create", [input ?? {}]),

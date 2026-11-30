@@ -3049,6 +3049,9 @@ sklm: {
   },
   "plugins": {
     ...en.plugins,
+    uiSessionUnavailable: "No se pudo abrir la conversación de esa tarea.",
+    uiViewNeedsSession: "Abre una conversación antes de abrir esta vista del complemento.",
+    uiViewUnavailable: "No se pudo abrir esa vista del complemento.",
     webhook: en.plugins.webhook,
     schedules: en.plugins.schedules,
     interruptionTitle: "El trabajo del complemento finalizará",

@@ -158,6 +158,17 @@ export type PluginViewMeta = {
    */
   placement: PluginViewPlacement;
 };
+/**
+ * What a plugin page asked the shell to open (`pi.ui.openSession` /
+ * `pi.ui.openView`, spec 07-plugins/03 §ui).
+ *
+ * Main has already checked the permission, the manifest declaration and the
+ * task ledger; the renderer resolves the id against the views registered right
+ * now and performs the jump. Nothing here carries plugin content.
+ */
+export type PluginUiActivation =
+  | { kind: "session"; sessionId: string }
+  | { kind: "view"; pluginId: string; viewId: string };
 
 /** A user-invoked text action available beside the Composer controls. */
 export type PluginComposerTransformMeta = {

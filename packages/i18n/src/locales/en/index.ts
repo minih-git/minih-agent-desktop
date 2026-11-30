@@ -3097,6 +3097,9 @@ sklm: {
   plugins: {
     hostTooOld: "This plugin needs Minih-Agent-Desktop {{required}} or newer. Update the app, then install it again.",
     hostTooOldGeneric: "This plugin needs a newer Minih-Agent-Desktop. Update the app, then install it again.",
+    uiSessionUnavailable: "Couldn't open that task's conversation.",
+    uiViewNeedsSession: "Open a conversation before opening this plugin view.",
+    uiViewUnavailable: "Couldn't open that plugin view.",
     webhook: {
       title: "Webhooks",
       permissionLabel: "Receive webhook requests",

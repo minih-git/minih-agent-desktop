@@ -1576,6 +1576,29 @@ export type PluginTaskChangedEvent = {
   taskId: string;
   stage: string;
 };
+/**
+ * `pi.ui.openSession` input: the conversation to jump to.
+ *
+ * The host checks it against the task ledger, so the id has to be a task's own
+ * session — any task, whoever started it. A session no task owns is
+ * `NOT_FOUND`; a plugin without `tasks.read` is `PERMISSION_DENIED`.
+ */
+export type PluginUiOpenSessionInput = {
+  sessionId: string;
+};
+
+/**
+ * `pi.ui.openView` input: the view to open, by the local id from
+ * `contributes.views[].id` or by the namespaced `<pluginId>/<id>` form.
+ *
+ * A `sidebar` view opens as its full page; a `panel` view opens as a work-panel
+ * tab, which needs an active local conversation. An id this plugin does not
+ * declare is `INVALID_ARGUMENT`.
+ */
+export type PluginUiOpenViewInput = {
+  viewId: string;
+};
+
 export type PluginHostApi = {
   app: {
     getVersion: () => Promise<string>;
@@ -1630,6 +1653,20 @@ export type PluginHostApi = {
     showNativeNotification: (
       input: PluginNativeNotificationInput,
     ) => Promise<PluginNativeNotificationResult>;
+    /**
+     * Jump to a task's conversation, the way the sidebar would (`tasks.read`).
+     *
+     * Panel, view and widget pages only: the call stands for a click the person
+     * made in the plugin's own page.
+     */
+    openSession: (input: PluginUiOpenSessionInput) => Promise<void>;
+    /**
+     * Open one of this plugin's own `contributes.views` (`ui.view`), in the
+     * placement it declared.
+     *
+     * Panel, view and widget pages only, like `openSession`.
+     */
+    openView: (input: PluginUiOpenViewInput) => Promise<void>;
   };
   project: {
     create: (input: { path: string }) => Promise<PluginProjectRecord>;

@@ -69,6 +69,13 @@ export type PluginTaskService = {
     manifestMaxPermission: PluginTaskPermissionMode,
   ) => Promise<unknown>;
   owner?: (taskId: string) => Promise<string | null>;
+  /**
+   * Which task owns a conversation, resolved over the ledger and the caller's
+   * `tasks.read`. `NOT_FOUND` when no task owns it — `ui.openSession` needs to
+   * know that before the shell moves, so it cannot accept an id it merely
+   * recognized.
+   */
+  sessionTask?: (pluginId: string, sessionId: string) => Promise<string>;
 };
 
 export type PluginTasksHostService = {

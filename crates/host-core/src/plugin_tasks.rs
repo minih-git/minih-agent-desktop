@@ -55,7 +55,7 @@ use uuid::Uuid;
 mod ledger;
 mod roster;
 
-pub use ledger::{get, list, owner, LedgerQuery};
+pub use ledger::{get, list, owner, session_task, LedgerQuery};
 pub use roster::{employee, roster, Employee};
 
 #[cfg(test)]

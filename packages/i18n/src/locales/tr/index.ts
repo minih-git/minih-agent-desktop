@@ -3058,6 +3058,9 @@ sklm: {
   },
   plugins: {
     ...en.plugins,
+    uiSessionUnavailable: "Bu görevin sohbeti açılamadı.",
+    uiViewNeedsSession: "Bu eklenti görünümünü açmadan önce bir sohbet açın.",
+    uiViewUnavailable: "Bu eklenti görünümü açılamadı.",
     hostTooOld: "Bu eklenti Minih-Agent-Desktop {{required}} veya daha yenisini gerektirir. Uygulamayı güncelleyip yeniden kurun.",
     hostTooOldGeneric: "Bu eklenti daha yeni bir Minih-Agent-Desktop gerektirir. Uygulamayı güncelleyip yeniden kurun.",
     webhook: en.plugins.webhook,

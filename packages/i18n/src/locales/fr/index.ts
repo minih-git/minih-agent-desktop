@@ -3050,6 +3050,9 @@ sklm: {
   },
   "plugins": {
     ...en.plugins,
+    uiSessionUnavailable: "Impossible d'ouvrir la conversation de cette tâche.",
+    uiViewNeedsSession: "Ouvrez d'abord une conversation avant d'ouvrir cette vue du plugin.",
+    uiViewUnavailable: "Impossible d'ouvrir cette vue du plugin.",
     webhook: en.plugins.webhook,
     schedules: en.plugins.schedules,
     interruptionTitle: "Le travail du greffon va s'arrêter",

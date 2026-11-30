@@ -3050,6 +3050,9 @@ sklm: {
   },
   "plugins": {
     ...en.plugins,
+    uiSessionUnavailable: "Die Unterhaltung dieser Aufgabe konnte nicht geöffnet werden.",
+    uiViewNeedsSession: "Öffnen Sie zuerst eine Unterhaltung, bevor Sie diese Plugin-Ansicht öffnen.",
+    uiViewUnavailable: "Die Plugin-Ansicht konnte nicht geöffnet werden.",
     webhook: en.plugins.webhook,
     schedules: en.plugins.schedules,
     interruptionTitle: "Plugin-Arbeit wird beendet",

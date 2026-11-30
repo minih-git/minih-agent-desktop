@@ -37,6 +37,7 @@ import { runLiveVoiceShortcut } from "../voice/live/live-voice-shortcuts";
 import { useSidebarTransition } from "./useSidebarTransition";
 import { useStartupWatchdog } from "./useStartupWatchdog";
 import { useTraySessions } from "./useTraySessions";
+import { usePluginUiActivation } from "../plugins/usePluginUiActivation";
 import { useRouterModelProfileSync } from "./useRouterModelProfileSync";
 
 const MODIFIER_ONLY_KEYS = new Set([
@@ -200,6 +201,9 @@ export function useAppShellRuntime() {
     setSidebarCollapsed(false);
   }, []);
   useTraySessions({ setSearchOpen, reopenSidebar });
+  // A plugin page's own click asks the shell to move: the same store action the
+  // notification bell uses, so there is one navigation path (phase E, H-a).
+  usePluginUiActivation();
   // The gateway's own per-model profile, applied once at start: an installed app
   // picks up a profile change without the user opening Settings.
   useRouterModelProfileSync();

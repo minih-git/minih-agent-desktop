@@ -55,6 +55,34 @@ export type PluginNotificationTarget =
   | { kind: "command"; pluginId: string; commandId: string };
 
 /**
+ * Resolve one of a plugin's own views against what this host registered.
+ *
+ * The same second check `pluginNotificationTarget` makes for a link click, in
+ * the form `pi.ui.openView` needs: the renderer is the only place that holds the
+ * live registrations, so a view that was withdrawn, disabled, or replaced
+ * between the click and the jump resolves to null instead of opening whatever
+ * now answers to that id.
+ */
+export function pluginViewTarget(
+  pluginId: string,
+  viewId: string,
+  views: readonly PluginViewMeta[],
+): PluginNotificationTarget | null {
+  const view = views.find(
+    (item) => item.pluginId === pluginId && item.viewId === viewId,
+  );
+  if (!view) return null;
+  return {
+    kind: "view",
+    pluginId,
+    viewId: view.viewId,
+    ref: view.ref,
+    placement: view.placement,
+    ...(view.icon ? { icon: view.icon } : {}),
+  };
+}
+
+/**
  * Resolve a plugin row's `linkJson` — `{ "view": "<id>" }` or
  * `{ "command": "<id>" }` — against the rows this host currently offers.
  *
@@ -84,18 +112,7 @@ export function pluginNotificationTarget(
   if (typeof value !== "string" || value === "") return null;
 
   if (kind === "view") {
-    const view = views.find(
-      (item) => item.pluginId === notification.pluginId && item.viewId === value,
-    );
-    if (!view) return null;
-    return {
-      kind: "view",
-      pluginId: notification.pluginId,
-      viewId: view.viewId,
-      ref: view.ref,
-      placement: view.placement,
-      ...(view.icon ? { icon: view.icon } : {}),
-    };
+    return pluginViewTarget(notification.pluginId, value, views);
   }
   if (kind === "command") {
     return { kind: "command", pluginId: notification.pluginId, commandId: value };

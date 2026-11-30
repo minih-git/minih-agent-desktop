@@ -16,6 +16,7 @@
 //! | `pluginTasks.send` | `{ pluginId, taskId, prompt }` | `tasks.manage` | `{ taskId, sessionId, employeeId }` |
 //! | `pluginTasks.stop` | `{ pluginId, taskId }` | `tasks.manage` | `{ taskId, sessionId, employeeId }` |
 //! | `pluginTasks.owner` | `{ taskId }` | none (host-internal) | `{ pluginId }` |
+//! | `pluginTasks.sessionTask` | `{ pluginId, sessionId }` | `tasks.read` | `{ taskId }` |
 //!
 //! `get` needs `tasks.manage`, not `tasks.read`, even though it only reads: it
 //! addresses one task by id, and an id that is not the caller's is answered
@@ -136,6 +137,17 @@ pub(super) async fn handle(
             plugin_tasks::owned_open_task(&st.db, &grant.plugin_id, task_id)
                 .map(target_json)
                 .map_err(map)
+        }
+        // A task's own conversation, for `pi.ui.openSession`. Read-scoped like
+        // `list`, and answered for any task rather than only the caller's: the
+        // jump is a navigation the person could make from the sidebar, and the
+        // ledger row is the only thing that proves the session is one.
+        "pluginTasks.sessionTask" => {
+            let plugin_id = plugin_id(&params)?;
+            let session_id = required_str(&params, "sessionId")?;
+            let st = state.lock().await;
+            grant(&st, &plugin_id, &[READ])?;
+            plugin_tasks::session_task(&st.db, session_id).map_err(map)
         }
         // Host-internal: which plugin owns this task. No plugin id in the
         // params and no plugin permission to check — the caller is the host.

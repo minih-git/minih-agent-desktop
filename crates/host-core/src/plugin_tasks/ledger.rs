@@ -170,3 +170,25 @@ pub fn owner(db: &Database, task_id: &str) -> Result<Value> {
     };
     Ok(json!({ "pluginId": plugin_id }))
 }
+
+/// Which task owns a conversation — any task, whatever started it.
+///
+/// A task's own session is the one destination a plugin page may ask the shell
+/// to open (`pi.ui.openSession`), and this is the host's answer to "is that
+/// session a task's?". It is deliberately wider than [`owner`]: the jump is a
+/// navigation the person could make by hand from the sidebar, so a plugin that
+/// may read the task list may point at any task in it. A session no task owns
+/// is `NOT_FOUND`, never an empty answer, because the caller has to distinguish
+/// "not a task" from "a task with no owner".
+pub fn session_task(db: &Database, session_id: &str) -> Result<Value> {
+    let session_id = required_id(session_id, "sessionId")?;
+    let task_id: Option<String> = db
+        .conn()
+        .prepare_cached("SELECT id FROM tasks WHERE session_id=?1")?
+        .query_row(params![session_id], |row| row.get(0))
+        .optional()?;
+    let Some(task_id) = task_id else {
+        return Err(anyhow!("NOT_FOUND: task"));
+    };
+    Ok(json!({ "taskId": task_id }))
+}

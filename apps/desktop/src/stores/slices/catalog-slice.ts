@@ -72,6 +72,7 @@ export function createCatalogSlice({
   | "markAllNotificationsRead"
   | "clearNotifications"
   | "openNotification"
+  | "openPluginTarget"
   | "acknowledgeSessionOutcome"
   | "acknowledgePrompt"
 > {
@@ -549,6 +550,54 @@ export function createCatalogSlice({
       await get().refreshNotifications();
     },
 
+    /**
+     * The shell's one jump for a resolved plugin target.
+     *
+     * A bell row and `pi.ui.openView` ask for the same thing, so they end here:
+     * a `sidebar` view is the full page, a `panel` view is a work-panel tab that
+     * needs a local conversation to own it, and a command runs through Main,
+     * which resolves the id and the owner in the same call. Throwing is part of
+     * the contract — a caller that cannot open its target says so instead of
+     * claiming the click worked.
+     */
+    openPluginTarget: async (target) => {
+      if (target.kind === "view") {
+        if (target.placement === "sidebar") {
+          // The sidebar entry is a toggle for its own row, but a click elsewhere
+          // asks to open the view, never to leave it: when it is already the
+          // current page, stay there instead of closing it.
+          if (get().page === "pluginView" && get().pluginViewRef === target.ref) {
+            return;
+          }
+          get().openSidebarPluginView(target.ref);
+          return;
+        }
+        // A work-panel tab is owned by a conversation and the panel is only
+        // visible on the chat page, so this needs a local session and a chat
+        // page. Without one, opening silently would be a fake success.
+        const session = get().activeSessionId
+          ? get().sessions.find(
+              (candidate) => candidate.id === get().activeSessionId,
+            )
+          : undefined;
+        if (!session || isRemoteSession(session)) {
+          throw pluginNotificationViewError();
+        }
+        if (get().page !== "chat") {
+          get().setPage("chat");
+        }
+        get().openWorkPanelTab(pluginWorkPanelTab(target.pluginId, target.viewId));
+        return;
+      }
+      // Main resolves the id and checks that this plugin owns it inside the same
+      // call, so nothing the renderer looked up earlier can run another plugin's
+      // command (no search-then-execute window).
+      await api.executePluginNotificationCommand(
+        target.pluginId,
+        target.commandId,
+      );
+    },
+
     openNotification: async (id) => {
       const notification = get().notifications.find((item) => item.id === id);
       if (!notification) return;
@@ -572,48 +621,7 @@ export function createCatalogSlice({
           // a link-less reminder would claim a click that goes nowhere worked.
           throw pluginNotificationTargetError();
         }
-        if (target?.kind === "view") {
-          if (target.placement === "sidebar") {
-            // The sidebar entry is a toggle for its own row, but a notification
-            // click asks to open the view, never to leave it: when it is already
-            // the current page, stay there instead of closing it.
-            if (
-              get().page === "pluginView" &&
-              get().pluginViewRef === target.ref
-            ) {
-              return;
-            }
-            get().openSidebarPluginView(target.ref);
-            return;
-          }
-          // A work-panel tab is owned by a conversation and the panel is only
-          // visible on the chat page, so this needs a local session and a chat
-          // page. Without one, opening silently would be a fake success.
-          const session = get().activeSessionId
-            ? get().sessions.find(
-                (candidate) => candidate.id === get().activeSessionId,
-              )
-            : undefined;
-          if (!session || isRemoteSession(session)) {
-            throw pluginNotificationViewError();
-          }
-          if (get().page !== "chat") {
-            get().setPage("chat");
-          }
-          get().openWorkPanelTab(
-            pluginWorkPanelTab(target.pluginId, target.viewId),
-          );
-          return;
-        }
-        if (target?.kind === "command") {
-          // Main resolves the id and checks that this plugin owns it inside the
-          // same call, so nothing the renderer looked up earlier can run
-          // another plugin's command (no search-then-execute window).
-          await api.executePluginNotificationCommand(
-            target.pluginId,
-            target.commandId,
-          );
-        }
+        if (target) await get().openPluginTarget(target);
         return;
       }
       const intent = sessionRuntime.beginNavigationIntent();

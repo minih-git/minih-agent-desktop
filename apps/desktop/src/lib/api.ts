@@ -88,6 +88,7 @@ import type {
   PluginServiceStatus,
   PluginProviderCatalogMeta,
   PluginViewMeta,
+  PluginUiActivation,
   PluginScenicThemesDestinationMeta,
   PluginTheme,
   MarketPluginSummary,
@@ -2385,5 +2386,16 @@ export const api = {
   onPluginLauncherShown: (listener: () => void) => {
     if (!window.minihAgent?.on) return () => undefined;
     return window.minihAgent.on(IPC.event.pluginLauncherShown, () => listener());
+  },
+  /**
+   * A plugin page asked to open a task's conversation or one of its own views.
+   * Main has already checked the permission and the target; the shell performs
+   * the jump, so a bell row and a plugin page's own button take one path.
+   */
+  onPluginUiActivate: (listener: (target: PluginUiActivation) => void) => {
+    if (!window.minihAgent?.on) return () => undefined;
+    return window.minihAgent.on(IPC.event.pluginUiActivate, (payload) =>
+      listener(payload as PluginUiActivation),
+    );
   },
 };

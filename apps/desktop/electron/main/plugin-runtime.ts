@@ -15,6 +15,11 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 
 import { normalizePluginNotification, type PluginNotificationInput } from "./plugin-notification-center";
 import {
+  normalizePluginOpenSessionInput,
+  normalizePluginOpenViewInput,
+  type PluginUiTarget,
+} from "./plugin-ui-navigation";
+import {
   conversationResultCount,
   normalizePluginConversationInput,
   readConversationArchiveSwitch,
@@ -430,6 +435,13 @@ export type PluginHostServices = {
   readClipboardHistory: () => Promise<ClipboardHistoryEntry[]>;
   openPanel: (request: PluginPanelRequest) => Promise<void>;
   closePanel: (pluginId: string) => Promise<void>;
+  /**
+   * Hand the shell a target a plugin page asked to open (`ui.openSession` /
+   * `ui.openView`). The renderer performs the jump through its own store, so
+   * the placement rules and the "a work-panel tab needs a conversation" answer
+   * stay in one place instead of being duplicated in the main process.
+   */
+  activatePluginUi?: (target: PluginUiTarget) => void;
   /** Single-hop transport; the runtime owns redirect and timeout policy. */
   fetch?: PluginFetchTransport;
   /** The reviewed desktop operation controller shared with MCP. */
@@ -649,6 +661,11 @@ const HOST_API_ALLOWLIST = new Set([
   "plugin.getDataPath",
   "ui.openPanel",
   "ui.closePanel",
+  // Page-only jumps. Listed so the panel bridge and the plugin process reach
+  // the same two names, and dispatched by the runtime rather than by
+  // `hostApi()`: only a plugin page may call them (spec 07-plugins/03 §ui).
+  "ui.openSession",
+  "ui.openView",
   "ui.showToast",
   "ui.notify",
   "notify.center",
@@ -2705,6 +2722,12 @@ export class PluginRuntime {
           title: String(payload?.title ?? "Plugin"),
           body: payload?.body ? String(payload.body) : undefined,
         });
+      case "ui.openSession":
+        await this.openPluginSession(loaded, payload);
+        return { ok: true };
+      case "ui.openView":
+        await this.openPluginView(loaded, payload);
+        return { ok: true };
       case "ui.closePanel":
         await api.ui.closePanel();
         return { ok: true };
@@ -3861,6 +3884,17 @@ export class PluginRuntime {
         // in one flat module, so this runtime grows by these lines only.
         return this.runPluginConversationCall(loaded, api, args[0]);
       }
+      case "ui.openSession":
+      case "ui.openView": {
+        // Both stand for a click in the plugin's own page. The plugin process
+        // has no page, so the same names it can see on `pi.ui` are refused
+        // here with the reason rather than opening the person's screen from a
+        // background service.
+        throw apiError(
+          "PERMISSION_DENIED",
+          `${api} is only available to a plugin panel, view or widget page: it opens a surface for the person, so it has to come from their own click`,
+        );
+      }
       case "tasks.roster":
       case "tasks.list":
       case "tasks.create":
@@ -3971,6 +4005,56 @@ export class PluginRuntime {
       ts: Date.now(),
     });
     return answer;
+  }
+
+  /**
+   * `ui.openSession` from a plugin page: the person's own click on a card.
+   *
+   * The task ledger decides whether the id names a destination at all, so a
+   * plugin cannot use this as a way to read, or to point at, a conversation no
+   * task owns. The jump itself is the renderer's — the same one the sidebar and
+   * the notification bell make — so the plugin never sees the session it named,
+   * and the host never reimplements "open a conversation" in the main process.
+   */
+  private async openPluginSession(loaded: LoadedPlugin, payload: unknown): Promise<void> {
+    this.assertPermission(loaded, "tasks.read");
+    const { sessionId } = normalizePluginOpenSessionInput(payload);
+    const tasks = this.services.pluginTasks;
+    if (!tasks?.sessionTask) {
+      throw apiError("UNSUPPORTED", "host api not available: ui.openSession");
+    }
+    // The host answers `NOT_FOUND` for a conversation no task owns; that is the
+    // code the page has to see, so the error travels unchanged.
+    await tasks.sessionTask(loaded.manifest.id, sessionId);
+    if (!this.services.activatePluginUi) {
+      throw apiError("UNSUPPORTED", "host api not available: ui.openSession");
+    }
+    this.services.activatePluginUi({ kind: "session", sessionId });
+  }
+
+  /**
+   * `ui.openView` from a plugin page: one of the plugin's own declared views.
+   *
+   * Placement is not decided here. The renderer resolves the id against the
+   * views the host registered *now*, exactly as a notification link click does,
+   * so a view that was withdrawn between the click and the jump opens nothing
+   * rather than the wrong surface.
+   */
+  private async openPluginView(loaded: LoadedPlugin, payload: unknown): Promise<void> {
+    this.assertPermission(loaded, "ui.view");
+    const { viewId } = normalizePluginOpenViewInput(
+      payload,
+      loaded.manifest.id,
+      loaded.manifest,
+    );
+    if (!this.services.activatePluginUi) {
+      throw apiError("UNSUPPORTED", "host api not available: ui.openView");
+    }
+    this.services.activatePluginUi({
+      kind: "view",
+      pluginId: loaded.manifest.id,
+      viewId,
+    });
   }
 
   /**

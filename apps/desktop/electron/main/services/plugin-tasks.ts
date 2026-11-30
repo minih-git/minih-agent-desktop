@@ -48,5 +48,16 @@ export function createPluginTaskService(deps: Dependencies) {
       }
       return host.call(`pluginTasks.${method}`, args);
     },
+    /**
+     * Which task owns a conversation (`pluginTasks.sessionTask`). The host
+     * checks the caller's `tasks.read` and answers `NOT_FOUND` for a session no
+     * task owns, so `ui.openSession` has one gate to trust.
+     */
+    async sessionTask(pluginId: string, sessionId: string): Promise<string> {
+      const host = deps.getHost();
+      if (!host) throw Object.assign(new Error("Task lookup failed: host unavailable"), { code: "UNSUPPORTED" });
+      const answer = await host.call<{ taskId: string }>("pluginTasks.sessionTask", { pluginId, sessionId });
+      return answer.taskId;
+    },
   };
 }

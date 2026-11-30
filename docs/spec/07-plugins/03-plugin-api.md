@@ -210,6 +210,10 @@ pi.ui.showNativeNotification(input: {
   title: string
   body?: string
 }): Promise<{ shown: boolean; permission: PluginNotificationPermission }>
+// Page-only jumps: a panel, view or widget page reaches them through
+// `pluginBridge`; the plugin process is refused (see below).
+pi.ui.openSession(input: { sessionId: string }): Promise<void>
+pi.ui.openView(input: { viewId: string }): Promise<void>
 
 type PluginNotificationPermission = "granted" | "denied" | "unknown" | "unsupported"
 ```
@@ -224,6 +228,25 @@ not report a result. Native delivery is best-effort: an OS policy may suppress
 the banner without changing the durable task notification inbox. Clicking a
 delivered plugin notification restores and focuses the main window, but never
 activates a session or creates a durable task notification.
+
+`ui.openSession({ sessionId })` and `ui.openView({ viewId })` are the two jumps
+a plugin page may ask for, and both stand for a click the person made in that
+page: a panel window, a docked view, and a floating widget reach them through
+`pluginBridge`, and the same name called from the plugin's own process — a
+background service has nobody to navigate — is `PERMISSION_DENIED` with that
+reason in the message. `openSession` requires `tasks.read` and accepts only a
+conversation some task owns, any task and whoever started it; anything else is
+`NOT_FOUND`, so a page cannot use the call to point at arbitrary conversations.
+Its effect is the sidebar's: the project and conversation switch, and the
+full-page view closes. `openView` requires `ui.view`, accepts a
+`contributes.views[].id` or the namespaced `<pluginId>/<id>` form, and answers
+`INVALID_ARGUMENT` for an id this plugin does not declare — including another
+plugin's namespace, so "not yours" and "not there" read the same. A `sidebar`
+view opens as its full page; a `panel` view opens as a work-panel tab, which
+needs an active local conversation and reports that instead of opening a tab
+nothing owns. Neither call creates a second navigation path: both end in the
+renderer jump a `notify.center` link click already uses, resolved against the
+views registered at that moment.
 
 ### project (requires `project.create`)
 

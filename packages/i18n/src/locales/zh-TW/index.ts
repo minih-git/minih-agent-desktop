@@ -3042,6 +3042,9 @@ sklm: {
   },
   plugins: {
     ...en.plugins,
+    uiSessionUnavailable: "無法開啟該任務的會話。",
+    uiViewNeedsSession: "請先開啟一個會話，再開啟這個外掛檢視。",
+    uiViewUnavailable: "無法開啟該外掛檢視。",
     hostTooOld: "此外掛需要 Minih-Agent-Desktop {{required}} 或更新版本。請先升級應用程式，再重新安裝。",
     hostTooOldGeneric: "此外掛需要更新版本的 Minih-Agent-Desktop。請先升級應用程式，再重新安裝。",
     webhook: en.plugins.webhook,

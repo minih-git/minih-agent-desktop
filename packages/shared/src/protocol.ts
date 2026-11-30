@@ -608,6 +608,12 @@ export const IPC = {
     pluginCredentialDialog: "minih-agent-desktop/plugin/event/credentialsDialog",
     extensionsStatus: "minih-agent-desktop/extensions/event/status",
     pluginLauncherShown: "minih-agent-desktop/pluginLauncher/event/shown",
+    /**
+     * A plugin page asked the shell to open a task's conversation or one of its
+     * own views (`pi.ui.openSession` / `pi.ui.openView`). Main has already
+     * checked the permission and the target; the renderer performs the jump.
+     */
+    pluginUiActivate: "minih-agent-desktop/plugin/event/uiActivate",
     agentMessage: "minih-agent-desktop/agent/event/message",
     agentQueueChanged: "minih-agent-desktop/agent/event/queueChanged",
     hostStatus: "minih-agent-desktop/app/event/hostStatus",

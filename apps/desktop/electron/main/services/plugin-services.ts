@@ -373,6 +373,10 @@ export function createPluginServices({
       sendToRenderer(IPC.event.notificationChanged, { notification: result.notification });
       return { id: result.id };
     },
+    // A plugin page's own click, performed by the shell: the renderer resolves
+    // the id against the views registered right now and makes the same jump the
+    // notification bell makes, so there is one navigation path and not two.
+    activatePluginUi: (target) => sendToRenderer(IPC.event.pluginUiActivate, target),
     getNotificationPermission: getPluginNotificationPermission,
     requestNotificationPermission: async () => {
       const permission = await requestPluginNotificationPermission();
