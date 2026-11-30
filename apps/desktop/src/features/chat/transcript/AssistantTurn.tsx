@@ -1,4 +1,5 @@
 import {
+  Fragment,
   memo,
   useMemo,
   useRef,
@@ -46,8 +47,7 @@ import {
 } from "./shared";
 import { activityItemsEqual } from "./ActivityGroup";
 import { GeneratedImages } from "./GeneratedImages";
-import { ToolImageStrip } from "./ToolImageStrip";
-import { turnToolImages } from "./turn-tool-images";
+import { imageSegmentActivePart, segmentTurnImages } from "./turn-image-segments";
 import { MessageRow } from "./MessageRow";
 import { ReviewChangeCard } from "../../../components/ReviewChangeCard";
 import { ToolRow } from "./ToolRow";
@@ -343,12 +343,6 @@ export const AssistantTurn = memo(function AssistantTurn({
   const toolsRef = useRef(summary.tools);
   const tools = reuseReferences(toolsRef.current, summary.tools);
   toolsRef.current = tools;
-  // A generated batch is the turn's answer and keeps its own gallery per call;
-  // every other tool's images merge into one strip of small tiles for the turn.
-  const generatedImages = useMemo(() => tools
-    .filter((message) => message.toolName === "GenerateImages")
-    .map((message) => <GeneratedImages key={message.id} message={message} />), [tools]);
-  const toolImages = useMemo(() => turnToolImages(tools), [tools]);
   // Delegation status/timing depends on actual tool messages, never on thinking
   // or text and never on a Task's attached child transcript identity.
   const delegationItems = useMemo(() => tools.map((message) => ({ kind: "tool" as const, message })), [tools]);
@@ -387,7 +381,10 @@ export const AssistantTurn = memo(function AssistantTurn({
   // included) and counts only the rows the reader can see.
   const elapsedMs = useMemo(() => turnElapsedMs(entry.parts), [entry.parts]);
   const steps = visibleStepCount(summary.activityItems, showThinking);
-  const segments = useMemo(() => segmentTurnProcess(process), [process]);
+  const imageSegments = useMemo(() => segmentTurnImages(process).map((segment) => ({
+    ...segment,
+    processSegments: segmentTurnProcess(segment.parts),
+  })), [process]);
   // The live tail is the turn's actual last part. A process chunk opens and
   // reports live state only while it owns that part, so a superseded thinking
   // chunk cannot keep a false "Thinking" header once a Bash call or a separate
@@ -405,50 +402,52 @@ export const AssistantTurn = memo(function AssistantTurn({
       aria-label={t("chat.assistantMessage")}
     >
       <div className="message-col">
-        {folded ? (
-          segments.map((segment) => {
-            if (segment.kind === "run") {
-              return <StandaloneRunRow key={`run-${segment.key}`} segment={segment} />;
-            }
-            const ownsActiveTail =
-              activePart !== undefined && segment.parts.includes(activePart);
-            return (
+        {imageSegments.map((imageSegment) => {
+          const segmentActivePart = imageSegmentActivePart(imageSegment, activePart);
+          const context = { ...partContext, activePart: segmentActivePart };
+          return <Fragment key={imageSegment.key}>
+            {folded ? (
+              imageSegment.processSegments.map((segment) => {
+                if (segment.kind === "run") {
+                  return <StandaloneRunRow key={`run-${segment.key}`} segment={segment} />;
+                }
+                const ownsActiveTail =
+                  segmentActivePart !== undefined && segment.parts.includes(segmentActivePart);
+                return (
+                  <TurnProcess
+                    key={`process-${segment.key}`}
+                    turnId={segment.key}
+                    processParts={segment.parts}
+                    turnParts={entry.parts}
+                    isActive={isActive && ownsActiveTail}
+                    delegationStatuses={turnDelegationStatuses}
+                  >
+                    <AssistantTurnParts parts={segment.parts} {...context} />
+                  </TurnProcess>
+                );
+              })
+            ) : foldedWhole ? (
               <TurnProcess
-                key={`process-${segment.key}`}
-                turnId={segment.key}
-                processParts={segment.parts}
+                turnId={imageSegment.key}
+                processParts={imageSegment.parts}
                 turnParts={entry.parts}
-                isActive={isActive && ownsActiveTail}
+                isActive={isActive && Boolean(segmentActivePart)}
                 delegationStatuses={turnDelegationStatuses}
               >
-                <AssistantTurnParts parts={segment.parts} {...partContext} />
+                <AssistantTurnParts parts={imageSegment.parts} {...context} flat dense />
               </TurnProcess>
-            );
-          })
-        ) : foldedWhole ? (
-          // The default reading: one header states how long the turn took, and
-          // the body holds the narration with a single line per step. The
-          // answer stays outside, so a finished turn shows the conclusion.
-          <TurnProcess
-            turnId={entry.id}
-            processParts={process}
-            turnParts={entry.parts}
-            isActive={isActive}
-            delegationStatuses={turnDelegationStatuses}
-          >
-            <AssistantTurnParts parts={process} {...partContext} flat dense />
-          </TurnProcess>
-        ) : (
-          <AssistantTurnParts
-            parts={process}
-            {...partContext}
-            flat
-            openDetails={openProcessDetails}
-          />
-        )}
+            ) : (
+              <AssistantTurnParts
+                parts={imageSegment.parts}
+                {...context}
+                flat
+                openDetails={openProcessDetails}
+              />
+            )}
+            {imageSegment.imageMessage ? <GeneratedImages message={imageSegment.imageMessage} /> : null}
+          </Fragment>;
+        })}
         <AssistantTurnParts parts={responses} {...partContext} />
-        {generatedImages}
-        <ToolImageStrip images={toolImages} />
         {slotReply ? <TurnChangesCard tools={tools} /> : null}
         {!isActive && metaMessage ? (
           <MessageMeta

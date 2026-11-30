@@ -38,10 +38,9 @@ const tick = () => new Promise<void>((resolve) => setTimeout(() => resolve(), 0)
 /**
  * Real turn rendering with fixtures only at the native file API boundary.
  *
- * A turn's tool images are a single row of small tiles, one press away from the
- * shared viewer; a generated batch keeps its large gallery. Proof, in a real
- * renderer: the row is one strip, dragging it scrolls instead of opening a
- * tile, and a failed image keeps its place.
+ * Each tool call's images follow its chronological process chunk, outside
+ * disclosures. The shared viewer walks that call's small tiles; generated
+ * batches retain their large gallery. Only the native file API is a fixture.
  */
 export async function toolImagesProbe(i18n: i18n) {
   const initial = useAppStore.getState();
@@ -102,10 +101,14 @@ export async function toolImagesProbe(i18n: i18n) {
       await i18n.changeLanguage(locale);
       flushSync(() => root.render(null));
       renderTurn(messages);
-      // One strip for the whole turn, one tile per image, and no card: Read's
-      // image and the MCP call's two images share a row.
+      // Each call owns its strip, before the answer and outside folded details.
       await until(() => host.querySelectorAll(".tool-image-strip-item img").length === 3, "Read/MCP images missing from the strip");
-      assert(host.querySelectorAll(".tool-images").length === 1, "each tool call made its own row");
+      assert(host.querySelectorAll(".tool-images").length === 2, "images were merged at the turn tail instead of following their calls");
+      const rows = [...host.querySelectorAll(".tool-images")];
+      assert(rows[0]?.querySelectorAll(".tool-image-strip-item").length === 1, "Read lost its own strip");
+      assert(rows[1]?.querySelectorAll(".tool-image-strip-item").length === 2, "MCP lost its own strip");
+      const answer = host.querySelector('[data-message-id="answer"]');
+      assert(answer && rows.every((row) => row.compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING), "tool images moved after the answer");
       assert(host.querySelectorAll(".generated-image-card").length === 0, "tool images still rendered as large cards");
       assert(host.querySelector(".tool-images")?.getAttribute("aria-label") === i18n.t("chat.toolImages"), "the strip is not labelled");
       assert(tiles()[0]?.getAttribute("aria-label") === `${i18n.t("chat.toolImages")} 1`, "a tile has no accessible name");
@@ -118,7 +121,7 @@ export async function toolImagesProbe(i18n: i18n) {
       click(tiles()[2]);
       await until(() => !!document.querySelector("dialog.generated-image-viewer[open] img"), "tile did not open the viewer");
       const dialog = document.querySelector<HTMLDialogElement>("dialog.generated-image-viewer")!;
-      assert(dialog.querySelectorAll(".generated-image-viewer-thumb").length === 3, "the viewer does not walk the whole row");
+      assert(dialog.querySelectorAll(".generated-image-viewer-thumb").length === 2, "the viewer does not walk the call's own images");
       assert(!dialog.querySelector(`button[aria-label="${i18n.t("chat.previewFile")}"]`), "inline bytes exposed a file action");
       assert(!dialog.querySelector(`button[aria-label="${i18n.t("settings.revealGeneratedImage")}"]`), "inline bytes exposed reveal action");
       await until(() => !!dialog.querySelector(".generated-image-viewer-viewport img[data-sized]"), "viewer did not decode the pressed image");
@@ -138,6 +141,28 @@ export async function toolImagesProbe(i18n: i18n) {
       assert(host.querySelectorAll(".tool-image-strip-item").length === 3, "active turn lost image results");
     }
     assert(reads.length === 0, "inline images unexpectedly accessed local files");
+
+    for (const density of ["standard", "compact", "detailed"] as const) {
+      flushSync(() => useAppStore.setState({ settings: { ...initial.settings, transcriptDensity: density, smoothStreaming: false } }));
+      flushSync(() => root.render(null));
+      renderTurn(messages.slice(0, 2), true);
+      const originalTile = tiles()[0];
+      const followUp: UiMessage = { id: "follow-up", role: "assistant", content: "Inspecting the next screenshot.", status: "complete", createdAt: "2026-11-27T00:00:02Z" };
+      const continued = [...messages.slice(0, 2), followUp, ...messages.slice(2)];
+      renderTurn(continued, true);
+      assert(tiles()[0] === originalTile, `${density}: appending work remounted the earlier image`);
+      for (const restored of [continued, JSON.parse(JSON.stringify(continued)) as UiMessage[]]) {
+        renderTurn(restored);
+        assert(tiles().length === 3, `${density}: restored/settled turn lost its images`);
+        const rows = [...host.querySelectorAll(".tool-images")];
+        const answer = host.querySelector('[data-message-id="answer"]');
+        assert(answer && rows.every((row) => row.compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING), `${density}: image followed the answer`);
+        const afterFirst = rows[0]?.nextElementSibling;
+        assert(afterFirst && afterFirst.compareDocumentPosition(rows[1]!) & Node.DOCUMENT_POSITION_FOLLOWING, `${density}: later work did not stay between image results`);
+        assert(rows.every((row) => !row.closest(".tool-activity-body")), `${density}: image was hidden in process details`);
+      }
+    }
+    flushSync(() => useAppStore.setState({ settings: { ...initial.settings, transcriptDensity: "standard" } }));
 
     // A row wider than its container scrolls by drag, and the drag's click is
     // dropped instead of opening the tile it started on.
@@ -223,7 +248,7 @@ export async function toolImagesProbe(i18n: i18n) {
     await until(() => host.querySelectorAll(".tool-image-strip-item img").length === 3 && [...host.querySelectorAll<HTMLImageElement>(".tool-image-strip-item img")].every((image) => image.naturalWidth > 0), "snapshot images did not decode");
     console.log("TOOL_IMAGES_CAPTURE");
     await until(() => globalThis.toolImagesCaptureDone, "screenshot was not captured");
-    return { ok: true, locales: ["en", "zh-CN"], scenarios: ["read", "mcp-batch", "one-strip-per-turn", "collapsed-turn", "active-turn", "tile-opens-viewer", "viewer-navigation-zoom", "focus-return", "drag-scroll", "drag-suppresses-click", "failed-placeholder", "history-restore", "generated-gallery", "plugin-resource", "contained-reference"] };
+    return { ok: true, locales: ["en", "zh-CN"], scenarios: ["read", "mcp-batch", "per-call-strips", "chronological-image-position", "collapsed-turn", "active-turn", "tile-opens-viewer", "viewer-navigation-zoom", "focus-return", "drag-scroll", "drag-suppresses-click", "failed-placeholder", "history-restore", "generated-gallery", "plugin-resource", "contained-reference"] };
   } finally {
     flushSync(() => root.unmount());
     host.remove();
