@@ -677,9 +677,18 @@ fn unchanged_since_capture(
         &entity.entity_id,
     );
     match (current, before) {
-        (Ok(Some(current)), Some(before)) => merge_v2::same_version(&current, before),
-        // The record was absent when the merge ran and is absent now.
+        // A credential-excluded device is compared through the same projection
+        // its capture uses, or the credential the baseline still carries would
+        // read as a local edit on every run.
+        (Ok(Some(current)), Some(before)) => {
+            clock::same_capture(&current, before, config.include_secrets)
+        }
+        // The record was absent when the merge ran and is absent now, or the
+        // merge carries a tombstone for a record this device already dropped.
         (Ok(None), None) => true,
+        (Ok(None), Some(before)) => before.deleted,
+        // An unreadable capture, or a record that appeared since the merge,
+        // keeps its acknowledged version this run.
         _ => false,
     }
 }

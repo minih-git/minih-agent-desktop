@@ -225,7 +225,11 @@ pub(super) async fn restore(
             approvals,
         )?;
         config.restore_intent = Some(RestoreIntent {
-            target: candidate.manifest.clone(),
+            // The restored content published by the next run must carry the
+            // clocks this device just wrote, not the studied revision's old
+            // ones: a restore is this device's newest decision, so it has to win
+            // the merge instead of losing to a peer's earlier value.
+            target: restored.clone(),
             local_before: local.manifest.clone(),
             acknowledged: baseline::acknowledged(
                 base.as_ref().map(|b| &b.shared),
