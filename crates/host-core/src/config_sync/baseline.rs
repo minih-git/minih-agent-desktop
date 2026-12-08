@@ -1,11 +1,23 @@
 //! A cloud acknowledgement and its local projection are one atomic record.
-//! Credential opt-outs and device overlays must not manufacture local edits.
+//!
+//! `shared` is the last revision this device merged; `observed` is what this
+//! device looked like right after it applied that revision. Comparing a new
+//! capture against `observed` says whether the user changed anything here;
+//! comparing it against `shared` says what the vault already knows. Credential
+//! opt-outs and device-local overlays must not manufacture local edits, and an
+//! unacknowledged local edit must not be absorbed because another entity was
+//! written.
+
 use super::*;
 
 #[derive(Serialize, Deserialize)]
-pub(super) struct Baseline {
+pub(crate) struct Baseline {
     pub shared: RevisionManifest,
     pub observed: RevisionManifest,
+    /// The vault's device roster as of this acknowledgement, so a local run
+    /// republishes it without another read.
+    #[serde(default)]
+    pub devices: Vec<DeviceStamp>,
 }
 
 pub(super) fn load(st: &AppState, key: &VaultKey) -> Result<Option<Baseline>> {
@@ -23,6 +35,7 @@ pub(super) fn store(
     key: &VaultKey,
     shared: &RevisionManifest,
     observed: &RevisionManifest,
+    devices: &[DeviceStamp],
 ) -> Result<()> {
     persist_encrypted(
         st,
@@ -32,116 +45,103 @@ pub(super) fn store(
         &Baseline {
             shared: shared.clone(),
             observed: observed.clone(),
+            devices: devices.to_vec(),
         },
     )
 }
 
-pub(super) fn merge_input(
-    local: &mut RevisionManifest,
-    baseline: &Baseline,
-    include_secrets: bool,
-) {
-    let observed = logical_manifest_map(Some(&baseline.observed));
-    let shared = logical_manifest_map(Some(&baseline.shared));
-    for entity in &mut local.entities {
-        let id = logical_entity_key(entity);
-        let (Some(before), Some(acknowledged)) = (observed.get(&id), shared.get(&id)) else {
+/// One device's `shared` projection after an apply: every entity the apply
+/// acknowledged, and nothing else changed.
+pub(super) fn acknowledged(
+    previous: Option<&RevisionManifest>,
+    merged: &RevisionManifest,
+    applied: &BTreeSet<(String, String)>,
+) -> RevisionManifest {
+    let mut values = manifest_map(previous);
+    for entity in &merged.entities {
+        if !applied.contains(&entity_key(entity)) {
             continue;
-        };
-        if merge::same_version(entity, before) {
-            *entity = acknowledged.clone();
-        } else if !include_secrets && !entity.deleted && !acknowledged.deleted {
-            // A metadata edit by an unsubscribed device must not remove cloud
-            // credentials it never imported. Only the cloud baseline supplies
-            // these fields; no device-local secret is exported here.
-            let fields: &[&str] = match entity.domain.as_str() {
-                domains::DOMAIN_PROVIDERS => &["portableApiKey"],
-                domains::DOMAIN_MCP => &["env", "headers", "envKeys", "headerKeys"],
-                _ => &[],
-            };
-            if !fields.is_empty() {
-                if let (Some(payload), Some(source)) = (
-                    entity.payload.as_object_mut(),
-                    acknowledged.payload.as_object(),
-                ) {
-                    for field in fields {
-                        payload.remove(*field);
-                        if let Some(value) = source.get(*field) {
-                            payload.insert((*field).into(), value.clone());
-                        }
-                    }
-                    entity.secret_bearing = acknowledged.secret_bearing;
-                    entity.requires_approval |= acknowledged.requires_approval;
-                    domains::refresh_digest(entity);
-                }
-            }
         }
+        values.insert(entity_key(entity), entity.clone());
+    }
+    let mut entities: Vec<_> = values.into_values().collect();
+    entities.sort_by_key(entity_key);
+    RevisionManifest {
+        entities,
+        ..merged.clone()
     }
 }
 
-pub(super) fn advance_observed(
-    previous: Option<&RevisionManifest>,
-    current: &RevisionManifest,
-    applied: &BTreeSet<(String, String)>,
-) -> RevisionManifest {
-    let mut observed = logical_manifest_map(previous);
-    let current_values = logical_manifest_map(Some(current));
-    for id in applied {
-        if let Some(entity) = current_values.get(id) {
-            observed.insert(id.clone(), entity.clone());
-        } else {
-            observed.remove(id);
-        }
-    }
-    RevisionManifest {
-        entities: observed.into_values().collect(),
-        ..current.clone()
+/// What one device did with the merged revision: which entities changed, and
+/// whether the local application is complete.
+#[derive(Debug, Default)]
+pub(super) struct ApplyReport {
+    pub applied: BTreeSet<(String, String)>,
+    pub skipped: BTreeSet<(String, String)>,
+}
+
+impl ApplyReport {
+    pub(super) fn is_complete(&self) -> bool {
+        self.skipped.is_empty()
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::merge_v2::same_version;
     use super::*;
 
-    #[test]
-    fn unacknowledged_local_edits_are_not_hidden_by_the_baseline() {
-        let entity = PortableEntity {
-            domain: domains::DOMAIN_APPLICATION.into(),
-            entity_id: "application".into(),
-            label: "Preferences".into(),
-            deleted: false,
-            requires_approval: false,
-            secret_bearing: false,
-            mapping_required: false,
-            digest: "old".into(),
-            payload: json!({"theme":"light"}),
-            resource_ids: vec![],
-        };
-        let before = RevisionManifest {
-            format: REVISION_FORMAT.into(),
-            version: 1,
-            revision_id: "before".into(),
-            created_at: String::new(),
-            parents: vec![],
-            entities: vec![entity.clone()],
-            resource_ids: vec![],
-        };
-        let mut current = before.clone();
-        current.entities[0].payload = json!({"theme":"dark"});
-        domains::refresh_digest(&mut current.entities[0]);
-        let observed = advance_observed(Some(&before), &current, &BTreeSet::new());
-        assert_eq!(observed.entities, before.entities);
-        let baseline = Baseline {
-            shared: before,
-            observed,
-        };
-        let mut candidate = current.clone();
-        merge_input(&mut candidate, &baseline, false);
-        assert_eq!(candidate.entities, current.entities);
-        let applied = BTreeSet::from([entity_key(&entity)]);
-        assert_eq!(
-            advance_observed(Some(&baseline.observed), &current, &applied).entities,
-            current.entities
+    fn entity(id: &str, digest: &str) -> PortableEntity {
+        let mut value = super::domains::entity(
+            domains::DOMAIN_APPLICATION,
+            id,
+            id,
+            json!({"theme": digest}),
+            false,
+            false,
+            false,
+            Vec::new(),
         );
+        value.digest = digest.into();
+        value
+    }
+
+    fn manifest(values: Vec<PortableEntity>) -> RevisionManifest {
+        RevisionManifest {
+            format: "test".into(),
+            version: 2,
+            revision_id: "r".into(),
+            parents: vec![],
+            created_at: String::new(),
+            entities: values,
+            resource_ids: vec![],
+        }
+    }
+
+    #[test]
+    fn acknowledging_one_entity_keeps_the_others_as_they_were() {
+        let previous = manifest(vec![entity("a", "1"), entity("b", "1")]);
+        let merged = manifest(vec![entity("a", "2"), entity("b", "1")]);
+        let applied = BTreeSet::from([("application".to_string(), "a".to_string())]);
+        let next = acknowledged(Some(&previous), &merged, &applied);
+        assert_eq!(next.entities[0].digest, "2");
+        // An unacknowledged entity keeps the previous acknowledgement, so the
+        // next run still sees it as pending instead of as an already-merged one.
+        assert_eq!(next.entities[1].digest, "1");
+    }
+
+    #[test]
+    fn an_unacknowledged_local_edit_is_not_hidden_by_the_baseline() {
+        let base = entity("a", "1");
+        let before = manifest(vec![base.clone()]);
+        let mut current = manifest(vec![entity("a", "2")]);
+        current.entities[0].digest = "2".into();
+        let observed = manifest(vec![base]);
+        let acknowledged_now = acknowledged(Some(&before), &current, &BTreeSet::new());
+        assert_eq!(acknowledged_now.entities, before.entities);
+        assert!(!same_version(
+            &current.entities[0],
+            &observed.entities[0]
+        ));
     }
 }

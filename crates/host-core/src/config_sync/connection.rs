@@ -112,6 +112,13 @@ pub(super) async fn account_transport(account: &ResolvedAccount) -> Result<Route
 /// Validate the stored configuration against the live account. The account is
 /// returned owned so no `&AppState` borrow crosses an await (AppState is not
 /// `Sync`); pair it with `account_transport`.
+/// Validate the stored configuration against the live account.
+///
+/// A rotated AccessKey is refused here because it changes the destination
+/// fingerprint. `engine::configured_account` accepts a rotation when the router
+/// reports the same namespace, which is the only evidence that it is the same
+/// vault; this function only knows what it can see without a request, so it
+/// never guesses.
 pub(super) fn configured_account(st: &AppState, config: &StoredConfig) -> Result<ResolvedAccount> {
     let account = resolve_account(st)?;
     if account.fingerprint != config.connection.account {
@@ -214,9 +221,15 @@ pub(super) fn config_from_input(
     }
     categories.insert("credentials".into(), include_secrets);
     categories.insert(domains::DOMAIN_MEMORY.into(), include_memory);
+    // The join strategy is remembered so the first run after this save still
+    // knows what the user asked for; it has no effect once a baseline exists.
+    let join_strategy = match input.get("joinStrategy") {
+        Some(value) => JoinStrategy::parse(Some(value))?,
+        None => existing.map(|value| value.join_strategy).unwrap_or_default(),
+    };
     Ok(StoredConfig {
         format: FORMAT.into(),
-        version: 1,
+        version: FORMAT_VERSION,
         connection,
         mode,
         state_id: same_state
@@ -266,11 +279,18 @@ pub(super) fn config_from_input(
         oversized_skills: same_state
             .map(|v| v.oversized_skills.clone())
             .unwrap_or_default(),
+        namespace_id: same_state.and_then(|v| v.namespace_id.clone()),
+        hlc: same_state.and_then(|v| v.hlc.clone()),
+        restore_intent: same_state.and_then(|v| v.restore_intent.clone()),
+        app_version: same_state.and_then(|v| v.app_version.clone()),
+        last_gc_at: same_state.and_then(|v| v.last_gc_at.clone()),
+        join_strategy,
     })
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use crate::providers::ProviderCreateInput;
     use super::*;
 
     #[test]
@@ -327,6 +347,25 @@ pub(crate) mod tests {
             assert!(error.is_err());
         }
         Ok(())
+    }
+
+    /// A stored configuration for a test, without a router behind it.
+    pub(crate) fn test_config(
+        header: VaultHeader,
+        account: &str,
+        mode: &str,
+    ) -> Result<StoredConfig> {
+        config_from_input(
+            None,
+            &serde_json::json!({
+                "deviceLabel": "device",
+                "mode": mode,
+                "backupPassword": "",
+                "automaticSync": false,
+            }),
+            header,
+            account,
+        )
     }
 
     pub(crate) fn create_router_provider(

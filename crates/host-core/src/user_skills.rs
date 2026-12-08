@@ -499,7 +499,14 @@ fn package_root(
     }
     let metadata = fs::symlink_metadata(root)
         .with_context(|| format!("inspect skill package {}", root.display()))?;
-    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+    if metadata.file_type().is_symlink() {
+        // A linked package root is owned by whatever installer created the
+        // link, not by this application. Reading it yields no package (the sync
+        // reports it as `symlinkRoot` and leaves it alone); every write path
+        // still refuses it below, so the link is never replaced through a write.
+        return Ok(None);
+    }
+    if !metadata.is_dir() {
         bail!("SKILL_INVALID: skill package root must be a real directory");
     }
     Ok(Some(root.to_path_buf()))
