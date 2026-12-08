@@ -1,5 +1,4 @@
 import { RacpError } from "@minih-agent/agent-host";
-import { rpcErrorCode } from "@minih-agent/shared";
 import {
   RACP_EVENT_NOTIFICATION,
   RACP_INITIALIZED_NOTIFICATION,
@@ -393,8 +392,10 @@ export class RacpClient {
 
 function toRacpError(error: unknown, fallbackCode: string): RacpError {
   if (error instanceof RacpError) return error;
-  const fields = error && typeof error === "object" ? error as { retriable?: boolean } : undefined;
-  const code = rpcErrorCode(error) ?? fallbackCode;
+  const fields = error && typeof error === "object" ? error as { errorCode?: string; retriable?: boolean } : undefined;
+  // Frozen RACP surface: only a flat `errorCode` is read. A nested
+  // `data.errorCode` would change the code a peer's failure surfaces with.
+  const code = fields?.errorCode ?? fallbackCode;
   const retriable = fields?.retriable ?? !["HOST_AUTH_FAILED", "REMOTE_AUTH_FAILED", "HOST_VERSION_MISMATCH", "TOKEN_INVALID", "TOKEN_EXPIRED", "TOKEN_REVOKED"].includes(code);
   return new RacpError(code, error instanceof Error ? error.message : String(error), { retriable });
 }

@@ -77,3 +77,6 @@ Allowed with a reason:
 - `apps/desktop/src/features/chat/transcript/MemoryRememberReceipt.tsx` — Passes the code on as a bare `errorCode` shape to the reader; it does not extract one.
 - `apps/desktop/electron/main/remote/gateway-link/racp-gateway-link-port.ts` — Promotes a `HostLinkError.code` into the declared `errorCode` shape so the IPC boundary reports it; it produces the shape rather than reading one.
 - `**/*.test.*` — Tests build the failing shapes a boundary must read; they are the fixtures, not a second implementation.
+- `packages/racp/src/jsonrpc.ts` — Frozen RACP wire surface (AGENTS § 4): the code a peer receives must not change, so this file keeps its pre-canonical precedence. Swapping the canonical reader in fails packages/racp/src/wire-error-code.test.ts.
+- `packages/racp/src/client.ts` — Frozen RACP wire surface (AGENTS § 4): the code a peer receives must not change, so this file keeps its pre-canonical precedence. Swapping the canonical reader in fails packages/racp/src/wire-error-code.test.ts.
+- `packages/racp/src/operations.ts` — Frozen RACP wire surface (AGENTS § 4): the code a peer receives must not change, so this file keeps its pre-canonical precedence. Swapping the canonical reader in fails packages/racp/src/wire-error-code.test.ts.

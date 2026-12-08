@@ -62,8 +62,7 @@ package `README.md`, and the tests. Scoped rules: `apps/desktop/src/AGENTS.md`
 other directories follow this file, the package README, tests, and current
 code patterns. Layout: `docs/spec/02-architecture/03-repo-structure.md`.
 
-Before writing a helper, look it up in
-`docs/architecture/canonical-implementations.md`; `pnpm lint` fails on a copy.
+Before writing a helper, see `docs/architecture/canonical-implementations.md`.
 
 Placement beyond § 4 / § 8: IPC surface = preload + `packages/shared/`
 contracts + main handlers; persistence, schema, and host tools =

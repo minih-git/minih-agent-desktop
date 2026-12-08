@@ -17,8 +17,10 @@ function record(value: unknown): Record<string, unknown> | undefined {
  * Two layers declare a code: a main-process failure carries `errorCode`, and a
  * failure that crossed a Host boundary nests the declared code under
  * `data.errorCode`. The nested form wins because it is the one the Host wrote
- * last. Only a string counts; a numeric `code` is a JSON-RPC slot or a Node
- * errno (`ENOENT`), never an application code.
+ * last. Only a non-empty string counts: a numeric `code` is a JSON-RPC slot or a
+ * Node errno (`ENOENT`), never an application code, and an empty string is a
+ * field the producer left blank rather than a code — treating it as one would
+ * hide the real code on the other layer.
  *
  * This reader is for callers that must not adopt an errno or a slot; a caller
  * that may also read the renderer's string `code` uses `errorCodeOf`.
@@ -26,8 +28,9 @@ function record(value: unknown): Record<string, unknown> | undefined {
 export function rpcErrorCode(error: unknown): string | undefined {
   const value = record(error);
   const nested = record(value?.data)?.errorCode;
-  return typeof nested === "string" ? nested
-    : typeof value?.errorCode === "string" ? value.errorCode : undefined;
+  if (typeof nested === "string" && nested) return nested;
+  const flat = value?.errorCode;
+  return typeof flat === "string" && flat ? flat : undefined;
 }
 
 /**

@@ -340,3 +340,82 @@ is reported here rather than "fixed" by loosening anything.
 
 **Not run, and why.** No Rust. No E2E: the batch is a mechanical rewrite plus one
 input validation, all covered by the suites above.
+
+## Batch 1–3 review fixes (2026-12-08, fourth commit)
+
+Review verdict was CHANGES REQUESTED. The three batch commits are unamended; this
+entry records what the review found and what changed.
+
+**B1 (blocker): the docs gate failed.** `docs/scripts/check-docs.test.mjs`
+requires every ADR file to have an index row. ADR 0343 had none, because the
+`docs` package's tests were never run. Fixed: a `0343` row in
+`docs/adr/README.md`, and `pnpm -r test` now includes the docs package.
+
+**B2 (blocker): P3 was violated, and the characterization test was written from
+the new code, not the old.** On `origin/main`, `pluginCallErrorCode` returned the
+raw value:
+
+- `{ code: -32000 }` → the **number** `-32000`; my version returned the string
+  `"-32000"`, so `postMessage` carried a different type to plugins.
+- `{ data: { errorCode: "" }, errorCode: "", code: "INVALID_PARAMS" }` → `""`; my
+  version returned `"INVALID_PARAMS"`.
+
+Fixed: the function is restored to the origin/main body (nullish chain on raw
+values, return type `unknown`). The test is now derived from the old code: it
+carries `legacyPluginCallErrorCode` (the origin/main body, verbatim) and asserts
+`Object.is` equality on 12 shapes plus 2 direct assertions (14 tests). Proof the
+comparison bites: putting the batch-1 implementation back fails 6 of the 14.
+ADR 0343 item P3's claim was corrected and the mistake recorded in the entry.
+
+**B3 (blocker): an unrecorded change on a frozen surface.** `packages/racp/src/jsonrpc.ts`
+(`errorObjectFrom`) had started preferring `data.errorCode` and skipping empty
+strings; `client.ts` (`toRacpError`) and `operations.ts` (the pairing catch) had
+started reading `data.errorCode` too. RACP wire codes are frozen, so all three
+are restored to their origin/main bodies verbatim (comments added only) — the
+option that leaves every producer's output identical rather than the option of
+pinning a changed one. `packages/racp/src/wire-error-code.test.ts` (7 tests) pins
+the wire code for the real producer shapes: a Host failure whose nested code
+differs from its flat code, `rpcErrorFromWire(rpcErrorToWire(x))`, a plain
+`Error` with a string `code`, `ENOENT`, an empty declared code, a numeric slot,
+and a `RacpError`. Proof: re-applying `errorCodeOf` fails 2 of the 7 with
+`expected 'SOMETHING_ELSE' to be 'HOST_UNAVAILABLE'` and
+`expected 'INVALID_PARAMS' to be ''`. The three files carry a reasoned allow entry
+in the canonical registry.
+
+**B4 (also required): empty-string audit, and one real tightening.** Measuring
+every old/new reader pair on nine empty-string shapes showed the empty nested code
+was being treated as a code, which let it shadow a real flat one. `rpcErrorCode`
+now counts only a **non-empty** string on either layer; `errorCodeOf` already did.
+`rpc-error.test.ts` gained two rows for the case (29 tests). Every migrated call
+site's empty-string difference is listed in ADR 0343's Impact table with the
+reader shape and the consequence; the two authorized fallback changes
+(`session-messaging-tools` → `FAILED`, `mcp-control` → `INTERNAL`) and B1a's are
+the only ones that alter a reported value, and `plugin-credential-slots`'s
+`hostErrorCode` has no difference at all.
+
+**B5 (also required): the AGENTS bytes went up.** The combined total was 34,074,
+28 above the pre-batch 34,046, though the brief required a net decrease. The two
+added pointers are now one sentence each; the total is **34,025**, below the
+pre-batch value, and `AGENTS_BYTE_BUDGET` is lowered to 34,025. Proof the ratchet
+still bites: appending one line reports `34032 bytes, above the 34025-byte
+ratchet`.
+
+**Follow-ups recorded, not implemented** (task-pool "G0 hardening"): allow entries
+are whole-file globs, so a new copy inside an allowed file passes — plan is
+symbol- or line-scoped allows and a narrower `as { … errorCode` pattern; and the
+renderer's `DEFAULT/MIN/MAX_DAILY_TOKEN_BUDGET` aliases fail the deletion test.
+
+**Gates run after the fixes.**
+
+| Gate | Result |
+| --- | --- |
+| `pnpm --config.verify-deps-before-run=false build:js` | pass (includes the docs site build) |
+| `pnpm … --filter @minih-agent/desktop typecheck` | pass |
+| `pnpm … --filter @minih-agent/desktop build` | pass (renderer bundle, 6.0s) |
+| `pnpm … lint` | pass (biome 431 files, style tokens, canonical guard 3 concepts / 0 violations) |
+| `node scripts/check-architecture.mjs` | pass |
+| `pnpm … check:agent-policy` | pass (34,025 bytes, ratchet 34,025) |
+| `pnpm … -r --no-bail --if-present test` | 1 failure: `packages/racp/src/hostlink-devices.test.ts` "queues a revocation made while the link is down and re-offers it on the next link" — the baseline-flaky one the reviewer named. Isolated reruns: failed 1 in 4, then 3 in 3 passed; one more full-suite run of `packages/racp` passed 214/214. Reverting `client.ts` to its origin/main body does not change the result (3/3 passed in that state), and the test's file is untouched by this branch. Every other package passed, including `docs` (13 tests) and `apps/desktop` (5768 tests, 5763 passed, 5 skipped, 0 failed). |
+| `node --test apps/desktop/test/plugin-runtime-error-code.test.mjs` | 14 passed; with the batch-1 body restored, 6 fail |
+| `vitest run src/wire-error-code.test.ts` (racp) | 7 passed; with `errorCodeOf` restored, 2 fail |
+| `vitest run src/rpc-error.test.ts` (shared) | 29 passed |

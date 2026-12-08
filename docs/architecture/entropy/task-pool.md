@@ -121,6 +121,21 @@ in batches 1–3.
   `INVALID_ARGUMENT`.
 - **Test:** `apps/desktop/test/plugin-embeddings.test.mjs` (two new cases).
 
+## G0 hardening (follow-ups from the batch 1–3 review, not implemented)
+
+Recorded so the next batch does not rediscover them.
+
+1. **Allow entries are whole-file globs.** `rpc-error-code` has 18 allow entries
+   covering whole files, including the 7.4k-LOC `plugin-runtime.ts`; any new copy
+   *inside* an allowed file passes today. Plan: allow by symbol or line range with
+   a reason, and narrow the `as \{[^}]*errorCode` pattern so producers (which only
+   *build* the shape) need no allow at all.
+2. **The renderer's budget aliases fail the deletion test.**
+   `DEFAULT_DAILY_TOKEN_BUDGET` / `MIN_` / `MAX_` in
+   `src/lib/learned-memory-extraction.ts` re-export the shared names; `DEFAULT`
+   has only test consumers and `LearnedMemoryRows.tsx` can import the shared names
+   directly. Deleting the aliases would push no complexity onto callers.
+
 ## Recorded, not doing
 
 - `redact` ×3 (cold, identical text): no drift, no caller.

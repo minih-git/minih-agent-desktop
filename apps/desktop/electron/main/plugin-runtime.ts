@@ -120,7 +120,6 @@ import {
   type KeepWarmResult,
   type ModelKind,
   BUILTIN_SPEECH_PROTOCOL_IDS,
-  rpcErrorCode,
 } from "@minih-agent/shared";
 import {
   previewFile,
@@ -993,27 +992,29 @@ function apiError(code: string, message: string): PluginApiError {
 }
 
 /**
- * Error code one host API call answers with. Host services classify their own
- * failures as `errorCode` (agent-runtime, host-core) while this runtime's own
- * refusals carry `code`; the broker forwards whichever is present so a plugin
- * can branch on the same documented code the app uses instead of reading every
- * service failure as a generic one. Every other host boundary reads the same
- * precedence — `data.errorCode`, then `errorCode`, then `code`.
+ * Error code one host API call answers with: `data.errorCode`, then `errorCode`,
+ * then `code`, then `PLUGIN_API_FAILED`.
  *
- * Exported because it is the plugin-visible contract, pinned by
- * `test/plugin-runtime-error-code.test.mjs`.
+ * This is deliberately NOT the canonical reader. The value crosses the plugin
+ * boundary, and the Plugin SDK contract is backward-compatible by default
+ * (decision 2026-12-08, ADR 0343 item P3): a plugin may already branch on the
+ * raw value it receives, so a numeric slot stays a number and an empty declared
+ * code stays the empty string. `test/plugin-runtime-error-code.test.mjs` pins
+ * this against the pre-canonical implementation, case by case.
+ *
+ * Exported because it is the plugin-visible contract.
  */
-export function pluginCallErrorCode(error: unknown): string {
-  const declared = rpcErrorCode(error);
-  if (declared) return declared;
-  // A numeric `code` is a JSON-RPC slot rather than a code. It is still passed
-  // through, because the plugin-visible output is frozen by decision
-  // 2026-12-08 (see docs/adr/0343-canonical-implementations-and-entropy-guards.md
-  // and the characterization test in plugin-runtime-error-code.test.mjs).
-  const code = (error as { code?: unknown } | null | undefined)?.code;
-  if (typeof code === "string" && code) return code;
-  if (typeof code === "number") return String(code);
-  return "PLUGIN_API_FAILED";
+export function pluginCallErrorCode(error: unknown): unknown {
+  const candidate = error as
+    | { code?: unknown; errorCode?: unknown; data?: { errorCode?: unknown } }
+    | null
+    | undefined;
+  return (
+    candidate?.data?.errorCode ??
+    candidate?.errorCode ??
+    candidate?.code ??
+    "PLUGIN_API_FAILED"
+  );
 }
 
 function pluginActionEnum(schema: unknown): readonly string[] | null {

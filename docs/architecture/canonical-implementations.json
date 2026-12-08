@@ -99,6 +99,18 @@
         {
           "glob": "**/*.test.*",
           "reason": "Tests build the failing shapes a boundary must read; they are the fixtures, not a second implementation."
+        },
+        {
+          "glob": "packages/racp/src/jsonrpc.ts",
+          "reason": "Frozen RACP wire surface (AGENTS \u00a7 4): the code a peer receives must not change, so this file keeps its pre-canonical precedence. Swapping the canonical reader in fails packages/racp/src/wire-error-code.test.ts."
+        },
+        {
+          "glob": "packages/racp/src/client.ts",
+          "reason": "Frozen RACP wire surface (AGENTS \u00a7 4): the code a peer receives must not change, so this file keeps its pre-canonical precedence. Swapping the canonical reader in fails packages/racp/src/wire-error-code.test.ts."
+        },
+        {
+          "glob": "packages/racp/src/operations.ts",
+          "reason": "Frozen RACP wire surface (AGENTS \u00a7 4): the code a peer receives must not change, so this file keeps its pre-canonical precedence. Swapping the canonical reader in fails packages/racp/src/wire-error-code.test.ts."
         }
       ]
     },

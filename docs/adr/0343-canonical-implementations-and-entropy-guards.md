@@ -91,10 +91,17 @@ four precedence orders → `rpcErrorCode` and `errorCodeOf` in
      `apps/desktop/test/live-voice-outcome.test.mjs` for the live boundary).
    - `live-voice/call-service-internals` used to read only `errorCode`; it now
      also sees `data.errorCode`, still filtered by its own live-code allow-list.
-6. `pluginCallErrorCode` output is unchanged, including the numeric passthrough.
-   That is a decision, not an oversight: the Plugin SDK contract is
-   backward-compatible by default (decision 2026-12-08, item P3), and
-   `apps/desktop/test/plugin-runtime-error-code.test.mjs` pins it.
+6. `pluginCallErrorCode` output is **byte-identical to the pre-canonical
+   implementation**, including a numeric slot staying a number (`{ code: -32000 }`
+   → `-32000`, not `"-32000"`) and an empty declared code staying `""`. That is a
+   decision, not an oversight: the Plugin SDK contract is backward-compatible by
+   default (decision 2026-12-08, item P3). The proof is
+   `apps/desktop/test/plugin-runtime-error-code.test.mjs`, which carries the
+   `origin/main` body as `legacyPluginCallErrorCode` and asserts `Object.is`
+   equality on 12 shapes plus 2 direct assertions. An earlier revision of this
+   ADR claimed the output was unchanged while the code had stringified the slot
+   and skipped an empty code; the review caught it and both the code and this
+   entry were corrected.
 7. `ipcErrorCode` keeps its own rule: the declared code, then only a `code` that
    is registered in `ErrorCodes`, then `INTERNAL`. It delegates the declared
    part.
@@ -114,8 +121,37 @@ four precedence orders → `rpcErrorCode` and `errorCodeOf` in
 `racp-gateway-link-port.ts` (it promotes a `HostLinkError.code` into the declared
 shape; it reads nothing).
 
+**Empty-string codes, audited call site by call site.** `rpcErrorCode` counts only
+a non-empty string, so an empty `data.errorCode` can no longer shadow a real
+`errorCode`. The measured differences are exactly these:
+
+| Old reader shape | Call sites | Empty-string difference |
+| --- | --- | --- |
+| `code` → `errorCode`, both strings | `features/worktree/worktree-actions.ts`, `lib/project-group-errors.ts`, `features/chat/composer/hooks/useRemoteModelCatalog.ts` | an empty `code` or `errorCode` now reads as "no code" (was `""`), so the caller takes its own default instead of matching an empty key; nothing matched `""` before either. |
+| `errorCode` only, typed | `bootstrap/gateway-link.ts`, `remote/gateway-link/{account-mode,gateway-link-service}.ts`, `src/lib/mcp-oauth-error.ts`, `remote/ssh-bootstrap.ts`, `agent-runtime/{native-pi-session,sidecar}.ts`, `host-runtime/{launch-resolver,turn-persistence}.ts`, `services/plugin-services.ts`, `runtime/session-launch.ts` (`isHostUnavailable`), `agent-host-cli/src/cli.ts` | an empty `errorCode` now reads as `undefined` (was `""`), and a nested `data.errorCode` is additionally seen. Comparisons were against non-empty constants, so both sides are unchanged. |
+| `errorCode` → `data.errorCode`, typed | the four memory services, `ipc/agent-ipc.ts`, `runtime/session-launch.ts` (memory index), `host-runtime/{host-catalog-reads,plan-dispatch}.ts`, `agent-runtime/runtime.ts` | the nested code now wins; an empty code on either layer falls through to the other, which is the intended fix, not a regression. |
+| `data.errorCode` only, compared to `CONFLICT` | `ipc/session-ipc.ts` (×2), `src/components/ProjectDeleteDialog.tsx` | additionally reads a flat `errorCode`; empty strings never matched `CONFLICT`. |
+| `data.errorCode` only, stringified | `mcp-control.ts` | was `String(… ?? "INTERNAL")`; an empty code now reads `INTERNAL` instead of `""`. Authorized with B1b. |
+| `data` → `errorCode` → `code`, no fallback | `services/session-messaging-tools.ts` | an empty code now reads `FAILED` instead of `""`. Authorized with B1b. |
+| `data` → `errorCode`/`code`, skip empty | `plugin-credential-slots.ts` (`hostErrorCode`) | no difference on any empty-string shape. |
+| `code` only then `errorCode` | `services/task-changes.ts` | empty `code` now reads as no code, and a nested `data.errorCode` is now seen. Authorized with B1a. |
+| `code` then `errorCode` order | `features/voice/live/live-call-controller.ts` | precedence follows the canonical order; both sides default to `LIVE_NETWORK_ERROR`. |
+| `errorCode` only, allow-listed | `live-voice/call-service-internals.ts` (`liveErrorOutcome`) | an empty `errorCode` now falls to the live fallback instead of `""`; the allow-list never contained `""`. |
+
+No other migrated call site changes output for an empty-string code.
+
 **Not changed:** the `rpcErrorToWire` / `rpcErrorFromWire` wire shape, every
 string `errorCode` value, IPC shapes, moved persisted data, the process model.
+
+**Frozen wire surfaces deliberately left on their old readers.** `RACP` is a
+frozen external shape (AGENTS § 4), so `packages/racp/src/jsonrpc.ts`
+(`errorObjectFrom`), `packages/racp/src/client.ts` (`toRacpError`) and
+`packages/racp/src/operations.ts` (the pairing catch) keep their original
+precedence — flat `errorCode`, then a string `code`, else `INTERNAL` — instead of
+the canonical reader, which would have let a nested `data.errorCode` win and
+changed the code a peer receives. `packages/racp/src/wire-error-code.test.ts`
+pins the wire code for every producer shape, including `ENOENT` and an empty
+declared code; swapping the canonical reader back in fails 2 of its 7 cases.
 
 ### Batch 2 (2026-12-08)
 

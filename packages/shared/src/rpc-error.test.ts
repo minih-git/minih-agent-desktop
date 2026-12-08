@@ -73,8 +73,20 @@ const PRECEDENCE = [
   {
     label: "an empty string is not a code",
     error: { data: { errorCode: "" }, errorCode: "", code: "" },
-    rpc: "",
+    rpc: undefined,
     any: undefined,
+  },
+  {
+    label: "an empty nested code does not shadow a real flat one",
+    error: { data: { errorCode: "" }, errorCode: "HOST_UNAVAILABLE" },
+    rpc: "HOST_UNAVAILABLE",
+    any: "HOST_UNAVAILABLE",
+  },
+  {
+    label: "an empty nested code falls through to a string code",
+    error: { data: { errorCode: "" }, code: "CONFLICT" },
+    rpc: undefined,
+    any: "CONFLICT",
   },
   {
     label: "a non-string declared code is ignored",

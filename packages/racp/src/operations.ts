@@ -1,4 +1,3 @@
-import { rpcErrorCode } from "@minih-agent/shared";
 import type { AgentHost, Principal } from "@minih-agent/agent-host";
 import { RacpError } from "@minih-agent/agent-host";
 import {
@@ -233,7 +232,8 @@ export function createOperations(): Map<RacpOperation, OperationHandler> {
       origin,
       input.installationId,
     ).catch((error: unknown) => {
-      const code = rpcErrorCode(error);
+      // Frozen RACP surface: only a flat `errorCode` is read, as before.
+      const code = (error as { errorCode?: string })?.errorCode;
       if (code === "PAIRING_FAILED" || code === "PAIRING_TOKEN_EXPIRED") {
         throw new RacpError(code, error instanceof Error ? error.message : String(error));
       }

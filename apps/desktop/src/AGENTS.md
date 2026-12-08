@@ -11,8 +11,7 @@ Every renderer component must use the shared primitives from
 `components/ui.tsx` and `components/settings/`. Inline reimplementation
 of any shared primitive is a spec violation.
 
-Before writing a helper, look it up in
-`docs/architecture/canonical-implementations.md`.
+Before writing a helper, see `docs/architecture/canonical-implementations.md`.
 
 ### Primitive catalog
 
