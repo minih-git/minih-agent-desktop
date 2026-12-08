@@ -6,9 +6,7 @@
 //! router test module that the v2 model replaced, so they are restated here
 //! against the new engine.
 use super::*;
-use crate::config_sync::domains::{
-    refresh_digest, DOMAIN_APPLICATION, DOMAIN_INSTRUCTIONS, DOMAIN_MCP, DOMAIN_SKILLS,
-};
+use crate::config_sync::domains::{refresh_digest, DOMAIN_SKILLS};
 use crate::config_sync::engine::engine_test_support::{
     approve_all, configure_test_device, configure_test_device_mode, entity_of, pending_approvals,
     published_manifest, run_in_isolated_process, skipped_reasons, RouterFixture,
@@ -176,7 +174,7 @@ async fn a_credential_opt_out_survives_and_a_remote_deletion_converges() -> Resu
     )
     .await?;
     let provider_id = {
-        let mut state = device_a.lock().await;
+        let state = device_a.lock().await;
         crate::providers::create_provider(
             &state.db,
             &state.secrets,
@@ -221,7 +219,7 @@ async fn a_credential_opt_out_survives_and_a_remote_deletion_converges() -> Resu
     }
     // The opting-out device edits metadata; the credential stays in the vault.
     {
-        let mut state = device_b.lock().await;
+        let state = device_b.lock().await;
         crate::providers::update_provider(
             &state.db,
             &state.secrets,

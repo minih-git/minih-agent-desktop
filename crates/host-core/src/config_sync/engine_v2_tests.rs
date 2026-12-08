@@ -822,8 +822,6 @@ async fn a_v1_vault_is_folded_and_a_v1_build_refuses_the_new_head() -> Result<()
     // migration path, which is what lets the first device fold it.
     let raw = serde_json::to_value(&after)?;
     assert_eq!(raw["version"], json!(FORMAT_VERSION));
-    assert!(migrate_v2::V1Manifest::is_v1(REVISION_FORMAT, 1));
-    assert!(!migrate_v2::V1Manifest::is_v1(REVISION_FORMAT, FORMAT_VERSION));
     // The folded side is restorable, so the pair was not merely dropped.
     let resolutions = list_resolutions(device.clone()).await?;
     assert!(resolutions.as_array().is_some_and(|items| !items.is_empty()));

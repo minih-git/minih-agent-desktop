@@ -932,9 +932,7 @@ pub fn read_transcript_window_with_layout(
             if let Some(active) = layout
                 .compaction_offsets
                 .iter()
-                .copied()
-                .filter(|offset| *offset < window_start)
-                .next_back()
+                .copied().rfind(|offset| *offset < window_start)
             {
                 picked.push(active);
             }

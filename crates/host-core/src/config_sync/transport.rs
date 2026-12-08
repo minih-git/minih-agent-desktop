@@ -32,7 +32,9 @@ pub struct RouterConfig {
 pub struct ProbeResult {
     pub conditional_writes: bool,
     pub namespace_id: Option<String>,
+    /// Bytes this account's backup namespace uses, when the router reports it.
     pub used_bytes: Option<u64>,
+    /// The account's backup quota in bytes, when the router reports it.
     pub quota_bytes: Option<u64>,
 }
 

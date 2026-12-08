@@ -12,7 +12,6 @@
 //!   supported`. That is deliberate: a mixed vault would silently diverge, so a
 //!   release that ships v2 says every device must upgrade.
 use super::domains::{self, RevisionManifest};
-use crate::config_sync::gc::RemoteObject;
 use super::*;
 
 /// Ceiling for one resource object read back from a revision. A resource is
@@ -505,14 +504,6 @@ pub(super) async fn reference_material(
         }
     }
     Ok((head_payloads, manifest_payloads))
-}
-
-pub(super) async fn list_objects(
-    transport: &RouterTransport,
-    prefix: &str,
-    cursor: Option<&str>,
-) -> Result<Option<(Vec<RemoteObject>, Option<String>)>> {
-    transport.list_objects(prefix, cursor, 500).await
 }
 
 #[cfg(test)]

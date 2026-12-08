@@ -72,20 +72,6 @@ pub(super) fn acknowledged(
     }
 }
 
-/// What one device did with the merged revision: which entities changed, and
-/// whether the local application is complete.
-#[derive(Debug, Default)]
-pub(super) struct ApplyReport {
-    pub applied: BTreeSet<(String, String)>,
-    pub skipped: BTreeSet<(String, String)>,
-}
-
-impl ApplyReport {
-    pub(super) fn is_complete(&self) -> bool {
-        self.skipped.is_empty()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::merge_v2::same_version;

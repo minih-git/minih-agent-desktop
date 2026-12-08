@@ -87,13 +87,6 @@ fn pending_approvals(
     approvals
 }
 
-fn entity_digests(manifest: &RevisionManifest) -> BTreeMap<(String, String), String> {
-    manifest
-        .entities
-        .iter()
-        .map(|entity| (entity_key(entity), entity.digest.clone()))
-        .collect()
-}
 
 pub(super) async fn sync_once(
     state: &Arc<Mutex<AppState>>,
@@ -230,7 +223,7 @@ pub(super) async fn sync_once(
             }
             // The device changed after the restore, so the restore is no longer
             // what this device holds: the ordinary merge reconciles it.
-            let mut st = state.lock().await;
+            let st = state.lock().await;
             let mut next = config.clone();
             next.restore_intent = None;
             save_config(&st, &next)?;
@@ -372,9 +365,12 @@ pub(super) async fn sync_once(
             // A device joining an existing vault states which side wins instead
             // of letting wall-clock order decide it.
             let mut local_manifest = capture.manifest.clone();
+            let Some(joining_remote) = remote.as_ref() else {
+                unreachable!("a join only runs with a remote revision");
+            };
             migrate_v2::seed_join(
                 &mut local_manifest,
-                remote.as_ref().expect("checked above"),
+                joining_remote,
                 false,
                 &mut resolutions_log,
                 &mut clock,
@@ -656,7 +652,7 @@ pub(crate) async fn sync_if_enabled(
     tx: mpsc::UnboundedSender<String>,
 ) -> Result<()> {
     let should_sync = {
-        let mut st = state.lock().await;
+        let st = state.lock().await;
         let Some(mut config) = load_config(&st)? else {
             return Ok(());
         };
