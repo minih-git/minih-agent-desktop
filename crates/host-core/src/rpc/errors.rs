@@ -78,6 +78,24 @@ pub(crate) const SLOTS: &[(&str, i64)] = &[
     ("PERMISSION_DENIED", 1013),
     ("PLUGIN_NETWORK", 1014),
     ("METHOD_NOT_FOUND", -32601),
+    ("CONFIG_SYNC_INVALID", 1002),
+    ("CONFIG_SYNC_LIMIT_EXCEEDED", 1002),
+    ("CONFIG_SYNC_UNSUPPORTED", 1002),
+    ("CONFIG_SYNC_CRYPTO", 1002),
+    ("CONFIG_SYNC_MAPPING_REQUIRED", 1002),
+    ("CONFIG_SYNC_LOCKED", 1001),
+    ("CONFIG_SYNC_CONFLICT", 1008),
+    ("CONFIG_SYNC_SECURITY", 1013),
+    ("TURN_RUNNING", 1000),
+    ("CONFIG_SYNC_AUTH", 1000),
+    ("CONFIG_SYNC_DEPENDENCY", 1000),
+    ("CONFIG_SYNC_IO", 1000),
+    ("CONFIG_SYNC_NETWORK", 1000),
+    ("CONFIG_SYNC_RATE_LIMIT", 1000),
+    ("CONFIG_SYNC_REDIRECT", 1000),
+    ("CONFIG_SYNC_REMOTE", 1000),
+    ("CONFIG_SYNC_SERVER", 1000),
+    ("CONFIG_SYNC_TIMEOUT", 1000),
     ("MCP_INVALID", 1015),
     ("PLAN_INTERNAL", 1015),
     ("PLAN_REQUIRES_INTERACTIVE_SESSION", 1015),
@@ -129,27 +147,31 @@ pub(crate) fn slot_of(error_code: &str) -> Option<i64> {
 
 /// One `errorCode` on its documented slot, with a message the caller can read.
 ///
-/// `code` and `errorCode` come from one lookup, so they can never disagree. An
-/// unregistered code would otherwise put an undocumented string on the wire next
-/// to the INTERNAL slot, so it answers the complete `INTERNAL` pair.
+/// The string is never replaced. A dynamic path hands over a code a domain layer
+/// chose; rewriting it to `INTERNAL` would silently change what every caller of
+/// that path receives. A code with no documented slot still travels as itself and
+/// lands on the `INTERNAL` slot, which is the transport detail such a code gets,
+/// and it is logged so the gap stays visible.
+///
+/// This fallback is a safety net, not a resting place: `errors_tests` scans the
+/// crate's domain error prefixes and fails when one is neither registered nor
+/// listed as intentionally unregistered.
 pub(crate) fn host_error(error_code: &str, message: impl ToString) -> JsonRpcError {
-    match slot_of(error_code) {
-        Some(slot) => JsonRpcError {
-            code: slot,
-            message: message.to_string(),
-            data: Some(json!({ "errorCode": error_code })),
-        },
+    let message = message.to_string();
+    let slot = match slot_of(error_code) {
+        Some(slot) => slot,
         None => {
             tracing::warn!(
                 error_code,
-                "unregistered host RPC error code; answering INTERNAL"
+                "host RPC error code has no documented slot; answering the INTERNAL slot"
             );
-            JsonRpcError {
-                code: INTERNAL_SLOT,
-                message: message.to_string(),
-                data: Some(json!({ "errorCode": "INTERNAL" })),
-            }
+            INTERNAL_SLOT
         }
+    };
+    JsonRpcError {
+        code: slot,
+        message,
+        data: Some(json!({ "errorCode": error_code })),
     }
 }
 
@@ -161,18 +183,15 @@ pub(crate) fn host_error_with_data(
     mut data: Value,
 ) -> JsonRpcError {
     let error = host_error(error_code, message);
-    let registered = error
-        .data
-        .as_ref()
-        .and_then(|data| data["errorCode"].as_str());
-    data["errorCode"] = json!(registered.unwrap_or("INTERNAL"));
+    // The extra fields ride beside the code; the code itself is whatever
+    // `host_error` answered, so the two halves cannot disagree.
+    data["errorCode"] = json!(error_code);
     JsonRpcError {
         code: error.code,
         message: error.message,
         data: Some(data),
     }
 }
-
 pub(crate) fn invalid_params(message: impl ToString) -> JsonRpcError {
     host_error("INVALID_PARAMS", message)
 }

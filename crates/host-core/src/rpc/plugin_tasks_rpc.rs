@@ -370,9 +370,24 @@ fn map(error: anyhow::Error) -> JsonRpcError {
         .unwrap_or("INTERNAL")
         .trim()
         .to_string();
-    // A task that exists and is not in a state this call accepts reports
-    // `INVALID_STATE`, the string the plugin SDK documents; it shares the
-    // conflict slot.
+    // Only the codes this surface documents reach the caller as themselves. A
+    // task that exists and is not in a state this call accepts reports
+    // `INVALID_STATE`, the string the plugin SDK names; it shares the conflict
+    // slot. Anything else is a host fault and has always answered `INTERNAL`.
+    if !matches!(
+        code.as_str(),
+        "INVALID_ARGUMENT"
+            | "INVALID_PARAMS"
+            | "LIMIT_EXCEEDED"
+            | "PERMISSION_DENIED"
+            | "RATE_LIMITED"
+            | "NOT_FOUND"
+            | "CONFLICT"
+            | "IDEMPOTENCY_CONFLICT"
+            | "INVALID_STATE"
+    ) {
+        return internal(message);
+    }
     host_error(&code, &message)
 }
 

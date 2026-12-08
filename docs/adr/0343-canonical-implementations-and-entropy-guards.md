@@ -348,6 +348,54 @@ removal restoring a clean run.
 after. Nineteen pairs differ and each is either a correction above or a pair that
 moved from a computed expression to a named constructor; nothing else changed.
 
+### Batch 6 follow-up — the dynamic paths (2026-12-08)
+
+**The batch-6 proof had a blind spot.** It compared literal `rpc_err` call sites,
+which is 654 of them and every one of the 24 corrections. It could not see the ten
+sites where the slot or the code is computed, nor the helpers that derive a code
+from a domain `CODE: message` string — and `host_error` was replacing an
+unregistered code's string with `INTERNAL`. Every `CONFIG_SYNC_*` failure and the
+retract reply's `TURN_RUNNING` therefore started reporting `INTERNAL` where they
+used to report their own name. That is a change to a frozen value, so it is a
+defect, not a design choice.
+
+**Decision.** `host_error` and `host_error_with_data` never rewrite the string. An
+unregistered code keeps its string and takes the `INTERNAL` slot, which is the
+transport detail a code without a documented slot gets; it is logged so the gap
+stays visible. Registering the code is the fix, and a machine check enforces it.
+
+**Registered because they reach the wire with their own string.**
+`CONFIG_SYNC_AUTH`, `_DEPENDENCY`, `_IO`, `_NETWORK`, `_RATE_LIMIT`, `_REDIRECT`,
+`_REMOTE`, `_SERVER`, `_TIMEOUT` on 1000 (each was already the slot that path
+chose), and `TURN_RUNNING` on 1000. `CONFIG_SYNC_SECURITY` moved 1003 → 1013:
+1003 is the legacy NOT_FOUND slot, 1013 is the permission-denied slot. Both
+languages of §7 carry every row, and `errors_tests` keeps them equal.
+
+**Kept as INTERNAL, explicitly.** A translator that replaced the code before the
+reply was built keeps that shape, now recorded in `INTERNAL_ONLY` with a reason
+each: `HEADERS_INVALID`, `MANDATE_REQUIRED`, `NOT_STORED`, `PLUGIN_MARKET_INVALID`,
+`PLUGIN_MARKET_UNTRUSTED_HOST`, `PLUGIN_MARKET_YANKED`,
+`PLUGIN_CREDENTIAL_PURGE_FAILED`, `PLUGIN_HOST_TOO_OLD`, `PROVIDER_INVALID`,
+`PROVIDER_OWNED_BY_PLUGIN`, `SKILL_IO`, `SKILL_LIMIT_EXCEEDED`,
+`PROJECT_ARCHIVE_{CONFLICT,INVALID,IO,LIMIT_EXCEEDED}`,
+`MODEL_SYSTEM_PROMPT_TOO_LONG`. None of these ever reached a caller as itself, and
+none does now.
+
+**Two paths now report a documented slot instead of the generic one.** The retract
+reply answered 1000 for `PERMISSION_DENIED`; it answers 1013. The tool-cancellation
+registry answered 1000 for `HOST_SHUTTING_DOWN` and `TOOL_BUSY` through the bash
+path; they answer 1001 and 1008. These are corrections, listed in
+`DECIDED_CORRECTIONS` in `errors_tests.rs` alongside the reason.
+
+**Guard.** `every_domain_error_prefix_is_registered` scans the crate for
+`"CODE: message"` literals and fails when a code is neither registered nor in
+`INTERNAL_ONLY`. It found 27 real gaps on its first run.
+
+**Lesson recorded for the remaining batches.** A before/after proof must cover
+every path that can produce the value, not only the paths that spell it literally.
+A computed code and a domain prefix are the same kind of input as a literal, and a
+fallback that rewrites a frozen value is a defect the compiler will not catch.
+
 ### Batch 7 (2026-12-08)
 
 **Concept changed.** "Read one typed parameter out of an RPC `params` object" had

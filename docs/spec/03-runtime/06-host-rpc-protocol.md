@@ -1764,8 +1764,19 @@ numeric slot; the string is the contract, the number is transport detail.
 | code | errorCode | meaning |
 |---|---|---|
 | 1000 | INTERNAL | unexpected host failure |
+| 1000 | CONFIG_SYNC_AUTH | sync authentication failed |
+| 1000 | CONFIG_SYNC_DEPENDENCY | a dependency of the sync operation failed |
+| 1000 | CONFIG_SYNC_IO | local sync file read or write failed |
+| 1000 | CONFIG_SYNC_NETWORK | the sync transport failed before a status was available |
+| 1000 | CONFIG_SYNC_RATE_LIMIT | the sync endpoint throttled the call |
+| 1000 | CONFIG_SYNC_REDIRECT | the sync endpoint redirected the call |
+| 1000 | CONFIG_SYNC_REMOTE | router backup object, authentication, quota, or availability failure |
+| 1000 | CONFIG_SYNC_SERVER | the sync endpoint answered with a server fault |
+| 1000 | CONFIG_SYNC_TIMEOUT | the sync call did not finish in time |
+| 1000 | TURN_RUNNING | the session has a turn running; the history mutation is refused |
 | 1001 | UNAUTHORIZED | missing/invalid handshake or capability |
 | 1001 | HOST_SHUTTING_DOWN | the host is draining after EOF and refused the call |
+| 1001 | CONFIG_SYNC_LOCKED | the local encrypted sync vault is not unlocked |
 | 1002 | INVALID_PARAMS | schema validation failed |
 | 1002 | MODEL_ALIAS_TOO_LONG | provider row alias exceeds 60 code points |
 | 1002 | MODEL_BINDINGS_DEGRADED | stored model bindings are unreadable; explicit model-array replacement is refused |
@@ -1782,6 +1793,11 @@ numeric slot; the string is the contract, the number is transport detail.
 | 1002 | PROJECT_MEMORY_TOO_LARGE | merging the folders' pinned memory would pass the 32 KiB cap |
 | 1002 | COMMAND_SHELL_INVALID | the requested command shell id is unknown |
 | 1002 | CAPABILITY_UNAVAILABLE | the operation needs a capability this surface does not have |
+| 1002 | CONFIG_SYNC_INVALID | invalid sync configuration, password, path, request, or approval input |
+| 1002 | CONFIG_SYNC_LIMIT_EXCEEDED | encrypted sync state exceeded an entity, object, resource, archive, or decompression bound |
+| 1002 | CONFIG_SYNC_UNSUPPORTED | the vault format or router backup conditional-write capability is unsupported |
+| 1002 | CONFIG_SYNC_CRYPTO | authenticated encryption, object identity, or ciphertext validation failed |
+| 1002 | CONFIG_SYNC_MAPPING_REQUIRED | imported project-scoped configuration needs an explicit local folder or group mapping |
 | 1003 | NOT_FOUND | entity missing (legacy slot, kept for old callers) |
 | 1004 | UNSUPPORTED | the operation has no implementation on this platform |
 | 1004 | TOOL_DENIED | permission denied or forbidden by the session mode |
@@ -1801,12 +1817,14 @@ numeric slot; the string is the contract, the number is transport detail.
 | 1008 | INVALID_STATE | the entity exists but is not in a state this call accepts |
 | 1008 | MEMORY_UNDO_CONFLICT | the memory changed after the automatic pass |
 | 1008 | MEMORY_UNDO_ALREADY_DONE | this curation batch was already undone |
+| 1008 | CONFIG_SYNC_CONFLICT | remote head, vault identity, or approval digest conflict |
 | 1009 | PLUGIN_INVALID | manifest/validation failure |
 | 1010 | PLUGIN_LOAD_FAILED | enable/load failure |
 | 1011 | PROTOCOL_MISMATCH | `app.handshake` protocol version mismatch |
 | 1012 | PLUGIN_INTEGRITY | package checksum/signature mismatch |
 | 1013 | PLUGIN_PERMISSION_DENIED | plugin lacks the permission the call needs |
 | 1013 | PERMISSION_DENIED | the plugin lacks the declared permission the call needs |
+| 1013 | CONFIG_SYNC_SECURITY | the sync transport refused the request: untrusted host, TLS, or authenticity |
 | 1014 | PLUGIN_NETWORK | marketplace download/catalog fetch failed |
 | 1015 | MCP_INVALID | user MCP server definition failed validation |
 | 1015 | PLAN_* | every Plan/Goal checkpoint failure (`PLAN_APPROVAL_TIMEOUT`, `PLAN_APPROVAL_STALE`, `PLAN_APPROVAL_INTERRUPTED`, `PLAN_SESSION_NOT_FOUND`, `PLAN_WORKSPACE_REQUIRED`, …) shares this slot; the string code distinguishes them |

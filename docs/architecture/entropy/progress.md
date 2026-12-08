@@ -771,3 +771,80 @@ without a warning from the touched modules; `cargo test -p host-core --locked`
 1839 passed / 1 ignored (the whole suite, not a filtered subset);
 `params_tests` 10 passed; `node scripts/check-canonical-implementations.mjs` 6
 concepts and no violations.
+
+## Batch 6 fix — the first equivalence proof missed the dynamic paths (2026-12-08)
+
+**What went wrong.** The batch-6 equivalence proof extracted literal
+`rpc_err(<slot>, <message>, "<CODE>")` call sites and compared them before and
+after. That covers 654 sites and it is why the 24 corrections were exactly the
+decided ones. It does **not** cover the ten sites where the code is computed —
+`rpc_err(n, msg, &code)` — nor the helpers that derive a code from a domain
+`CODE: message` string. Those were where the damage was.
+
+`host_error` answered the complete `INTERNAL` pair for a code it did not know,
+replacing the string. So every domain code that was not in `SLOTS` started
+reporting `errorCode: "INTERNAL"` where it used to report its own name:
+`CONFIG_SYNC_*` (every config-sync failure), `TURN_RUNNING` (a retract during a
+running turn), and whatever else a translator forwarded.
+
+**The fix is structural, not a list of patches.**
+
+1. `host_error` and `host_error_with_data` never rewrite the string. An
+   unregistered code still travels as itself and lands on the `INTERNAL` slot,
+   which is the transport detail a code without a documented slot gets. It is
+   logged so the gap stays visible.
+2. `SLOTS` and the §7 table (en + zh-CN) gained the codes a dynamic helper can
+   put on the wire with their own string: the ten `CONFIG_SYNC_*` codes that
+   `config_sync_rpc_err` forwards, and `TURN_RUNNING`, which the retract reply
+   forwards. `CONFIG_SYNC_SECURITY` moved 1003 → 1013 because 1003 is the legacy
+   NOT_FOUND slot and 1013 is the permission-denied slot.
+3. Codes a translator *replaced* before the reply was built keep that shape, now
+   as an explicit `INTERNAL_ONLY` list with a reason each: `HEADERS_INVALID`,
+   `MANDATE_REQUIRED`, `NOT_STORED`, `PLUGIN_MARKET_*`,
+   `PLUGIN_CREDENTIAL_PURGE_FAILED`, `PROVIDER_INVALID`,
+   `PROVIDER_OWNED_BY_PLUGIN`, `SKILL_IO`, `SKILL_LIMIT_EXCEEDED`,
+   `PROJECT_ARCHIVE_*`, and `MODEL_SYSTEM_PROMPT_TOO_LONG`. Their strings never
+   reached a caller before, and they still do not.
+
+**Legacy-comparison tests, one per dynamic helper.** `errors_tests.rs` now pastes
+the `main` version of `config_sync_rpc_err`, `plugin_session_rpc_err`, the
+plugin-task `map`, and the retract mapper, runs both over every code its domain
+emits plus an unknown code, and requires identical `(slot, errorCode)` output
+except the recorded corrections:
+
+```text
+DECIDED_CORRECTIONS = [
+  (1003, "CONFIG_SYNC_SECURITY",   1013),
+  (1003, "PERMISSION_DENIED",      1013),   # plugin_tasks::map
+  (1000, "PERMISSION_DENIED",      1013),   # retract reply
+  (1000, "HOST_SHUTTING_DOWN",     1001),   # tool-cancellation registry
+  (1000, "TOOL_BUSY",              1008),   # tool-cancellation registry
+]
+```
+
+`plugin_tasks::map` also regained its allow-list: a code outside the nine this
+surface documents answers `INTERNAL`, exactly as before, instead of forwarding an
+unknown domain code it never used to forward.
+
+**Prefix guard.** `errors_tests::every_domain_error_prefix_is_registered` scans
+`crates/host-core/src` for `"CODE: message"` literals that look like machine codes
+and fails when one is neither in `SLOTS`/`FAMILIES` nor in `INTERNAL_ONLY`. A URL
+scheme (`FILE://…`) is excluded because a code is always followed by a space. It
+found 27 real gaps on first run. Proved by writing
+`anyhow!("ANOTHER_NEW_CODE: …")` into a new file: the check reported
+`left: ["ANOTHER_NEW_CODE"]` and passed again once the file was removed.
+
+**Checks run with the worktree's own dependencies**
+(`sh link-worktree-deps.sh <worktree>`, no `pnpm install`):
+`cargo fmt --all -- --check` clean; `cargo clippy -p host-core --all-targets
+--locked` exit 0; `cargo test -p host-core --locked` 1844 passed / 1 ignored with
+only the known `the_setup_command_runs_once_and_its_failure_does_not_block` flake
+(3/3 in isolation); `biome lint` 431 files clean; `check-canonical-implementations`
+6 concepts and no violations; `check-architecture` passes; `check:agent-policy`
+passes; every JS package builds; `apps/desktop` builds and typechecks clean;
+`apps/desktop` tests 5773 passed / 0 failed (including
+`error-code-registry.test.mjs` and `plugin-runtime-error-code.test.mjs`, which
+needed the real dependency graph and now pass); `packages/racp` including
+`browser-entry.test.ts` passes. `apps/remote-gateway`'s
+`device-relay.test.ts` "relays a revocation made while the Host was offline" fails
+~1 run in 3 in isolation, which is the flake the reviewer already recorded.

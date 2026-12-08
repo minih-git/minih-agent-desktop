@@ -1077,8 +1077,19 @@ JSON-RPC 错误携带一个数字 `code` 以及 `data.errorCode`，后者是来�
 | 代码 | 错误代码 | 意义 |
 |---|---|---|
 | 1000 | INTERNAL | 意外主机故障 |
+| 1000 | CONFIG_SYNC_AUTH | sync authentication failed |
+| 1000 | CONFIG_SYNC_DEPENDENCY | a dependency of the sync operation failed |
+| 1000 | CONFIG_SYNC_IO | local sync file read or write failed |
+| 1000 | CONFIG_SYNC_NETWORK | the sync transport failed before a status was available |
+| 1000 | CONFIG_SYNC_RATE_LIMIT | the sync endpoint throttled the call |
+| 1000 | CONFIG_SYNC_REDIRECT | the sync endpoint redirected the call |
+| 1000 | CONFIG_SYNC_REMOTE | router backup object, authentication, quota, or availability failure |
+| 1000 | CONFIG_SYNC_SERVER | the sync endpoint answered with a server fault |
+| 1000 | CONFIG_SYNC_TIMEOUT | the sync call did not finish in time |
+| 1000 | TURN_RUNNING | the session has a turn running; the history mutation is refused |
 | 1001 | UNAUTHORIZED | missing/invalid 握手或功能 |
 | 1001 | HOST_SHUTTING_DOWN | 主机在 EOF 后正在排空，拒绝了该调用 |
+| 1001 | CONFIG_SYNC_LOCKED | the local encrypted sync vault is not unlocked |
 | 1002 | INVALID_PARAMS | 架构验证失败 |
 | 1002 | MODEL_ALIAS_TOO_LONG | 提供商行别名超过 60 个码点 |
 | 1002 | MODEL_BINDINGS_DEGRADED | 存储模型绑定不可读；拒绝显式替换模型数组 |
@@ -1095,6 +1106,11 @@ JSON-RPC 错误携带一个数字 `code` 以及 `data.errorCode`，后者是来�
 | 1002 | PROJECT_MEMORY_TOO_LARGE | merging the folders' pinned memory would pass the 32 KiB cap |
 | 1002 | COMMAND_SHELL_INVALID | the requested command shell id is unknown |
 | 1002 | CAPABILITY_UNAVAILABLE | the operation needs a capability this surface does not have |
+| 1002 | CONFIG_SYNC_INVALID | invalid sync configuration, password, path, request, or approval input |
+| 1002 | CONFIG_SYNC_LIMIT_EXCEEDED | encrypted sync state exceeded an entity, object, resource, archive, or decompression bound |
+| 1002 | CONFIG_SYNC_UNSUPPORTED | the vault format or router backup conditional-write capability is unsupported |
+| 1002 | CONFIG_SYNC_CRYPTO | authenticated encryption, object identity, or ciphertext validation failed |
+| 1002 | CONFIG_SYNC_MAPPING_REQUIRED | imported project-scoped configuration needs an explicit local folder or group mapping |
 | 1003 | NOT_FOUND | 实体缺失（遗留槽位，为旧调用方保留） |
 | 1004 | UNSUPPORTED | the operation has no implementation on this platform |
 | 1004 | TOOL_DENIED | permission denied or forbidden by the session mode |
@@ -1114,12 +1130,14 @@ JSON-RPC 错误携带一个数字 `code` 以及 `data.errorCode`，后者是来�
 | 1008 | INVALID_STATE | the entity exists but is not in a state this call accepts |
 | 1008 | MEMORY_UNDO_CONFLICT | the memory changed after the automatic pass |
 | 1008 | MEMORY_UNDO_ALREADY_DONE | this curation batch was already undone |
+| 1008 | CONFIG_SYNC_CONFLICT | remote head, vault identity, or approval digest conflict |
 | 1009 | PLUGIN_INVALID | manifest/validation 失败 |
 | 1010 | PLUGIN_LOAD_FAILED | enable/load 失败 |
 | 1011 | PROTOCOL_MISMATCH | `app.handshake` 协议版本不匹配 |
 | 1012 | PLUGIN_INTEGRITY | 包 checksum/signature 不匹配 |
 | 1013 | PLUGIN_PERMISSION_DENIED | 插件缺少该调用所需的权限 |
 | 1013 | PERMISSION_DENIED | the plugin lacks the declared permission the call needs |
+| 1013 | CONFIG_SYNC_SECURITY | the sync transport refused the request: untrusted host, TLS, or authenticity |
 | 1014 | PLUGIN_NETWORK | 市场 download/catalog 拉取失败 |
 | 1015 | MCP_INVALID | 用户 MCP 服务器定义校验失败 |
 | 1015 | PLAN_* | 所有 Plan/Goal 检查点失败（`PLAN_APPROVAL_TIMEOUT`、`PLAN_APPROVAL_STALE`、`PLAN_APPROVAL_INTERRUPTED`、`PLAN_SESSION_NOT_FOUND`、`PLAN_WORKSPACE_REQUIRED`……）共用此槽位；由字符串码区分 |
