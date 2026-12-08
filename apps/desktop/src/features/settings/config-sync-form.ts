@@ -1,4 +1,11 @@
-import type { ConfigSyncCategorySelection, ConfigSyncConfigureInput, ConfigSyncMode, ConfigSyncState } from "@minih-agent/shared";
+import type {
+  ConfigSyncCategorySelection,
+  ConfigSyncConfigureInput,
+  ConfigSyncJoinStrategy,
+  ConfigSyncMode,
+  ConfigSyncState,
+} from "@minih-agent/shared";
+import { joinStrategyForRequest } from "./config-sync-join";
 import type { ConfigSyncDraft } from "./config-sync-preferences";
 
 /** Transient form memory only. Never serialize this object directly. */
@@ -9,6 +16,12 @@ export type ConfigSyncForm = {
   backupPassword: string;
   currentBackupPassword: string;
   newBackupPassword: string;
+  /**
+   * What a first join does when the vault already holds the same entity. It is
+   * transient on purpose: the host remembers the answer, and later runs order
+   * versions by their clocks instead of by this choice.
+   */
+  joinStrategy: ConfigSyncJoinStrategy;
 };
 
 export function selectionFromDraft(categories?: Partial<ConfigSyncCategorySelection>): ConfigSyncCategorySelection {
@@ -30,6 +43,7 @@ export function initialConfigSyncForm(draft: ConfigSyncDraft = {}): ConfigSyncFo
     automaticSync: draft.automaticSync ?? true,
     deviceLabel: draft.deviceLabel ?? "",
     backupPassword: "", currentBackupPassword: "", newBackupPassword: "",
+    joinStrategy: "merge",
   };
 }
 
@@ -48,8 +62,19 @@ export function draftFromForm(form: ConfigSyncForm, categories: ConfigSyncCatego
   };
 }
 
-/** One request projection for saves. The vault password stays byte-exact. */
-export function configSyncConfigureInput(form: ConfigSyncForm, categories: ConfigSyncCategorySelection, defaultDevice: string): ConfigSyncConfigureInput {
+/**
+ * One request projection for saves. The vault password stays byte-exact.
+ *
+ * `vaultExists` decides whether the join strategy is part of the request: a new
+ * vault has nothing to prefer over this device, so the field is left out and the
+ * host keeps its own answer.
+ */
+export function configSyncConfigureInput(
+  form: ConfigSyncForm,
+  categories: ConfigSyncCategorySelection,
+  defaultDevice: string,
+  vaultExists?: boolean,
+): ConfigSyncConfigureInput {
   return {
     deviceLabel: form.deviceLabel.trim() || defaultDevice,
     backupPassword: form.backupPassword,
@@ -58,6 +83,7 @@ export function configSyncConfigureInput(form: ConfigSyncForm, categories: Confi
     categories: selectionFromDraft(categories),
     includeSecrets: categories.credentials,
     includeMemory: categories.memory,
+    joinStrategy: joinStrategyForRequest(vaultExists, form.joinStrategy),
   };
 }
 

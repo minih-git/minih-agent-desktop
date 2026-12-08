@@ -1,12 +1,38 @@
+import type { ConfigSyncSkippedEntity } from "@minih-agent/shared";
+
+/**
+ * Which sentence reports one entity a capture left out.
+ *
+ * A capture reports every entity it could not read with a fixed reason
+ * vocabulary (`files`, `resourceBytes`, `packageBytes`, `symlinkRoot`,
+ * `unreadable`, `invalid`). The numbers stay data and the sentence stays
+ * translated, so this maps a reason to an interface key rather than formatting
+ * host text.
+ */
+export function skippedEntityMessageKey(reason: ConfigSyncSkippedEntity["reason"] | string): string {
+  switch (reason) {
+    case "resourceBytes":
+      return "settings.configSync.skippedEntityResourceBytes";
+    case "packageBytes":
+      return "settings.configSync.skippedEntityPackageBytes";
+    case "symlinkRoot":
+      return "settings.configSync.skippedEntitySymlinkRoot";
+    case "unreadable":
+      return "settings.configSync.skippedEntityUnreadable";
+    case "invalid":
+      return "settings.configSync.skippedEntityInvalid";
+    default:
+      return "settings.configSync.skippedEntityFiles";
+  }
+}
+
 /**
  * Which sentence reports one skill whose resources stayed behind.
  *
  * A skill folder can be larger than one encrypted package, so the host captures
  * its document and leaves the resources where they are, reporting the bound it
  * broke (`files`, `resourceBytes`, `packageBytes`) with the measured value and
- * the limit (ADR 0303 amendment 2). The numbers stay data and the sentence
- * stays translated, so this maps a reason to an interface key rather than
- * formatting host text.
+ * the limit (ADR 0303 amendment 2).
  */
 export function skippedPackageMessageKey(reason: string): string {
   switch (reason) {
@@ -17,4 +43,17 @@ export function skippedPackageMessageKey(reason: string): string {
     default:
       return "settings.configSync.skippedPackageFiles";
   }
+}
+
+/**
+ * Every entity a capture left out, in host order.
+ *
+ * A skill that broke a package bound appears once, with its document/skip
+ * choice attached: the same card asks the question and reports the bound, so
+ * the page never names one skipped skill in two places.
+ */
+export function skippedEntityList(
+  entities: readonly ConfigSyncSkippedEntity[] | undefined,
+): ConfigSyncSkippedEntity[] {
+  return [...(entities ?? [])];
 }
