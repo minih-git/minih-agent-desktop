@@ -65,8 +65,6 @@ explicit export and import of a project archive
 and not a sync relationship. The shared categories therefore describe global
 content only, and the category list keeps the `memory` entry because it also
 gates the learned-memory opt-in below.
-environment variables/headers are included only when the credential category
-is selected; OAuth access/refresh tokens and cookies are never exported.
 The providers category includes a user-owned provider's name, vendor,
 endpoint, non-secret account display label, headers, explicit provider
 reasoning/limit overrides, and ordered model bindings. Model aliases, wire
@@ -315,53 +313,143 @@ observed local projection. Credential opt-out and device-local overlays must
 not manufacture local edits or block remote deletions. Unacknowledged local
 edits are not absorbed when another entity is approved.
 
-In `sync` mode, capture, remote read, three-way merge, immutable upload, CAS
-publication, and local application are serialized per vault. Scalar settings
-merge by declared entity unit; provider, MCP, skill, and automation records are
-not merged as arbitrary arrays. Tombstones carry deletion state and refreshed
-digests and remain in subsequent baselines. An unselected category is not a
-deletion.
-A previously acknowledged entity missing from one manifest is normalized to
-a deletion tombstone with cleared resource references and a refreshed digest.
-An unchanged peer converges to that deletion; an edited peer retains both the
-edit and deletion as an explicit conflict. Neither direction throws a missing
-merge-state error. Category opt-outs still carry the baseline, never a delete.
+### 4.1 Entity clocks and last-writer-wins
+
+Every entity carries an optional clock (`clock`) and, for application
+preferences, an optional per-field clock (`fieldClocks`). A clock is the pair
+`<unixMillis 13 digits>-<counter 6 digits>` and the writing device id, and it
+orders lexicographically: first the stamp, then the device id. `None` is the
+epoch and loses against any stamp, so a migrated version never beats one a
+device actually wrote. Clocks are metadata and never part of an entity digest:
+two devices holding the same configuration produce the same digest and
+converge instead of republishing each other.
+
+A capture stamps an entity only when its content changed; an unchanged entity
+inherits the clock the vault already holds, so a run that changed nothing
+publishes nothing. Application preferences stamp each changed field, which is
+what lets two devices change different preferences and keep both.
+
+### 4.2 One decided merge, no conflict candidates
+
+The vault belongs to one person's devices. Two devices that changed the same
+entity both changed it deliberately, so the merge decides and keeps the losing
+version restorable instead of asking:
+
+| Domain | Rule when both sides changed |
+| --- | --- |
+| `application` | Field by field: a field only one side changed takes that side; a field both changed takes the newer `fieldClocks` entry. Never a whole-object conflict. |
+| `learnedMemory` | Notes merge by fingerprint; a note both sides changed keeps the newer one. |
+| `instructions` | Line-level three-way merge against the acknowledged base when the edits touch different lines; overlapping edits keep the newer whole version. |
+| Everything else | Whole-entity last-writer-wins on the clock. A deletion is a state with its own clock: delete-then-edit keeps the edit, edit-then-delete keeps the deletion. |
+
+Two invariants make the model safe:
+
+* **Absence is not deletion.** An entity missing from one manifest is unchanged
+  on that side, never a tombstone. Only an explicit tombstone deletes, and only
+  for a selected category and an entity the capture did not report as skipped.
+* **An unknown domain is passed through.** An entity this build has no adapter
+  for travels from the remote revision to the new one untouched, without being
+  captured, applied, or approved.
+
+An overridden version is never published. It waits in the local resolution log
+(exactly one entry per entity, newest 50 within 32 MiB): restoring one writes it
+back as an ordinary local edit with a fresh clock, so the next run publishes it
+and the other devices converge on it.
+
+### 4.3 What still needs this device's answer
+
+Every remote change applies automatically — application preferences, providers
+without a secret, skills, subagents, instructions, plugin settings for an
+installed plugin, automations, and learned memory. Three surfaces are gated,
+because they can run something or write a secret:
+
+| Reason | What raised it |
+| --- | --- |
+| `securityChange` | A new MCP server, or a changed `command`/`args`/`transport`/`url`/`cwd`, or a changed env/header **key set**. A provider whose base URL changed while it bears a secret. |
+| `credential` | A portable credential value written by the vault: a provider key, or MCP env/header values that were previously absent here. |
+| `pluginInstall` | A plugin installation intent for a plugin this device does not have. |
+| `dependency` | A retained provider/plugin reference the write depends on. |
+
+Approvals never block each other: a held entity keeps this device's current
+value while every other entity from the same run applies. An approval is bound
+to the entity digest, so a further change asks again. Approving publishes no
+candidate. A device that introduced an entity locally is not asked about it.
+
+The credential opt-out is a projection, not a filter on the whole payload. An
+opted-out capture keeps the MCP **key set** (`envKeys`/`headerKeys`) and drops
+only the values, because the key set is the execution surface the approval is
+about; a key added on such a device therefore publishes and asks. The
+comparison that decides "did the user change anything here" applies the same
+projection, so an unsubscribed credential value never reads as a local edit.
+
+### 4.4 Capture robustness and state
+
+Each entity is captured on its own. A record that cannot be read becomes a
+`skippedEntities` entry with a fixed reason — `files`, `resourceBytes`,
+`packageBytes`, `symlinkRoot`, `unreadable`, or `invalid` — and everything else
+still syncs. A skipped entity never becomes a deletion: a linked skill folder
+(owned by an installer), an instruction file that is a symlink, and an
+unreadable record keep their acknowledged version, and the safety checks that
+reject a linked package root are not relaxed.
+
+`public_state` reads the last capture from a cache and never captures to draw
+the page. A local state it cannot decrypt is reported as `stateError` instead of
+failing the request, and the page shows a reload for it — never "connect an
+account", which cannot fix a local read.
+
+### 4.5 Status, peer version, and self-healing
+
+`status` reports `versionSkew` when the remote head or manifest declares a newer
+format than this build understands, with the error code `VERSION_SKEW`. The
+upgrade is the only way out, so the page says so instead of offering a retry.
+
+Automatic sync pauses only for `LOCKED` and `AUTH_REQUIRED`, and resumes when the
+vault is unlocked or the account row is created, updated, or given a secret.
+`VERSION_SKEW` and `UNSUPPORTED_SERVER` retry at a low frequency (30 minutes)
+and are cleared immediately when the app version changes. Scheduler and
+coordinator failures are logged with their error code and the domain/entity id
+only — never content or credential values.
+
+### 4.6 First join
+
+Joining a vault that already exists asks what happens when both sides hold a
+version of the same entity. The answer is a clock seed, not a second algorithm:
+
+| Strategy | Result |
+| --- | --- |
+| `merge` (default) | The vault wins for an entity both sides have; this device's version goes to the resolution log. A device-only entity uploads. |
+| `preferRemote` | Same outcome as `merge`; the label states the intent explicitly. |
+| `preferLocal` | This device wins for an entity both sides have; a vault-only entity still arrives. |
+
+The strategy is read only while this device has no acknowledged baseline. A join
+produces no conflict candidates.
+
+### 4.7 Devices, rotation, and storage
+
+The head carries a device roster (at most 32 entries, oldest last-seen evicted)
+and the page lists it. More than 8 devices is a **hint** that one Minih Router
+AccessKey may be shared with other people, never a block: a vault belongs to one
+person, and a shared key would let someone else read this device's synced
+settings.
+
+The destination identity is the SHA-256 fingerprint of the account token. When
+the fingerprint changes and the stored namespace id still matches the Router's
+own for the new key, the fingerprint is updated silently and syncing continues:
+that is a key rotation, not a different account. A differing namespace reports
+`CONFIG_SYNC_AUTH` and asks for the account to be set up again. A Router that
+does not report a namespace id keeps the previous fingerprint behavior.
+
+After a successful publication, at most once per 24 hours, objects under the
+vault prefix that no retained revision references — and that are older than 7
+days — are deleted. A Router without listing or deletion support (404/405) makes
+this a silent no-op, and the page then shows no quota figure.
+
+### 4.8 Backup mode
 
 In `backup` mode, a run publishes a local snapshot to `backup-head`. It reads
 head metadata for CAS/history but does not download or apply remote
-configuration. Multiple devices keep independent snapshots in that history,
-not merged configurations. Unchanged snapshots do not create new revisions.
-
-Same edits converge and disjoint edits continue. Same-unit edits and
-delete-versus-edit retain both candidates as conflicts. Imported MCP, skills,
-subagents, plugins, and automations require local activation approval; an
-approval is bound to the entity digest. A changed command, endpoint, script,
-instruction, or credential destination therefore invalidates the old approval.
-An applied conflict choice records both candidate digests. The next sync
-folds that exact unchanged pair into the chosen canonical entity and publishes
-it with CAS. Changed candidates still require a new explicit choice.
-Missing provider references are retained as dependency approvals instead of
-being written as unusable defaults; unrelated entities can continue applying.
-The host never activates staged executable content merely because a UI flag is
-set. Newly imported automation definitions are also disabled until this
-device explicitly takes execution ownership; an existing local task keeps its
-device-local enabled state.
-
-The import path rechecks the captured local generation before applying each
-entity. Changes made after capture are left in place and are reconciled on the
-next run. A durable encrypted pending bundle records the captured local
-manifest and an `applying` marker; restart recovery finishes the approved
-steps or leaves the bundle visible for retry before the configuration is
-considered converged. Existing direct local MCP creation behavior is
-unchanged.
-
-Receiving application preferences are filtered through the portable-field
-allowlist. Credential opt-out also applies on import, including provider keys
-and MCP environment/header fields. Approved skill resource replacement checks
-expected content, paths and symlinks, retains unrelated files, and removes only
-previously synchronized files omitted by the new package. Each file is replaced
-atomically; an import journal is recovery bookkeeping, not a transaction over
-the whole filesystem.
+configuration. Multiple devices keep independent snapshots in that history, not
+merged configurations. Unchanged snapshots do not create new revisions.
 
 ## 5. Settings workflow
 
@@ -379,8 +467,9 @@ project archive for moving a project; the retired folder-mapping list is gone.
 Without a connected account the page explains that an account is required and
 links to Settings → Accounts; setup controls stay disabled until one exists.
 The renderer displays `notConfigured`, `locked`, `upToDate`,
-`localChangesPending`, `syncing`, `offline`, `unsupportedServer`, `conflict`,
-`awaitingActivation`, `paused`, and `error` as distinct states. Disconnect
+`localChangesPending`, `syncing`, `offline`, `unsupportedServer`, `versionSkew`,
+`awaitingActivation`, `paused`, and `error` as distinct states. `conflict` stays
+decodable for an old stored value but this build never reports it. Disconnect
 keeps local data and does not delete remote data.
 
 The page prioritizes status, last success, manual run, pause and inline unlock
@@ -393,15 +482,24 @@ preview, mappings and security/connection maintenance expand on demand;
 errors, manual progress and pending approvals stay visible. Collapsing content
 does not reset form values or issue a Host request.
 
-A merge conflict is one decision, not two approvals. The Host reports both
-each with the canonical entity id and its side (`local` or `remote`); the
-item's label stays side-neutral, so accepting a side never publishes a side
-suffix to other devices. The page folds the pair into one row that names the
-never publishes a side suffix to other devices. The page folds the pair into
-one row that names the conflicting item and offers "accept this device" and
-"accept the vault" — approving one side is what dismisses its sibling. A pair
-whose other side is already dismissed keeps a single acceptance plus the
-ordinary rejection.
+The approval list shows only what still needs this device's answer — an MCP
+execution-surface change, a credential write, a plugin installation, or a
+retained dependency — each with its reason sentence. A merge is decided by the
+host, so nothing on the page offers a conflict side.
+
+An automatic merge decision is listed in a folded section (time, domain, item,
+outcome) with a restore action per entry; restoring one calls
+`configSync.restoreResolution`, shows a confirmation, and refreshes both the
+state and the list. A first join into an existing vault adds the three
+join-strategy options, and only a probe that reported `vaultExists` reveals
+them. The device roster is listed with the shared-key hint above eight devices,
+and the vault's used/quota figures appear when the Router reports them.
+
+Every entity a capture left out is listed with the sentence its reason implies
+(`files`, `resourceBytes`, `packageBytes`, `symlinkRoot`, `unreadable`,
+`invalid`). A skill whose package broke a bound keeps its document/skip choice
+on the same card. A state read that failed shows "could not read" with a retry
+and never the account prompt.
 
 Reopening the page paints cached redacted state/history and a validated,
 non-sensitive draft, then refreshes in the background. The draft key is
@@ -434,10 +532,12 @@ token never crosses IPC for sync at all.
 
 The host owns an immediate startup check, a 30-second local-change debounce,
 and a bounded five-minute remote poll when automatic sync is enabled. Failed
-network attempts use bounded exponential retry with jitter; paused, locked,
-incompatible, authentication, and wrong-password states do not spin retry
-loops. The worker is cancelled with the host; there is no extra daemon after
-the app exits.
+network attempts use bounded exponential retry with jitter. Only `LOCKED` and
+`AUTH_REQUIRED` pause automatic sync, and unlocking the vault or saving the
+account row clears them. A newer remote format (`VERSION_SKEW`) and
+`UNSUPPORTED_SERVER` retry every 30 minutes and clear when the app version
+changes, so an upgraded peer no longer stalls the loop forever. The worker is
+cancelled with the host; there is no extra daemon after the app exits.
 
 ## 6. Durability and compatibility
 
@@ -471,13 +571,27 @@ The protocol and connection contracts are intentionally router-account-only.
 All devices sharing the vault must use this implementation against the same
 account. The former WebDAV and S3 backends are removed, not emulated; their
 cloud objects remain untouched.
-The learned-memory domain is the first that adds a portable domain to a vault
+
+The wire format is version 2. A v1 build that reads a v2 head reports an
+unsupported format and stops publishing, which is the deliberate "upgrade every
+device" signal: a mixed vault would silently diverge, because v1 understands
+neither entity clocks nor the automatic merge. Every device must therefore be
+upgraded together. The first v2 device to meet a v1 vault folds it forward: v1
+conflict candidates (`x:local`/`x:remote`) collapse into `x` (the side matching
+this device's own digest, else the `:local` side, with the other side recorded
+as a resolution), and every migrated entity is seeded with the epoch clock so
+this device's real changes order after it. Local state migrates from version 1
+in place: vault/device/state identity, categories, modes, and skill choices are
+kept, and the retired conflict bookkeeping is decoded for compatibility and
+then cleared.
+The learned-memory domain is the first that added a portable domain to a vault
 whose other devices may predate it: a device on an older build refuses a
-revision carrying `learnedMemory` (see §2), so all devices must be updated
-together. The global-only scope is a behavior change rather than a protocol
+revision carrying `learnedMemory` (see §2), so the vault's devices move
+together — the same rule version 2 now enforces for every domain. The global-only scope is a behavior change rather than a protocol
 change: an older device still captures and uploads project records, and this
 build ignores them, so every device should be upgraded before relying on the
 new boundary. A device that stays on an older build keeps its own project
 settings working, because the project data it receives from a newer device is
 simply absent rather than deleted.
-See [the router-account decision](../../adr/router-account-configuration-backup.md).
+See [the router-account decision](../../adr/router-account-configuration-backup.md)
+and [the single-owner model](../../adr/config-sync-v2-single-owner-lww.md).

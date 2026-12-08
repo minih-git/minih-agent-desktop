@@ -912,6 +912,53 @@ to `PROVIDER_ERROR`. A usage read failure leaves `usage: null` and still
 returns the balance. A response without `current_access_key` (an
 administrator key) is refused.
 
+### Client-backup contract (Router)
+
+Configuration sync stores encrypted objects in the Minih Router's per-account
+client-backup namespace. The desktop client speaks four endpoints; nothing else
+about the gateway is part of this contract.
+
+| Endpoint | Request | Response |
+|---|---|---|
+| `POST <root>/api/client-backup/probe` | no body | `{ conditionalWrites: boolean, namespaceId?: string, usedBytes?: number, quotaBytes?: number }` |
+| `GET <root>/api/client-backup/list?prefix=<p>&cursor=<c>&limit=<n>` | `limit` clamped to 1–1000 | `{ items: [{ name, size, updatedAtMs }], nextCursor? }` |
+| `GET <root>/api/client-backup/objects/<path>` | — | the object bytes with a strong `ETag` |
+| `PUT <root>/api/client-backup/objects/<path>` | object bytes; optional `If-Match` / `If-None-Match` | stored object; `412` when the precondition fails |
+| `DELETE <root>/api/client-backup/objects/<path>` | optional `If-Match` | `200` on deletion, `404` when absent, `412` when the precondition fails |
+
+`<root>` is the account's gateway base URL without its trailing `/v1`; every
+request carries the AccessKey as `Authorization: Bearer`. Envelopes use the
+gateway's `{ code, data, message }` shape: `code !== 0` is a failure, and the
+client never shows server text.
+
+`namespaceId` is an opaque string the gateway derives from the AccessKey in a
+way that survives a key rotation (the AccessKey row is updated in place, so the
+namespace does not move). The desktop stores it and uses it as the identity of
+the destination: a changed token fingerprint with an unchanged `namespaceId` is
+a rotation, not a different account. The client never sends it, and an
+administrator-scoped key does not receive one.
+
+`usedBytes` and `quotaBytes` describe the account's backup footprint. The page
+shows them when present and shows no figure when absent.
+
+Degradation is part of the contract, not an error path:
+
+- A Router that returns only `conditionalWrites` keeps the previous behavior:
+  identity is the token fingerprint, and the page shows no usage.
+- `GET /api/client-backup/list` answering `404` or `405` makes listing
+  unavailable. Garbage collection then becomes a no-op (it is never retried per
+  object) and nothing else changes.
+- `DELETE` answering `404` means the object was already gone; `405` makes
+  collection skip the object instead of failing the run.
+- Conditional writes are required. A probe that does not prove
+  `conditionalWrites` refuses to enable sync rather than falling back to
+  last-write-wins uploads.
+
+Objects live under the vault's own prefix (`vault/<state-id>/…` and
+`backup-head`), so a listing or a delete never crosses into another namespace.
+A staged upload older than seven days that no retained revision references is
+collection's only candidate.
+
 ### Model output modalities
 
 `GET /api/models` carries one field a client may read as a capability claim:
