@@ -2,6 +2,7 @@ import {
   ErrorCodes,
   IPC,
   errorCodeOf,
+  formatModelKey,
   type AgentEventEnvelope,
   type PlanExecutionFinishStatus,
   type Risk,
@@ -261,7 +262,7 @@ export function createHostRuntime({
                   sessionMode = session.mode;
                 }
                 if (session?.providerId && session?.modelId) {
-                  modelKey = `${session.providerId}/${session.modelId}`;
+                  modelKey = formatModelKey({ providerId: session.providerId, modelId: session.modelId });
                 }
                 thinkingLevel = session?.thinkingLevel;
               } catch {

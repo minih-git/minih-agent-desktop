@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import {
+  formatModelKey,
   restoreInlineComposerFileReferenceTokens,
   stripInlineComposerFileReferenceTokens,
   type PluginComposerTransformMeta,
@@ -100,7 +101,7 @@ export function useComposerTransforms(options: {
         pluginId: transform.pluginId,
         id: transform.id,
         text,
-        ...(providerId && modelId ? { modelKey: `${providerId}/${modelId}` } : {}),
+        ...(providerId && modelId ? { modelKey: formatModelKey({ providerId, modelId }) } : {}),
       });
       const currentSessionId = useAppStore.getState().activeSessionId;
       if (

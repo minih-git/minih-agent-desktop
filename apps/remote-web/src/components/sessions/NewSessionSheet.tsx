@@ -10,10 +10,10 @@ import type { RacpModelSummary, RacpProjectSummary, ThinkingLevel } from "@minih
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { formatModelKey } from "@minih-agent/shared";
 import {
   describeModel,
   isThinkingLevel,
-  modelKey,
   orderedThinkingLevels,
   resolveNewSessionModel,
   type ModelChoice,
@@ -219,9 +219,9 @@ export function NewSessionSheet({
                   option(
                     model.label + (model.isDefault ? ` · ${t("model.computerDefault")}` : ""),
                     `${model.providerLabel}${model.supportsImages ? ` · ${t("model.readsImages")}` : ""}`,
-                    choice.kind === "model" && modelKey(choice.model) === modelKey(model),
+                    choice.kind === "model" && formatModelKey(choice.model) === formatModelKey(model),
                     () => {
-                      setChosenModel(modelKey(model));
+                      setChosenModel(formatModelKey(model));
                       // Keep a level the new model also offers; otherwise the new
                       // model's own default applies to this session.
                       setThinkingLevel(

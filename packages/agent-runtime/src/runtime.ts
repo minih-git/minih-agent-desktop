@@ -6,6 +6,7 @@ import {
   mutationTerminationAdvice, mutationTerminationMessage,
 } from "./mutation-recovery.js";
 import { resolveMcpToolSelection } from "./mcp-tool-selection.js";
+import { providerAlias } from "./subagent-definitions.js";
 import { TOOL_ACTIVATION_SECTION, toolDeclarationPolicy, toolActivationSection, restoredToolActivation, syncToolActivation, type ToolDeclarationPolicy } from "./fixed-tool-declarations.js";
 import { orderSystemRows, SystemTranscriptJournal } from "./system-transcript-journal.js";
 import { planWorkspaceRequiredResult } from "./plan-workspace-error.js";
@@ -173,7 +174,8 @@ import {
   proposalKindForMode,
   resolveSubagentToolNames,
   splitInlineContent,
-  subagentModelKey,
+  formatModelKey,
+  parseModelKey,
   subagentToolsLabel,
   withoutReasoningReplayPlaceholder,
   type ProposalKind,
@@ -5171,7 +5173,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     definition: SubagentDefinition,
   ): RuntimeProviderConfig | undefined {
     if (!definition.model) return this.provider;
-    return this.subagentProviders[subagentModelKey(definition.model)];
+    return this.subagentProviders[formatModelKey(definition.model)];
   }
 
   /**
@@ -5182,23 +5184,17 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
    * "model is not available" tool error while keeping other overrides gated.
    */
   private isSessionModelOverride(key: string): boolean {
-    const slash = key.indexOf("/");
-    if (slash < 1) return false;
-    const requestedProvider = key
-      .slice(0, slash)
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "");
-    const requestedModel = key.slice(slash + 1).trim().toLowerCase();
+    const parsed = parseModelKey(key);
+    if (!parsed) return false;
+    const requestedProvider = providerAlias(parsed.providerId);
+    const requestedModel = parsed.modelId.trim().toLowerCase();
     if (!requestedProvider || requestedModel !== this.provider.modelId.toLowerCase()) {
       return false;
     }
     return [this.provider.id, this.provider.vendorKey, this.provider.name]
       .filter((value): value is string => Boolean(value))
       .some(
-        (value) =>
-          value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "") ===
-          requestedProvider,
+        (value) => providerAlias(value) === requestedProvider,
       );
   }
 
@@ -5211,19 +5207,12 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     key: string,
   ): boolean {
     if (!definition.model) return false;
-    if (key === subagentModelKey(definition.model)) return true;
-    const slash = key.indexOf("/");
-    if (slash < 1) return false;
-    const requestedProvider = key
-      .slice(0, slash)
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "");
-    const requestedModel = key.slice(slash + 1).trim().toLowerCase();
-    const pinProvider = definition.model.providerId
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "");
+    if (key === formatModelKey(definition.model)) return true;
+    const parsed = parseModelKey(key);
+    if (!parsed) return false;
+    const requestedProvider = providerAlias(parsed.providerId);
+    const requestedModel = parsed.modelId.trim().toLowerCase();
+    const pinProvider = providerAlias(definition.model.providerId);
     return (
       Boolean(requestedProvider) &&
       requestedProvider === pinProvider &&
@@ -5472,8 +5461,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     const modelId = chain.latestModelId?.trim().toLowerCase();
     if (!modelId) return undefined;
     const keys = new Set(this.availableSubagentModelKeys());
-    if (definition.model) keys.add(subagentModelKey(definition.model));
-    for (const pin of definition.fallbackModels ?? []) keys.add(subagentModelKey(pin));
+    if (definition.model) keys.add(formatModelKey(definition.model));
+    for (const pin of definition.fallbackModels ?? []) keys.add(formatModelKey(pin));
     const binding = (key: string) => keys.has(key)
       ? this.subagentProviders[key] ?? this.subagentOverrideProviders[key]
       : undefined;
@@ -5645,7 +5634,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             if (!provider) {
               return this.subagentToolError(
                 toolCallId,
-                `The ${definition.name} subagent pins ${definition.model?.providerId}/${definition.model?.modelId}, which is not configured in Minih-Agent-Desktop. Do this work yourself or delegate to another subagent.`,
+                `The ${definition.name} subagent pins ${definition.model ? formatModelKey(definition.model) : ""}, which is not configured in Minih-Agent-Desktop. Do this work yourself or delegate to another subagent.`,
               );
             }
           } else if (this.isSessionModelOverride(modelOverride)) {
@@ -5677,7 +5666,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           if (!provider) {
             return this.subagentToolError(
               toolCallId,
-              `The ${definition.name} subagent pins ${definition.model?.providerId}/${definition.model?.modelId}, which is not configured in Minih-Agent-Desktop. Do this work yourself or delegate to another subagent.`,
+              `The ${definition.name} subagent pins ${definition.model ? formatModelKey(definition.model) : ""}, which is not configured in Minih-Agent-Desktop. Do this work yourself or delegate to another subagent.`,
             );
           }
         }
@@ -5845,8 +5834,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             infiniteProviderRetry: this.infiniteProviderRetry,
             thinkingLevel,
             fallbackModels: (definition.fallbackModels ?? []).map((pin) => ({
-              key: subagentModelKey(pin),
-              provider: this.subagentProviders[subagentModelKey(pin)],
+              key: formatModelKey(pin),
+              provider: this.subagentProviders[formatModelKey(pin)],
             })),
             inheritedThinkingLevel: this.thinkingLevel,
             onModelChange: (next, level) => {

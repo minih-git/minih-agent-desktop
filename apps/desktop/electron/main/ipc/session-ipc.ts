@@ -8,6 +8,7 @@ import {
   publicModelConfigCandidate,
   draftMatchesExisting,
   providerCreateInputFromDraft,
+  formatModelKey,
   isModelConfigImportSource,
   rpcErrorCode,
   type ModelConfigImportDraft,
@@ -763,7 +764,7 @@ export function registerSessionIpc({
       ) {
         const modelKey =
           session.providerId && session.modelId
-            ? `${session.providerId}/${session.modelId}`
+            ? formatModelKey({ providerId: session.providerId, modelId: session.modelId })
             : null;
         plugins.broadcastEvent("session:modelChanged", [
           {

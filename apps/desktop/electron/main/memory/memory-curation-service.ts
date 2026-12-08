@@ -20,6 +20,7 @@ import {
   errorCodeOf,
   learnedMemoryBudgetDay,
   learnedMemoryDailyTokenBudget,
+  parseModelKey,
   type AppSettings,
   type LearnedMemoryCurationInput,
 } from "@minih-agent/shared";
@@ -101,17 +102,6 @@ export type MemoryCurationService = {
   pending: () => boolean;
 };
 
-const MODEL_KEY_SEPARATOR = "/";
-
-function splitModelKey(modelKey: string): { providerId: string; modelId: string } | null {
-  const separator = modelKey.indexOf(MODEL_KEY_SEPARATOR);
-  if (separator <= 0 || separator === modelKey.length - 1) return null;
-  return {
-    providerId: modelKey.slice(0, separator),
-    modelId: modelKey.slice(separator + 1),
-  };
-}
-
 /**
  * The scope as the curation RPCs address it. A project scope is named by its
  * key (a group id or a canonical path); the user scope has none.
@@ -161,7 +151,7 @@ export function createMemoryCurationService(deps: MemoryCurationDeps): MemoryCur
     settings: AppSettings,
     modelKey: string,
   ): Promise<RuntimeProviderConfig | null> {
-    const parts = splitModelKey(modelKey);
+    const parts = parseModelKey(modelKey);
     if (!parts) return null;
     const model = await deps.resolveRuntimeModel(
       {},

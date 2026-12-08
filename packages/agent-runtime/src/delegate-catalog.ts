@@ -16,7 +16,7 @@
  * omitted Bash could be read as an oversight rather than as a decision. A column
  * that says `no` cannot be read that way.
  */
-import { subagentModelKey, type SubagentDefinition } from "@minih-agent/shared";
+import { formatModelKey, type SubagentDefinition } from "@minih-agent/shared";
 
 /** The capability columns, in the order the catalog prints them. */
 export const DELEGATE_CAPABILITY_COLUMNS = ["Bash", "Writes files", "Browser"] as const;
@@ -68,7 +68,7 @@ export function delegateCapabilities(
 export function delegateDefaultModel(
   definition: Pick<SubagentDefinition, "model">,
 ): string {
-  return definition.model ? subagentModelKey(definition.model) : "inherits the session";
+  return definition.model ? formatModelKey(definition.model) : "inherits the session";
 }
 
 /** One table row: what the delegate is called, for, can do, and runs on. */

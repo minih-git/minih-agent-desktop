@@ -6,9 +6,15 @@ import type {
   SessionCollaborationMessage,
   SessionCollaborationSummary,
 } from "@minih-agent/shared";
-import { decodeMandate, encodeMandate, errorCodeOf, type SubagentDefinition } from "@minih-agent/shared";
+import {
+  decodeMandate,
+  encodeMandate,
+  errorCodeOf,
+  parseModelKey,
+  type SubagentDefinition,
+} from "@minih-agent/shared";
 import { DESKTOP_PRINCIPAL, type AgentHostBridge } from "../agent-host-bridge";
-import { listReadyPluginModels, parsePluginModelKey } from "../plugin-agent-complete";
+import { listReadyPluginModels } from "../plugin-agent-complete";
 import type { McpControlInvokeInput } from "../mcp-control";
 import { resolveSessionCreateTarget } from "./session-create-target";
 
@@ -451,7 +457,7 @@ export function createSessionCollaborationService(deps: SessionCollaborationDepe
             if (requested && !chosen.availableForSubagents && !chosen.isDefault) {
               fail("PERMISSION_DENIED", `Model "${requested}" is not enabled for AI delegation. Turn on "Available for AI delegation" for it in model settings, or omit modelKey to inherit.`);
             }
-            model = parsePluginModelKey(chosen.key);
+            model = parseModelKey(chosen.key);
           }
           checkCurrent(host, input.signal);
           sender(input);

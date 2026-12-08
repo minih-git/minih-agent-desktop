@@ -26,6 +26,24 @@ Allowed with a reason:
 - `packages/shared/src/learned-memory-budget.test.ts` — The clamp table the module is pinned by.
 - `apps/desktop/src/lib/learned-memory-extraction.ts` — The renderer's names for the shared clamp (`dailyTokenBudget`, `localDay`) so the Settings components keep their vocabulary; both delegate.
 
+## model-key: The `providerId/modelId` key
+
+- Canonical module: `packages/shared/src/model-key.ts`
+- Exports: `formatModelKey`, `parseModelKey`
+- Rule: A model key is `providerId`, a single `/`, then `modelId`; a model id may itself contain `/`, so the first `/` splits and both parts must be non-empty. No trimming: a stored key is written and read as it is.
+
+Forbidden outside the canonical module:
+
+- `\$\{[\w.?]*providerId\}/\$\{[\w.?]*modelId\}` — Builds a model key by hand; call formatModelKey.
+- `[mM]odelKey\w*\.(indexOf|split)\("/"` — Parses a model key by hand; call parseModelKey.
+
+Allowed with a reason:
+
+- `packages/shared/src/model-key.ts` — The canonical module itself.
+- `packages/shared/src/model-key.test.ts` — The contract the module is pinned by.
+- `packages/plugin-sdk/src/index.ts` — A doc comment that states the key's shape for plugin authors; those packages cannot import the desktop module and it builds nothing.
+- `**/*.test.*` — Tests build the key literals a boundary must read; they are fixtures, not a second implementation.
+
 ## rpc-error-code: Reading the application error code of a failed call
 
 - Canonical module: `packages/shared/src/rpc-error.ts`

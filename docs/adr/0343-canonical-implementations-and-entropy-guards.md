@@ -136,7 +136,36 @@ value. The Settings page and the jobs finally describe the same limit.
 **Not changed:** the default 200,000, the 10,000,000 ceiling, the accounting-day
 key format, and the host-side ledger that enforces the total.
 
-## Alternatives considered
+### Batch 3 (2026-12-08)
+
+**Concept changed.** "The `providerId/modelId` key": 14 format sites and 11
+parse sites, including three byte-identical `splitModelKey` copies, two more
+same-rule parsers, and `subagentModelKey` → `formatModelKey` and `parseModelKey`
+in `packages/shared/src/model-key.ts`.
+
+**Visible behaviour change (item B3).** A plugin embeddings call with `/model`
+or `provider/` is refused with `INVALID_ARGUMENT` instead of being sent with an
+empty provider id or an empty model id. Every other migration was mechanically
+equivalent.
+
+**Deleted:** `parsePluginModelKey`, `splitModelKey` ×3 with their
+`MODEL_KEY_SEPARATOR` constants, shared `subagentModelKey`, remote-web's
+`modelKey` wrapper.
+
+**Also changed:** `providerAlias` in `packages/agent-runtime` is exported and
+`runtime.ts` uses it instead of four inline copies of the same expression
+(identical semantics, same package).
+
+**Not changed:** `findSubagentProviderSource`, the seven different concepts that
+merely contain a slash split (`model-config-import.ts`, `plugin-view-host.ts`,
+`remote-web settings-view.ts`, `vendor-live-models.ts`, `work-panel-tabs.ts`,
+`html-page.ts`, `host-runtime session-media.ts`), and the plugin-sdk doc comment.
+
+**Residual risk, recorded:** the guard's parse pattern needs the identifier to
+contain `modelKey`, so a generic `key.indexOf("/")` that happens to parse a model
+key is not caught mechanically.
+
+
 
 - **Split `pluginCallErrorCode` into the canonical reader and let the plugin see
   `INTERNAL` instead of `-32000`.** Rejected: it changes plugin-visible output

@@ -7,6 +7,7 @@ import { realpath, stat } from "node:fs/promises";
 import {
   IPC,
   ErrorCodes,
+  parseModelKey,
   rpcErrorCode,
   type ActivationScope,
   type AppSettings,
@@ -24,11 +25,7 @@ import type {
   PluginNativeNotificationResult,
   PluginNotificationPermission,
 } from "@minih-agent/plugin-sdk";
-import {
-  listReadyPluginModels,
-  parsePluginModelKey,
-  pluginSessionContextFromSession,
-} from "../plugin-agent-complete";
+import { listReadyPluginModels, pluginSessionContextFromSession } from "../plugin-agent-complete";
 import type { LegacyPromptEnhancementSettings } from "../plugin-prompt-enhancement-migration";
 import {
   type RuntimeProviderConfig,
@@ -574,7 +571,7 @@ export function createPluginServices({
     // Resolving the model and making the call both happen here, in the process
     // that holds the credential; the runtime only sees the numbers back.
     resolveEmbeddingsModel: async (modelKey) => {
-      const parsed = parsePluginModelKey(modelKey);
+      const parsed = parseModelKey(modelKey);
       if (!parsed || !getHost()) return undefined;
       const settings = await getHost()!.call<any>("settings.get");
       const model = await resolveRuntimeModel({}, settings, {

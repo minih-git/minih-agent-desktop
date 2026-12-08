@@ -21,16 +21,7 @@ import type {
   ThinkingLevel,
   UiMessage,
 } from "@minih-agent/shared";
-import { THINKING_LEVELS } from "@minih-agent/shared";
-
-export function parsePluginModelKey(modelKey: string): { providerId: string; modelId: string } | null {
-  const slash = modelKey.indexOf("/");
-  if (slash <= 0 || slash === modelKey.length - 1) return null;
-  return {
-    providerId: modelKey.slice(0, slash),
-    modelId: modelKey.slice(slash + 1),
-  };
-}
+import { formatModelKey, parseModelKey, THINKING_LEVELS } from "@minih-agent/shared";
 
 export function asPluginThinkingLevel(value: unknown): ThinkingLevel {
   return THINKING_LEVELS.includes(value as ThinkingLevel) ? (value as ThinkingLevel) : "off";
@@ -145,7 +136,7 @@ export function pluginSessionContextFromSession(
   });
   const modelKey =
     session?.providerId && session?.modelId
-      ? `${session.providerId}/${session.modelId}`
+      ? formatModelKey({ providerId: session.providerId, modelId: session.modelId })
       : null;
   return {
     sessionId,

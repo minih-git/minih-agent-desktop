@@ -226,3 +226,117 @@ One existing expectation changed because the fix is the point:
 
 **Not run, and why.** No Rust. No E2E: the changed surface is a number clamp and
 a day key, exercised end to end by the four service suites and the Settings test.
+
+## Batch 3 — the model key (2026-12-08)
+
+**Concept before → after.** "The `providerId/modelId` key" was formatted in 14
+places and parsed in 11, each with its own rule about the separator. Three
+`splitModelKey` copies in the memory services were byte-identical; two more
+parsers (`parsePluginModelKey` in main, `modelKey` in remote-web) and
+`subagentModelKey` in shared were the same rule under different names. After:
+`formatModelKey` and `parseModelKey` in `packages/shared/src/model-key.ts`, one
+rule — split at the first `/`, both parts non-empty, no trimming.
+
+**Ordering note (recorded in batch 2's entry too):** `splitModelKey` was folded
+here rather than into a batch-2 helper, so the concept lands once.
+
+**Landed.**
+
+- `packages/shared/src/model-key.ts` + `model-key.test.ts` (5 tests: round trip,
+  a model id containing `/`, the rejected shapes, no trimming, format does not
+  validate).
+- Format sites migrated: `runtime/host.ts`, `runtime/sidecar.ts`,
+  `plugin-completion-service.ts`, `plugin-prompt-enhancement-migration.ts`,
+  `follow-up-suggestion-service.ts`, `plugin-agent-complete.ts`,
+  `ipc/session-ipc.ts`, `completion-models.ts`,
+  `src/features/chat/composer/hooks/useComposerTransforms.ts`,
+  `settings/SubagentEditorSheet.tsx` (two),
+  `services/session-create-target.ts` (an error message that printed the key),
+  `packages/agent-runtime/src/runtime.ts` (two error messages),
+  `packages/agent-runtime/src/compaction-model.ts`,
+  `packages/shared/src/subagent-definition.ts`, and
+  `apps/remote-web/src/lib/model-choice.ts`.
+- Parse sites migrated: the memory services ×3, `plugin-agent-complete.ts`,
+  `completion-models.ts`, `runtime/sidecar.ts`, `services/session-create-target.ts`,
+  `packages/shared/src/subagent-definition.ts` (manifest validation, error text
+  kept), `settings/subagent-models.ts` (called with `pin.trim()`, `providerPart`
+  naming kept), and `packages/agent-runtime/src/runtime.ts` (both override
+  checks; only the provider part is read there, so an empty model id never
+  matched before either).
+- Deleted: `parsePluginModelKey`, `splitModelKey` ×3 (+ `MODEL_KEY_SEPARATOR`
+  ×3), shared `subagentModelKey`, remote-web `modelKey` and its three callers'
+  imports, local `modelKey` wrapper.
+- Provider-alias normalization: `providerAlias` in
+  `packages/agent-runtime/src/subagent-definitions.ts` was private; it is now
+  exported and `runtime.ts` uses it instead of four inline copies of the same
+  expression. Semantics are identical (same package, same expression), and a
+  test pins the alias rule. `findSubagentProviderSource` is untouched.
+
+**Bug B3 — an empty model id could reach an embeddings provider.** `plugin-embeddings.ts`
+validated its key with `includes("/")` (upstream, line 70) and then took
+everything after the first `/` (line 206), so `/bge-m3` sent an empty
+`providerId` upstream and `router/` sent an empty `model` to the provider. Both
+now fail `parseModelKey` with the documented `INVALID_ARGUMENT`. The fix was
+first written as a failing test: with the old validator restored, the two new
+cases fail.
+
+**Different concepts, deliberately untouched** (recorded, not model keys):
+`model-config-import.ts:894`, `plugin-view-host.ts:386`,
+`remote-web settings-view.ts:143`, `vendor-live-models.ts:287`,
+`work-panel-tabs.ts:245`, `html-page.ts:33`, `host-runtime session-media.ts:85`.
+
+**Guard.** The `model-key` concept: a hand-built
+`${providerId}/${modelId}` and a `…modelKey….indexOf|split("/")` fail
+`pnpm lint`. Allow: the canonical module and its test, the plugin-sdk doc
+comment (that package cannot import desktop code, and it builds nothing), and
+`**/*.test.*` fixtures.
+
+- Manual violation, run in this worktree:
+
+  ```
+  $ printf '\nexport function probeModelKey(providerId: string, modelId: string): string {\n  return `${providerId}/${modelId}`;\n}\n' >> apps/desktop/electron/main/services/session-create-target.ts
+  $ node scripts/check-canonical-implementations.mjs ; echo exitCode=$?
+  apps/desktop/electron/main/services/session-create-target.ts:273: model-key: Builds a model key by hand; call formatModelKey.
+      return `${providerId}/${modelId}`;
+
+  canonical-implementations: 1 violation(s). Use the canonical module, or record a reason in docs/architecture/canonical-implementations.json.
+  exitCode=1
+  ```
+
+  Restored; the guard then reported `3 concepts, no violations`.
+
+- **Residual risk, recorded:** the parse pattern only catches a `/` split
+  reached through an identifier containing `modelKey`. A generic
+  `key.indexOf("/")` in a file that also splits a model key is not caught; the
+  registry's rule sentence and code review carry that case.
+
+**Visible changes.** One user-visible fix (B3: a malformed embeddings key is
+refused instead of being sent with an empty part) and no other behaviour change:
+every other migration was a mechanically equivalent rewrite, verified by the
+existing suites.
+
+**Checks run.**
+
+| Check | Result |
+| --- | --- |
+| `pnpm --filter @minih-agent/shared build` | pass |
+| `vitest run src/model-key.test.ts` (shared) | 5 passed |
+| `node --test test/plugin-embeddings.test.mjs` | 7 passed (the B3 case failed with the old validator restored) |
+| `node --test test/plugin-complete.test.mjs` | 12 passed |
+| `node --test test/*.test.mjs` (apps/desktop) | 5761 tests, 5756 pass, 0 fail, 5 skipped |
+| `vitest run` (shared, agent-runtime, host-runtime, agent-host, racp, plugin-sdk, i18n, voice-runtime, remote-web, remote-gateway, agent-host-cli) | 2072 / 1922 / 238 / 103 / 207 / 466 / 33 / 52 / 1093 / 243 / 82 pass, 0 fail, 1 skipped |
+| `tsc` (shared, agent-host, agent-runtime, host-runtime, racp, plugin-sdk, voice-runtime, plugin-devkit, remote-web, remote-gateway, agent-host-cli, desktop `--noEmit`) | pass |
+| `pnpm lint` | pass |
+| `node scripts/check-architecture.mjs` | pass (11 new TS/TSX files checked) |
+| `pnpm check:agent-policy` | pass (bytes unchanged) |
+| `node --test scripts/check-canonical-implementations.test.mjs` | 6 passed |
+
+One intermittent failure appeared and did not reproduce:
+`plugin-tcp-imap-runtime.test.mjs` ("unloading while the credential is being
+resolved cannot create a late socket") failed once in a full parallel run and
+passed four times in isolation and in the final full run. It exercises a
+socket-close race, not a model key, and the file is untouched by this batch; it
+is reported here rather than "fixed" by loosening anything.
+
+**Not run, and why.** No Rust. No E2E: the batch is a mechanical rewrite plus one
+input validation, all covered by the suites above.

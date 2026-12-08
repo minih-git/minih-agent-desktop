@@ -1,9 +1,9 @@
 /** Host-owned one-shot plugin completions, independent of session launch/lifecycle. */
 import { completeOneShot as completeOneShotImpl, type RuntimeProviderConfig } from "@minih-agent/agent-runtime";
 import type { PluginCompleteInput, PluginCompleteResult } from "@minih-agent/plugin-sdk";
-import type { AppSettings } from "@minih-agent/shared";
+import { formatModelKey, parseModelKey, type AppSettings } from "@minih-agent/shared";
 import { OAUTH_AUTH_KIND, type VendorOAuth } from "./oauth";
-import { asPluginThinkingLevel, parsePluginModelKey, pluginCompleteContext, pluginSessionContextFromSession } from "./plugin-agent-complete";
+import { asPluginThinkingLevel, pluginCompleteContext, pluginSessionContextFromSession } from "./plugin-agent-complete";
 import type { RuntimeModelResolver, RuntimeModelSession } from "./runtime/model-resolution";
 
 type Host = { call: <T>(method: string, input?: unknown) => Promise<T> };
@@ -21,7 +21,7 @@ export function createPluginCompletionService(deps: Dependencies) {
   return async (input: Input): Promise<PluginCompleteResult> => {
     const host = deps.getHost();
     if (!host) throw Object.assign(new Error("host unavailable"), { code: "UNSUPPORTED" });
-    const parsed = parsePluginModelKey(input.modelKey);
+    const parsed = parseModelKey(input.modelKey);
     if (!parsed) throw Object.assign(new Error("modelKey must be providerId/modelId"), { code: "INVALID_ARGUMENT" });
     const thinkingLevel = asPluginThinkingLevel(input.thinkingLevel);
     const settings = await host.call<AppSettings>("settings.get");
@@ -47,6 +47,6 @@ export function createPluginCompletionService(deps: Dependencies) {
         // The public API classifies empty answers as INVALID_ARGUMENT.
         emptyErrorCode: "INVALID_ARGUMENT", emptyErrorMessage: "The model returned no text.",
       });
-    return { text: result.text, modelKey: `${model.providerId}/${model.modelId}`, thinkingLevel: model.thinkingLevel, usage: result.usage };
+    return { text: result.text, modelKey: formatModelKey(model), thinkingLevel: model.thinkingLevel, usage: result.usage };
   };
 }

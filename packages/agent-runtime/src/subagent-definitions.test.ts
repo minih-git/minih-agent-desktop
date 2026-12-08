@@ -13,6 +13,7 @@ import {
   BUILTIN_SUBAGENT_DOCUMENTS,
   findSubagentProviderSource,
   loadSubagentDefinitions,
+  providerAlias,
   resolveSubagentProviders,
   subagentDefinitionDir,
   subagentProviderLookupError,
@@ -447,4 +448,20 @@ it("never resolves a disabled fallback provider", async () => {
   });
   expect(resolved.providers).toEqual({});
   expect(resolved.diagnostics).toHaveLength(1);
+});
+
+describe("providerAlias", () => {
+  // Exported so the Task-time override checks in runtime.ts compare a provider
+  // id the model copied from the catalog by the same rule the pin lookup uses
+  // (batch 3 of the entropy programme).
+  it("keeps letters and digits only, so a display name matches its vendor key", () => {
+    expect(providerAlias("Open AI")).toBe("openai");
+    expect(providerAlias("openai")).toBe("openai");
+    expect(providerAlias("  Anthropic-Console ")).toBe("anthropicconsole");
+  });
+
+  it("does not collide two providers that differ by more than punctuation", () => {
+    expect(providerAlias("anthropic")).not.toBe(providerAlias("anthropic-bedrock"));
+    expect(providerAlias("")).toBe("");
+  });
 });

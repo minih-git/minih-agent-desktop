@@ -5,7 +5,11 @@
  * session). The sheet lists the same configured, runnable models as the
  * Composer rather than asking the user to type that string.
  */
-import { modelWireIdsEqual as sameComposerModelId, type ProviderPublic } from "@minih-agent/shared";
+import {
+  modelWireIdsEqual as sameComposerModelId,
+  parseModelKey,
+  type ProviderPublic,
+} from "@minih-agent/shared";
 import { defaultModelOptions } from "./default-model";
 
 export type SubagentModelChoice = {
@@ -67,13 +71,8 @@ function providerAlias(value: string): string {
 export function subagentModelPinParts(
   pin: string,
 ): { providerPart: string; modelId: string } | null {
-  const trimmed = pin.trim();
-  const slash = trimmed.indexOf("/");
-  if (slash < 1 || slash === trimmed.length - 1) return null;
-  return {
-    providerPart: trimmed.slice(0, slash),
-    modelId: trimmed.slice(slash + 1),
-  };
+  const parsed = parseModelKey(pin.trim());
+  return parsed ? { providerPart: parsed.providerId, modelId: parsed.modelId } : null;
 }
 
 export function pinMatchesChoice(pin: string, choice: SubagentModelChoice): boolean {

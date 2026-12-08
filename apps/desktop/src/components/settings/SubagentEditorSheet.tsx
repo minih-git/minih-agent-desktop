@@ -9,6 +9,7 @@ import {
   SUBAGENT_PRESETS,
   SUBAGENT_THINKING_LEVELS,
   findSubagentPreset,
+  formatModelKey,
   isSubagentAssignableTool,
   isSubagentMutatingTool,
   resolveScope,
@@ -180,10 +181,8 @@ export function draftFromDefinition(definition: SubagentDefinition): SubagentDra
     description: definition.description,
     tools: grant.tools,
     inheritTools: grant.inheritTools,
-    model: definition.model
-      ? `${definition.model.providerId}/${definition.model.modelId}`
-      : "",
-    fallbackModels: (definition.fallbackModels ?? []).map((pin) => `${pin.providerId}/${pin.modelId}`),
+    model: definition.model ? formatModelKey(definition.model) : "",
+    fallbackModels: (definition.fallbackModels ?? []).map(formatModelKey),
     thinkingLevel: definition.thinkingLevel ?? "",
     maxTokens: definition.maxTokens ?? 0,
     body: definition.prompt,

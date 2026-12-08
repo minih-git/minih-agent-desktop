@@ -146,7 +146,7 @@ type RuntimeParams = {
    * declare `TaskReport`. Main resolves it from the session's `role`.
    */
   taskReporter?: boolean;
-  /** Provider bindings for pinned models, keyed by `subagentModelKey`. */
+  /** Provider bindings for pinned models, keyed by `formatModelKey`. */
   subagentProviders?: Record<string, RuntimeProviderConfig>;
   /** Opted-in override keys, separate from definition-only pinned bindings. */
   subagentModelKeys?: string[];

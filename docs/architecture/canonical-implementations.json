@@ -146,6 +146,44 @@
           "reason": "The renderer's names for the shared clamp (`dailyTokenBudget`, `localDay`) so the Settings components keep their vocabulary; both delegate."
         }
       ]
+    },
+    {
+      "id": "model-key",
+      "concept": "The `providerId/modelId` key",
+      "canonical": "packages/shared/src/model-key.ts",
+      "exports": [
+        "formatModelKey",
+        "parseModelKey"
+      ],
+      "rule": "A model key is `providerId`, a single `/`, then `modelId`; a model id may itself contain `/`, so the first `/` splits and both parts must be non-empty. No trimming: a stored key is written and read as it is.",
+      "patterns": [
+        {
+          "regex": "\\$\\{[\\w.?]*providerId\\}/\\$\\{[\\w.?]*modelId\\}",
+          "message": "Builds a model key by hand; call formatModelKey."
+        },
+        {
+          "regex": "[mM]odelKey\\w*\\.(indexOf|split)\\(\"/\"",
+          "message": "Parses a model key by hand; call parseModelKey."
+        }
+      ],
+      "allow": [
+        {
+          "glob": "packages/shared/src/model-key.ts",
+          "reason": "The canonical module itself."
+        },
+        {
+          "glob": "packages/shared/src/model-key.test.ts",
+          "reason": "The contract the module is pinned by."
+        },
+        {
+          "glob": "packages/plugin-sdk/src/index.ts",
+          "reason": "A doc comment that states the key's shape for plugin authors; those packages cannot import the desktop module and it builds nothing."
+        },
+        {
+          "glob": "**/*.test.*",
+          "reason": "Tests build the key literals a boundary must read; they are fixtures, not a second implementation."
+        }
+      ]
     }
   ]
 }

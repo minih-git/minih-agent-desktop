@@ -17,7 +17,13 @@
  */
 
 import { completeOneShot as completeOneShotImpl, type RuntimeProviderConfig } from "@minih-agent/agent-runtime";
-import { errorCodeOf, learnedMemoryBudgetDay, learnedMemoryDailyTokenBudget, type AppSettings } from "@minih-agent/shared";
+import {
+  errorCodeOf,
+  learnedMemoryBudgetDay,
+  learnedMemoryDailyTokenBudget,
+  parseModelKey,
+  type AppSettings,
+} from "@minih-agent/shared";
 import type { Context } from "@earendil-works/pi-ai";
 import type { Logger } from "../logger";
 import {
@@ -108,23 +114,12 @@ export type ExtractionRunResult = {
   dropped?: number;
 };
 
-const MODEL_KEY_SEPARATOR = "/";
-
 /**
  * Kinds that describe the user themselves, which the host only accepts as
  * `user_stated` citing a message the user wrote (ADR §3).
  */
 function requiresUserStatement(kind: ExtractionCandidate["kind"]): boolean {
   return kind === "preference" || kind === "feedback";
-}
-
-function splitModelKey(modelKey: string): { providerId: string; modelId: string } | null {
-  const separator = modelKey.indexOf(MODEL_KEY_SEPARATOR);
-  if (separator <= 0 || separator === modelKey.length - 1) return null;
-  return {
-    providerId: modelKey.slice(0, separator),
-    modelId: modelKey.slice(separator + 1),
-  };
 }
 
 /**
@@ -143,7 +138,7 @@ export async function resolveExtractionProvider(
   settings: AppSettings,
   modelKey: string,
 ): Promise<RuntimeProviderConfig | null> {
-  const parts = splitModelKey(modelKey);
+  const parts = parseModelKey(modelKey);
   if (!parts) return null;
   const model = await deps.resolveRuntimeModel(
     {},

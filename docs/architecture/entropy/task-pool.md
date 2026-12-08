@@ -14,6 +14,7 @@ in batches 1–3.
 | D2 | Learned-memory daily budget → one clamp in `packages/shared` | done (batch 2) |
 | B2 | Budget disagreement between Settings and the jobs | done (batch 2) |
 | D4 | Model key → `formatModelKey` / `parseModelKey` | done (batch 3) |
+| B3 | Embeddings key with an empty part reached a provider | done (batch 3) |
 | 4 | D3 Project path key + display name → shared project-path module | open |
 | 5 | S1 + S2 Size ratchet with per-file ceilings; `check-architecture.mjs` ENOBUFS | open |
 | 6 | D5 Rust host error constructors; spec-table drift (B7) | open, P1 decided |
@@ -105,6 +106,20 @@ in batches 1–3.
 - **Tests:** `apps/desktop/test/learned-memory-budget.test.mjs` (the renderer and
   the shared module agree on every stored value) and
   `packages/shared/src/learned-memory-budget.test.ts` (the clamp table).
+
+### B3 — an embeddings key with an empty part reached the provider
+
+- **Who is affected:** a plugin calling `pi.embeddings.embed` with `/model` or
+  `provider/`. The upstream check was `modelKey.includes("/")`, so both passed;
+  the call then took everything after the first `/` and sent either an empty
+  `providerId` upstream or an empty `model` to the provider.
+- **Repro:** `normalizeEmbeddingsInput({ modelKey: "/bge-m3", texts: ["ok"] })`
+  and `{ modelKey: "router/" }` were accepted; with the old validator restored,
+  `test/plugin-embeddings.test.mjs` fails those two cases.
+- **Fix:** validation and the model-id read both use `parseModelKey`, which
+  refuses a key with an empty part. The refusal is the documented
+  `INVALID_ARGUMENT`.
+- **Test:** `apps/desktop/test/plugin-embeddings.test.mjs` (two new cases).
 
 ## Recorded, not doing
 

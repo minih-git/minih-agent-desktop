@@ -16,7 +16,13 @@
  */
 
 import { completeOneShot as completeOneShotImpl, type RuntimeProviderConfig } from "@minih-agent/agent-runtime";
-import { errorCodeOf, learnedMemoryBudgetDay, learnedMemoryDailyTokenBudget, type AppSettings } from "@minih-agent/shared";
+import {
+  errorCodeOf,
+  learnedMemoryBudgetDay,
+  learnedMemoryDailyTokenBudget,
+  parseModelKey,
+  type AppSettings,
+} from "@minih-agent/shared";
 import type { Context } from "@earendil-works/pi-ai";
 import type { Logger } from "../logger";
 import {
@@ -118,17 +124,6 @@ export type ConversationSummaryService = {
   pending: () => string[];
 };
 
-const MODEL_KEY_SEPARATOR = "/";
-
-function splitModelKey(modelKey: string): { providerId: string; modelId: string } | null {
-  const separator = modelKey.indexOf(MODEL_KEY_SEPARATOR);
-  if (separator <= 0 || separator === modelKey.length - 1) return null;
-  return {
-    providerId: modelKey.slice(0, separator),
-    modelId: modelKey.slice(separator + 1),
-  };
-}
-
 export function createConversationSummaryService(
   deps: ConversationSummaryDeps,
 ): ConversationSummaryService {
@@ -196,7 +191,7 @@ export function createConversationSummaryService(
     settings: AppSettings,
     modelKey: string,
   ): Promise<RuntimeProviderConfig | null> {
-    const parts = splitModelKey(modelKey);
+    const parts = parseModelKey(modelKey);
     if (!parts) return null;
     const model = await deps.resolveRuntimeModel(
       {},

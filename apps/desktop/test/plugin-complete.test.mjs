@@ -14,8 +14,10 @@ const hostProcessEntry = join(desktopRoot, "electron/main/plugin-host-process.mj
 
 register(pathToFileURL(join(here, "helpers/ts-import-hooks.mjs")));
 const { PluginRuntime } = await import("../electron/main/plugin-runtime.ts");
-const { listReadyPluginModels, pluginCompleteContext, parsePluginModelKey } =
-  await import("../electron/main/plugin-agent-complete.ts");
+const { listReadyPluginModels, pluginCompleteContext } = await import(
+  "../electron/main/plugin-agent-complete.ts"
+);
+const { parseModelKey } = await import("../../../packages/shared/src/model-key.ts");
 
 function forkPluginProcess({ entry }) {
   const child = fork(entry, [], { stdio: ["ignore", "pipe", "pipe", "ipc"] });
@@ -61,7 +63,8 @@ test("listReadyPluginModels omits providers without credentials", () => {
     models.map((row) => row.key),
     ["p1/m1"],
   );
-  assert.equal(parsePluginModelKey("p1/org/model")?.modelId, "org/model");
+  // The key rule is canonical: a model id may itself contain a slash.
+  assert.equal(parseModelKey("p1/org/model")?.modelId, "org/model");
 });
 
 test("the plugin model catalog projects aliases and explicit delegation opt-in", () => {

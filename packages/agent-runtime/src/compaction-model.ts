@@ -18,7 +18,7 @@
  * the budget formula.
  */
 
-import type { CompactionModelMode, CompactionModelSetting, ContextCompactionReason } from "@minih-agent/shared";
+import { formatModelKey, type CompactionModelMode, type CompactionModelSetting, type ContextCompactionReason } from "@minih-agent/shared";
 import type { Api, Message, Model } from "@earendil-works/pi-ai";
 import { contextBudgetLimitsFor, type ContextBudgetLimits } from "./context-budget.js";
 import { sameModelIdentity, type ModelBinding, type ModelIdentity } from "./model-switch-compaction.js";
@@ -235,7 +235,7 @@ export async function resolveSummaryProviderFrom(input: {
   /** Auth kind that needs short-lived credentials instead of a stored key. */
   vendorAuthKind: string;
 }): Promise<RuntimeProviderConfig | undefined> {
-  const key = `${input.providerId}/${input.modelId}`;
+  const key = formatModelKey({ providerId: input.providerId, modelId: input.modelId });
   const cached = input.cache.get(key);
   if (cached) return cached;
   try {
