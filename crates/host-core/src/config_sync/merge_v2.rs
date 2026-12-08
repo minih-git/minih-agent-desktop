@@ -100,9 +100,17 @@ fn index(manifest: Option<&RevisionManifest>) -> BTreeMap<Key, PortableEntity> {
 /// `None` means the edits overlap: the caller then keeps one whole version
 /// instead of a half-merged document. The algorithm is deliberately small and
 /// total: it diffs each side against the base as line ranges, applies both when
-/// the ranges are disjoint, and refuses when they touch the same lines. A
-/// three-way text merge that can silently drop one side is worse than no merge
-/// at all, because the dropped side is exactly the edit the user just made.
+/// the ranges are disjoint, and refuses when they touch the same lines, so the
+/// merge can never publish half of one side's edit.
+///
+/// `diffy` was the obvious crate for this and was measured instead of assumed:
+/// it detects overlaps correctly (it returns `Err` with conflict markers), but
+/// its hunk boundaries are tighter than a line, so an insert next to an edit of
+/// the following line is refused as a conflict. Refusing would be safe but would
+/// send ordinary edits — one device appends a paragraph, another edits the next
+/// one — to last-writer-wins, which is exactly the case a line merge exists for.
+/// This version is also the smaller one: no dependency, no conflict-marker
+/// round trip, and `Option` instead of a second error vocabulary.
 fn merge_text(base: &str, local: &str, remote: &str) -> Option<String> {
     let base_lines: Vec<&str> = base.split_inclusive('\n').collect();
     let local_lines: Vec<&str> = local.split_inclusive('\n').collect();
