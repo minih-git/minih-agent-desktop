@@ -798,13 +798,15 @@ running turn), and whatever else a translator forwarded.
    `config_sync_rpc_err` forwards, and `TURN_RUNNING`, which the retract reply
    forwards. `CONFIG_SYNC_SECURITY` moved 1003 → 1013 because 1003 is the legacy
    NOT_FOUND slot and 1013 is the permission-denied slot.
-3. Codes a translator *replaced* before the reply was built keep that shape, now
-   as an explicit `INTERNAL_ONLY` list with a reason each: `HEADERS_INVALID`,
-   `MANDATE_REQUIRED`, `NOT_STORED`, `PLUGIN_MARKET_*`,
-   `PLUGIN_CREDENTIAL_PURGE_FAILED`, `PROVIDER_INVALID`,
-   `PROVIDER_OWNED_BY_PLUGIN`, `SKILL_IO`, `SKILL_LIMIT_EXCEEDED`,
-   `PROJECT_ARCHIVE_*`, and `MODEL_SYSTEM_PROMPT_TOO_LONG`. Their strings never
-   reached a caller before, and they still do not.
+3. Codes without a table row are listed in `UNREGISTERED_ALLOWED` with what
+   actually happens to each, in two shapes. *Replaced*: the translator rewrote
+   the code to a boundary code before this batch and still does, so the string
+   never reaches a caller — `HEADERS_INVALID`, `MANDATE_REQUIRED`, `NOT_STORED`,
+   `PLUGIN_MARKET_*`, `PLUGIN_CREDENTIAL_PURGE_FAILED`, `PLUGIN_HOST_TOO_OLD`,
+   `PROVIDER_INVALID`, `PROVIDER_OWNED_BY_PLUGIN`, `SKILL_IO`,
+   `SKILL_LIMIT_EXCEEDED`, `PROJECT_ARCHIVE_*`,
+   `MODEL_SYSTEM_PROMPT_TOO_LONG`. *Forwarded*: the helper keeps the string; that
+   shape has a `SLOTS` row on 1000 instead, so it needs no allow entry.
 
 **Legacy-comparison tests, one per dynamic helper.** `errors_tests.rs` now pastes
 the `main` version of `config_sync_rpc_err`, `plugin_session_rpc_err`, the
@@ -828,7 +830,7 @@ unknown domain code it never used to forward.
 
 **Prefix guard.** `errors_tests::every_domain_error_prefix_is_registered` scans
 `crates/host-core/src` for `"CODE: message"` literals that look like machine codes
-and fails when one is neither in `SLOTS`/`FAMILIES` nor in `INTERNAL_ONLY`. A URL
+and fails when one is neither in `SLOTS`/`FAMILIES` nor in `UNREGISTERED_ALLOWED`. A URL
 scheme (`FILE://…`) is excluded because a code is always followed by a space. It
 found 27 real gaps on first run. Proved by writing
 `anyhow!("ANOTHER_NEW_CODE: …")` into a new file: the check reported

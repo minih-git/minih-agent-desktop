@@ -534,118 +534,88 @@ fn is_code_token(token: &str) -> bool {
     trimmed.len() >= 4
 }
 
-/// Codes that deliberately stay unregistered, with the reason each one does.
+/// Codes allowed to travel without a table row, each with what actually happens
+/// to it on the wire.
 ///
-/// A code here still travels to the caller as itself; it simply has no documented
-/// slot, so it answers the INTERNAL slot. The list exists to keep that decision
-/// explicit rather than inferred from whatever the table happens to hold.
-const INTERNAL_ONLY: &[(&str, &str)] = &[
-    (
-        "MODEL_SYSTEM_PROMPT_TOO_LONG",
-        "the provider row reports its validation detail as INVALID_PARAMS",
-    ),
-    // The pre-batch translators replaced these with `INTERNAL` before the reply was
-    // built, so the string never reached a caller. They keep that shape: the code
-    // stays visible in the message, and the reply reports INTERNAL as it always has.
-    (
-        "CONFIG_SYNC_AUTH",
-        "rewritten to INTERNAL by config_sync_rpc_err before batch 6",
-    ),
-    (
-        "CONFIG_SYNC_DEPENDENCY",
-        "rewritten to INTERNAL by config_sync_rpc_err before batch 6",
-    ),
-    (
-        "CONFIG_SYNC_IO",
-        "rewritten to INTERNAL by config_sync_rpc_err before batch 6",
-    ),
-    (
-        "CONFIG_SYNC_NETWORK",
-        "rewritten to INTERNAL by config_sync_rpc_err before batch 6",
-    ),
-    (
-        "CONFIG_SYNC_RATE_LIMIT",
-        "rewritten to INTERNAL by config_sync_rpc_err before batch 6",
-    ),
-    (
-        "CONFIG_SYNC_REDIRECT",
-        "rewritten to INTERNAL by config_sync_rpc_err before batch 6",
-    ),
-    (
-        "CONFIG_SYNC_REMOTE",
-        "rewritten to INTERNAL by config_sync_rpc_err before batch 6",
-    ),
-    (
-        "CONFIG_SYNC_SERVER",
-        "rewritten to INTERNAL by config_sync_rpc_err before batch 6",
-    ),
-    (
-        "CONFIG_SYNC_TIMEOUT",
-        "rewritten to INTERNAL by config_sync_rpc_err before batch 6",
-    ),
+/// Two shapes live here, and the reason string says which one a code has:
+///
+/// * forwarded — the code reaches the caller as its own string on slot 1000,
+///   because the helper that owns it does not consult a table. It has no
+///   documented slot, and nothing promises it one.
+/// * replaced — the helper rewrote the code to a boundary code before this batch
+///   and still does, so the string never reaches a caller.
+///
+/// Neither shape is a slot the table needs, and both are decisions rather than
+/// accidents, which is why they are listed here instead of being inferred from
+/// `SLOTS`.
+const UNREGISTERED_ALLOWED: &[(&str, &str)] = &[
     (
         "HEADERS_INVALID",
-        "rewritten to INTERNAL by provider_rpc_err before batch 6",
+        "replaced: provider_rpc_err answers INTERNAL for everything but the two model codes, before and after batch 6",
     ),
     (
         "MANDATE_REQUIRED",
-        "rewritten to INTERNAL by session_collaboration_rpc_err before batch 6",
+        "replaced: session_collaboration_rpc_err answers INTERNAL for a code outside its whitelist, before and after batch 6",
     ),
     (
         "NOT_STORED",
-        "rewritten to INTERNAL by session_collaboration_rpc_err before batch 6",
+        "replaced: session_collaboration_rpc_err answers INTERNAL for a code outside its whitelist, before and after batch 6",
     ),
     (
         "PLUGIN_CREDENTIAL_PURGE_FAILED",
-        "rewritten to INTERNAL by plugin_err before batch 6",
+        "replaced: plugin_err answers INTERNAL for a code outside its list, before and after batch 6",
     ),
     (
         "PLUGIN_HOST_TOO_OLD",
-        "rewritten to INTERNAL by plugin_err before batch 6",
+        "replaced: plugin_err answers INTERNAL for a code outside its list, before and after batch 6",
     ),
     (
         "PLUGIN_MARKET_INVALID",
-        "rewritten to INTERNAL by plugin_err before batch 6",
+        "replaced: plugin_err answers INTERNAL for a code outside its list, before and after batch 6",
     ),
     (
         "PLUGIN_MARKET_UNTRUSTED_HOST",
-        "rewritten to INTERNAL by plugin_err before batch 6",
+        "replaced: plugin_err answers INTERNAL for a code outside its list, before and after batch 6",
     ),
     (
         "PLUGIN_MARKET_YANKED",
-        "rewritten to INTERNAL by plugin_err before batch 6",
+        "replaced: plugin_err answers INTERNAL for a code outside its list, before and after batch 6",
     ),
     (
         "PROJECT_ARCHIVE_CONFLICT",
-        "rewritten to CONFLICT by project_archive_rpc_err before batch 6",
+        "replaced: project_archive_rpc_err answers CONFLICT, before and after batch 6",
     ),
     (
         "PROJECT_ARCHIVE_INVALID",
-        "rewritten to INVALID_PARAMS by project_archive_rpc_err before batch 6",
+        "replaced: project_archive_rpc_err answers INVALID_PARAMS, before and after batch 6",
     ),
     (
         "PROJECT_ARCHIVE_IO",
-        "rewritten to INTERNAL by project_archive_rpc_err before batch 6",
+        "replaced: project_archive_rpc_err answers INTERNAL, before and after batch 6",
     ),
     (
         "PROJECT_ARCHIVE_LIMIT_EXCEEDED",
-        "rewritten to LIMIT_EXCEEDED by project_archive_rpc_err before batch 6",
+        "replaced: project_archive_rpc_err answers LIMIT_EXCEEDED, before and after batch 6",
     ),
     (
         "PROVIDER_INVALID",
-        "rewritten to INTERNAL by provider_rpc_err before batch 6",
+        "replaced: provider_rpc_err answers INTERNAL for everything but the two model codes, before and after batch 6",
     ),
     (
         "PROVIDER_OWNED_BY_PLUGIN",
-        "rewritten to INTERNAL by provider_rpc_err before batch 6",
+        "replaced: the provider write paths answer INTERNAL, before and after batch 6",
     ),
     (
         "SKILL_IO",
-        "rewritten to INTERNAL by skill_err before batch 6",
+        "replaced: skill_err answers INTERNAL for a code outside its list, before and after batch 6",
     ),
     (
         "SKILL_LIMIT_EXCEEDED",
-        "rewritten to INTERNAL by skill_err before batch 6",
+        "replaced: skill_err answers INTERNAL for a code outside its list, before and after batch 6",
+    ),
+    (
+        "MODEL_SYSTEM_PROMPT_TOO_LONG",
+        "replaced: provider_rpc_err answers INTERNAL for everything but the two model codes, before and after batch 6",
     ),
 ];
 
@@ -656,7 +626,7 @@ fn every_domain_error_prefix_is_registered_or_explicitly_internal() {
         if slot_of(&prefix).is_some() {
             continue;
         }
-        if INTERNAL_ONLY.iter().any(|(code, _)| *code == prefix) {
+        if UNREGISTERED_ALLOWED.iter().any(|(code, _)| *code == prefix) {
             continue;
         }
         unregistered.push(prefix);
@@ -664,7 +634,8 @@ fn every_domain_error_prefix_is_registered_or_explicitly_internal() {
     assert_eq!(
         unregistered,
         Vec::<String>::new(),
-        "these codes reach the wire without a documented slot; register them in \
-         SLOTS and the spec table, or list them in INTERNAL_ONLY with a reason"
+        "these codes are neither in the slot table nor listed in \
+         UNREGISTERED_ALLOWED with what happens to them; register the code in SLOTS \
+         and the spec table, or record its real behaviour there"
     );
 }

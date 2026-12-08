@@ -372,14 +372,16 @@ chose), and `TURN_RUNNING` on 1000. `CONFIG_SYNC_SECURITY` moved 1003 → 1013:
 languages of §7 carry every row, and `errors_tests` keeps them equal.
 
 **Kept as INTERNAL, explicitly.** A translator that replaced the code before the
-reply was built keeps that shape, now recorded in `INTERNAL_ONLY` with a reason
-each: `HEADERS_INVALID`, `MANDATE_REQUIRED`, `NOT_STORED`, `PLUGIN_MARKET_INVALID`,
-`PLUGIN_MARKET_UNTRUSTED_HOST`, `PLUGIN_MARKET_YANKED`,
+reply was built keeps that shape. `errors_tests` records each such code, and each
+one a helper merely forwards without a documented slot, in
+`UNREGISTERED_ALLOWED` with what happens to it: `HEADERS_INVALID`,
+`MANDATE_REQUIRED`, `NOT_STORED`, `PLUGIN_MARKET_{INVALID,UNTRUSTED_HOST,YANKED}`,
 `PLUGIN_CREDENTIAL_PURGE_FAILED`, `PLUGIN_HOST_TOO_OLD`, `PROVIDER_INVALID`,
 `PROVIDER_OWNED_BY_PLUGIN`, `SKILL_IO`, `SKILL_LIMIT_EXCEEDED`,
 `PROJECT_ARCHIVE_{CONFLICT,INVALID,IO,LIMIT_EXCEEDED}`,
-`MODEL_SYSTEM_PROMPT_TOO_LONG`. None of these ever reached a caller as itself, and
-none does now.
+`MODEL_SYSTEM_PROMPT_TOO_LONG` are replaced by a boundary code, so their strings
+never reach a caller. A code a helper forwards with no documented slot keeps its
+string on 1000 and carries a `SLOTS` row instead.
 
 **Two paths now report a documented slot instead of the generic one.** The retract
 reply answered 1000 for `PERMISSION_DENIED`; it answers 1013. The tool-cancellation
@@ -389,7 +391,7 @@ path; they answer 1001 and 1008. These are corrections, listed in
 
 **Guard.** `every_domain_error_prefix_is_registered` scans the crate for
 `"CODE: message"` literals and fails when a code is neither registered nor in
-`INTERNAL_ONLY`. It found 27 real gaps on its first run.
+`UNREGISTERED_ALLOWED`. It found 27 real gaps on its first run.
 
 **Lesson recorded for the remaining batches.** A before/after proof must cover
 every path that can produce the value, not only the paths that spell it literally.
