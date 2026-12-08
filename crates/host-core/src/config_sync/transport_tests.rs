@@ -17,6 +17,8 @@ struct FixtureState {
     read_status: Option<u16>,
     fail_next_read: bool,
     reject_auth: bool,
+    /// Serve the listing and delete endpoints, the way a current router does.
+    has_listing: bool,
 }
 
 pub(crate) struct Fixture {
@@ -116,6 +118,57 @@ async fn handle(mut stream: TcpStream, state: Arc<Mutex<FixtureState>>) {
                 .unwrap(),
                 None,
             )
+        } else if state.has_listing && path.starts_with("/api/client-backup/list") {
+            let query = path.split_once('?').map(|(_, query)| query).unwrap_or_default();
+            let mut prefix = String::new();
+            let mut after = String::new();
+            let mut limit = 200usize;
+            for pair in query.split('&').filter(|pair| !pair.is_empty()) {
+                let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+                let value = value.replace("%2F", "/").replace("%20", " ");
+                match key {
+                    "prefix" => prefix = value,
+                    "cursor" => after = value,
+                    "limit" => limit = value.parse().unwrap_or(200),
+                    _ => {}
+                }
+            }
+            let mut names: Vec<&String> = state
+                .objects
+                .keys()
+                .filter(|name| name.starts_with(&prefix) && name.as_str() > after.as_str())
+                .collect();
+            names.sort();
+            let mut items = Vec::new();
+            let mut next = None;
+            for (index, name) in names.iter().enumerate() {
+                if index == limit {
+                    // The cursor names the last object this page returned; the
+                    // next page starts after it.
+                    next = items.len().checked_sub(1).map(|_| names[index - 1].clone());
+                    break;
+                }
+                let (body, _) = &state.objects[*name];
+                items.push(serde_json::json!({
+                    "name": name,
+                    "size": body.len(),
+                    "updatedAtMs": 1_700_000_000_000i64,
+                }));
+            }
+            let mut data = serde_json::json!({ "items": items });
+            if let Some(cursor) = next {
+                data["nextCursor"] = serde_json::json!(cursor);
+            }
+            (
+                200,
+                serde_json::to_vec(&serde_json::json!({ "code": 0, "data": data })).unwrap(),
+                None,
+            )
+        } else if method == Method::DELETE {
+            match name_of(&path) {
+                Some(name) if state.objects.remove(&name).is_some() => (204, Vec::new(), None),
+                _ => (404, Vec::new(), None),
+            }
         } else if let Some(name) = path.strip_prefix("/api/client-backup/objects/") {
             if method == Method::GET && state.fail_next_read {
                 state.fail_next_read = false;
@@ -178,6 +231,18 @@ async fn handle(mut stream: TcpStream, state: Arc<Mutex<FixtureState>>) {
     response_headers.push_str("\r\n");
     stream.write_all(response_headers.as_bytes()).await.unwrap();
     stream.write_all(&response).await.unwrap();
+}
+
+/// The object name a request path names, if it is one.
+fn name_of(path: &str) -> Option<String> {
+    path.strip_prefix("/api/client-backup/objects/")
+        .map(|name| name.replace("%20", " "))
+}
+
+pub(crate) async fn fixture_with_listing() -> Fixture {
+    let fixture = fixture(false).await;
+    fixture.state.lock().unwrap().has_listing = true;
+    fixture
 }
 
 pub(crate) async fn fixture(weak_etag: bool) -> Fixture {
@@ -354,5 +419,70 @@ async fn network_failures_map_to_offline_errors() -> Result<()> {
     let error = transport.get("vault/v1/head").await.unwrap_err();
     assert!(error.to_string().starts_with("CONFIG_SYNC_NETWORK:"));
     assert!(remote_error_is_offline(&error));
+    Ok(())
+}
+
+#[tokio::test]
+async fn listing_pages_through_a_namespace_and_omits_the_last_cursor() -> Result<()> {
+    let fixture = fixture_with_listing().await;
+    let transport = RouterTransport::new(&config(&fixture.endpoint))?;
+    for index in 0..3 {
+        let name = format!("vault/v1/objects/object-{index}");
+        assert!(transport.put_if_none(&name, vec![b'x'; index + 1]).await?);
+    }
+    assert!(transport
+        .put_if_none("vault/other/objects/foreign", b"y".to_vec())
+        .await?);
+    let (first, next) = transport
+        .list_objects("vault/v1/", None, 2)
+        .await?
+        .expect("the listing endpoint answers");
+    assert_eq!(first.len(), 2, "a page honours the limit");
+    assert_eq!(first[0].name, "vault/v1/objects/object-0");
+    assert_eq!(first[0].size, 1);
+    let cursor = next.expect("a short page reports a cursor");
+    let (second, next) = transport
+        .list_objects("vault/v1/", Some(&cursor), 2)
+        .await?
+        .expect("second page");
+    assert_eq!(second.len(), 1);
+    assert!(
+        next.is_none(),
+        "the last page omits the cursor field entirely"
+    );
+    assert!(
+        second.iter().all(|object| object.name.starts_with("vault/v1/")),
+        "a listing never reports another namespace"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn delete_reports_gone_as_false_and_a_missing_endpoint_as_none() -> Result<()> {
+    let fixture = fixture_with_listing().await;
+    let transport = RouterTransport::new(&config(&fixture.endpoint))?;
+    assert!(transport.put_if_none("vault/v1/objects/doomed", b"x".to_vec()).await?);
+    assert_eq!(
+        transport.delete("vault/v1/objects/doomed").await?,
+        Some(true)
+    );
+    assert_eq!(
+        transport.delete("vault/v1/objects/doomed").await?,
+        Some(false),
+        "a 404 is a deletion that already happened"
+    );
+    let legacy = super::tests::fixture(false).await;
+    let transport = RouterTransport::new(&config(&legacy.endpoint))?;
+    assert_eq!(
+        transport.list_objects("vault/v1/", None, 200).await?,
+        None,
+        "a gateway without a listing endpoint degrades instead of failing"
+    );
+    // A gateway with no delete endpoint answers 404 for the method, which is
+    // indistinguishable from "already gone"; both mean nothing is left to do.
+    assert_eq!(
+        transport.delete("vault/v1/objects/anything").await?,
+        Some(false)
+    );
     Ok(())
 }

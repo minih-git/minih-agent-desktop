@@ -273,7 +273,12 @@ impl RouterTransport {
         };
         Ok(ProbeResult {
             conditional_writes,
-            namespace_id: text("namespaceId"),
+            // The router's namespace id is 32 lowercase hex characters. Any
+            // other shape is not an identity this build can compare, so it is
+            // read as absent and the account fingerprint stays the only one.
+            namespace_id: text("namespaceId").filter(|value| {
+                value.len() == 32 && value.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+            }),
             used_bytes: number("usedBytes"),
             quota_bytes: number("quotaBytes"),
         })
@@ -294,7 +299,8 @@ impl RouterTransport {
         let base_path = self.base.path().trim_end_matches('/');
         let mut url = self.base.clone();
         url.set_path(&format!("{base_path}{LIST_PATH}"));
-        let mut query = format!("prefix={}&limit={}", urlencode(prefix), limit.min(1000));
+        let limit = limit.clamp(1, 1000);
+        let mut query = format!("prefix={}&limit={}", urlencode(prefix), limit);
         if let Some(cursor) = cursor.filter(|value| !value.is_empty()) {
             query.push_str(&format!("&cursor={}", urlencode(cursor)));
         }

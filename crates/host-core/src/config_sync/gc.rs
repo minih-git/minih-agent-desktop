@@ -108,6 +108,9 @@ pub(crate) fn collectable(
     listed
         .iter()
         .filter(|object| object.name.starts_with(prefix))
+        // The vault header and the router's own probe objects are never part of
+        // a vault's collected set, whatever a listing reports.
+        .filter(|object| object.name != "header" && !object.name.starts_with("__probe__/"))
         .filter(|object| object.updated_at_ms < cutoff)
         .filter(|object| {
             // A revision is referenced by its own name; its resources by id.
@@ -203,6 +206,8 @@ mod tests {
             object("vault/v1/objects/dead-resource", old),
             object("vault/v1/revisions/in-flight", fresh),
             object("vault/other/revisions/foreign", old),
+            object("header", old),
+            object("__probe__/probe", old),
         ];
         let heads = vec![format!(
             "{{\"revisionId\":\"keep\",\"history\":[\"{prefix}revisions/keep\"]}}"
