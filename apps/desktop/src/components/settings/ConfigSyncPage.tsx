@@ -1,18 +1,18 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type {
   ConfigSyncCategorySelection,
   ConfigSyncHistoryEntry,
   ConfigSyncProgress,
+  ConfigSyncResolution,
   ConfigSyncSkillPackageChoice,
   ConfigSyncState,
 } from "@minih-agent/shared";
 import { api } from "../../lib/api";
-import { Badge, Button, Field, Input, PasswordInput, SettingsToggle } from "../ui";
-import { IconCloudDown, IconRefresh, IconShield } from "../icons";
-import { SettingsCard, SettingsRow } from "../../features/settings/primitives";
+import { IconRefresh } from "../icons";
 import { configSyncProgressView } from "../../features/settings/config-sync-progress";
-import { skippedPackageMessageKey } from "../../features/settings/config-sync-skipped";
+import { accountRequiredShown, stateLoadFailed } from "../../features/settings/config-sync-status";
+import { joinStrategyOffered } from "../../features/settings/config-sync-join";
 import { useAppStore } from "../../stores/app-store";
 import {
   cacheConfigSyncHistory,
@@ -26,10 +26,13 @@ import {
 } from "../../features/settings/config-sync-preferences";
 import { ConfigSyncError } from "./ConfigSyncError";
 import { ConfigSyncApprovals } from "./ConfigSyncApprovals";
-import { ConfigSyncScopeFields } from "./ConfigSyncScopeFields";
+import { ConfigSyncSetupCard } from "./ConfigSyncSetupCard";
+import { ConfigSyncStatusCard } from "./ConfigSyncStatusCard";
+import { ConfigSyncHistory } from "./ConfigSyncHistory";
+import { ConfigSyncResolutions } from "./ConfigSyncResolutions";
+import { ConfigSyncDevices } from "./ConfigSyncDevices";
+import { ConfigSyncSkipped } from "./ConfigSyncSkipped";
 import { ConfigSyncVaultSettings } from "./ConfigSyncVaultSettings";
-import { SettingsMenuSelect } from "./SettingsMenuSelect";
-import { SettingsDisclosure } from "./SettingsDisclosure";
 import {
   type ConfigSyncForm,
   clearConfigSyncFormSecrets,
@@ -40,58 +43,57 @@ import {
   selectionFromDraft,
 } from "../../features/settings/config-sync-form";
 
-function formatStamp(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
-}
+type BusyOperation =
+  | "test"
+  | "configure"
+  | "sync"
+  | "unlock"
+  | "map"
+  | "history"
+  | "restore"
+  | "password"
+  | "skill"
+  | "resolution"
+  | "disconnect";
 
-function statusTone(
-  status: ConfigSyncState["status"],
-): "neutral" | "success" | "error" | "warning" {
-  if (status === "upToDate") return "success";
-  if (status === "offline" || status === "error" || status === "unsupportedServer") {
-    return "error";
-  }
-  if (status === "conflict" || status === "awaitingActivation" || status === "locked") {
-    return "warning";
-  }
-  return "neutral";
-}
-
+/**
+ * The cloud-sync settings page.
+ *
+ * It owns the host conversation — state, history, resolutions, progress — and
+ * hands each slice to one card that renders it. Nothing here formats a sentence
+ * or decides a layout: a card owns its copy and its controls, so the page stays
+ * a wiring point that cannot grow a second responsibility.
+ *
+ * Two rules drive the visible states. A read that failed is never an account
+ * problem: it offers a reload, because the account card would send the user
+ * somewhere that cannot fix a local read. And a merge is automatic, so the page
+ * shows the decisions the host already made, not a choice between two sides.
+ */
 export function ConfigSyncPage() {
   const { t } = useTranslation();
   const showToast = useAppStore((state) => state.showToast);
   const setSettingsTab = useAppStore((state) => state.setSettingsTab);
   const [initialDraft] = useState(() => readConfigSyncDraft());
-  const [state, setState] = useState<ConfigSyncState | null>(() =>
-    getCachedConfigSyncState(),
-  );
+  const [state, setState] = useState<ConfigSyncState | null>(() => getCachedConfigSyncState());
   // A cached state paints immediately when the user returns to the page. A
   // first visit still refreshes in the background, but never blocks the draft
   // form from being useful.
   const [loading, setLoading] = useState(() => getCachedConfigSyncState() === null);
-  const [busy, setBusy] = useState<
-    | "test"
-    | "configure"
-    | "sync"
-    | "unlock"
-    | "map"
-    | "history"
-    | "restore"
-    | "password"
-    | "skill"
-    | "disconnect"
-    | null
-  >(null);
+  const [busy, setBusy] = useState<BusyOperation | null>(null);
   /** The last progress the host reported for a manual sync, if one is running. */
   const [progress, setProgress] = useState<ConfigSyncProgress | null>(null);
   const [history, setHistory] = useState<ConfigSyncHistoryEntry[]>(() =>
     getCachedConfigSyncHistory(),
   );
+  /** `null` means the log has not been read on this visit. */
+  const [resolutions, setResolutions] = useState<ConfigSyncResolution[] | null>(null);
+  /**
+   * Whether the vault already existed when the connection was tested. It is the
+   * only reason to ask a first join which side wins, so it starts unknown.
+   */
+  const [vaultExists, setVaultExists] = useState<boolean | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
-  const [form, setForm] = useState<ConfigSyncForm>(() =>
-    initialConfigSyncForm(initialDraft),
-  );
+  const [form, setForm] = useState<ConfigSyncForm>(() => initialConfigSyncForm(initialDraft));
   const [selection, setSelection] = useState<ConfigSyncCategorySelection>(() =>
     selectionFromDraft(initialDraft.categories),
   );
@@ -108,6 +110,7 @@ export function ConfigSyncPage() {
     if (cacheConfigSyncState(next)) {
       historyRequestRef.current += 1;
       setHistory([]);
+      setResolutions(null);
     }
     setState(next);
     setLoading(false);
@@ -138,10 +141,24 @@ export function ConfigSyncPage() {
     }
   }, []);
 
+  const refreshResolutions = useCallback(async () => {
+    try {
+      const next = await api.configSyncListResolutions();
+      if (!mountedRef.current) return;
+      setResolutions(next);
+    } catch (cause) {
+      if (!mountedRef.current) return;
+      // The log is supplementary: a read failure must not hide the sync state.
+      setResolutions([]);
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }, []);
+
   const clearHistory = useCallback(() => {
     historyRequestRef.current += 1;
     cacheConfigSyncHistory([]);
     setHistory([]);
+    setResolutions(null);
   }, []);
 
   const refresh = useCallback(async () => {
@@ -149,9 +166,10 @@ export function ConfigSyncPage() {
     try {
       const next = await api.configSyncGetState();
       if (!mountedRef.current || requestId !== stateRequestRef.current) return;
+      setError(null);
       applyState(next);
       hydrateSavedFields(next);
-      if (next.configured && !next.locked) {
+      if (next.configured && !next.locked && !next.stateError) {
         // History is supplementary. It should not hold the whole settings
         // surface behind a remote request, and a short-lived cache avoids a
         // second network round-trip when the user revisits the page.
@@ -184,7 +202,7 @@ export function ConfigSyncPage() {
     return api.onConfigSyncChanged((next) => {
       applyState(next);
       hydrateSavedFields(next);
-      if (next.configured && !next.locked && !hasFreshConfigSyncHistory()) {
+      if (next.configured && !next.locked && !next.stateError && !hasFreshConfigSyncHistory()) {
         void refreshHistory(false);
       } else if (!next.configured || next.locked) {
         clearHistory();
@@ -219,19 +237,25 @@ export function ConfigSyncPage() {
     writeConfigSyncDraft(draftFromForm(form, selection));
   }, [form, selection]);
 
-  const run = async (
-    operation: "test" | "configure" | "sync" | "unlock" | "disconnect",
-  ) => {
+  const run = async (operation: "test" | "configure" | "sync" | "unlock" | "disconnect") => {
     setBusy(operation);
     setError(null);
     try {
       if (operation === "test") {
-        await api.configSyncTest();
+        const result = await api.configSyncTest();
+        // The probe is the only place the page learns whether the vault already
+        // exists, which is what offers a first join its strategy.
+        setVaultExists(result.vaultExists);
         showToast(t("settings.configSync.testSuccess"), { variant: "success" });
       } else if (operation === "configure") {
         clearHistory();
         const configuredState = await api.configSyncConfigure(
-          configSyncConfigureInput(form, selection, t("settings.configSync.defaultDevice")),
+          configSyncConfigureInput(
+            form,
+            selection,
+            t("settings.configSync.defaultDevice"),
+            vaultExists,
+          ),
         );
         // Show the saved connection immediately while the first full sync is
         // still running. The previous flow kept the page in its unconfigured
@@ -240,12 +264,15 @@ export function ConfigSyncPage() {
         formDirtyRef.current = false;
         hydrateSavedFields(configuredState);
         setForm(clearConfigSyncFormSecrets);
+        // A join is answered once; later saves keep the host's own strategy.
+        setVaultExists(undefined);
         applyState(await api.configSyncSyncNow());
         void refreshHistory(false);
         showToast(t("settings.configSync.configured"), { variant: "success" });
       } else if (operation === "sync") {
         applyState(await api.configSyncSyncNow());
         void refreshHistory(false);
+        if (resolutions) void refreshResolutions();
       } else if (operation === "unlock") {
         applyState(await api.configSyncUnlock(form.backupPassword));
         setForm((current) => ({ ...current, backupPassword: "" }));
@@ -256,6 +283,7 @@ export function ConfigSyncPage() {
         formDirtyRef.current = false;
         setForm(initialConfigSyncForm());
         setSelection(selectionFromDraft());
+        setVaultExists(undefined);
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -308,10 +336,15 @@ export function ConfigSyncPage() {
       setBusy(null);
     }
   };
-
   const restore = async (entry: ConfigSyncHistoryEntry) => {
     const propagate = state?.mode === "sync";
-    if (!window.confirm(t(propagate ? "settings.configSync.restoreConfirm" : "settings.configSync.restoreBackupConfirm"))) return;
+    if (
+      !window.confirm(
+        t(propagate ? "settings.configSync.restoreConfirm" : "settings.configSync.restoreBackupConfirm"),
+      )
+    ) {
+      return;
+    }
     setBusy("restore");
     setError(null);
     try {
@@ -323,6 +356,22 @@ export function ConfigSyncPage() {
       );
       await refreshHistory(true);
       showToast(t("settings.configSync.restoreStarted"), { variant: "success" });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  // A restored resolution is an ordinary local edit: the host writes it back
+  // with a fresh clock, so the next run publishes it and the log entry is gone.
+  const restoreResolution = async (resolution: ConfigSyncResolution) => {
+    setBusy("resolution");
+    setError(null);
+    try {
+      applyState(await api.configSyncRestoreResolution({ id: resolution.id }));
+      await refreshResolutions();
+      showToast(t("settings.configSync.resolutionRestored"), { variant: "success" });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -357,48 +406,21 @@ export function ConfigSyncPage() {
     }
   };
 
-  const statusLabel = useMemo(() => {
-    switch (state?.status ?? "notConfigured") {
-      case "locked":
-        return t("settings.configSync.status.locked");
-      case "upToDate":
-        return t("settings.configSync.status.upToDate");
-      case "localChangesPending":
-        return t("settings.configSync.status.localChangesPending");
-      case "syncing":
-        return t("settings.configSync.status.syncing");
-      case "offline":
-        return t("settings.configSync.status.offline");
-      case "unsupportedServer":
-        return t("settings.configSync.status.unsupportedServer");
-      case "conflict":
-        return t("settings.configSync.status.conflict");
-      case "awaitingActivation":
-        return t("settings.configSync.status.awaitingActivation");
-      case "paused":
-        return t("settings.configSync.status.paused");
-      case "error":
-        return t("settings.configSync.status.error");
-      case "notConfigured":
-      default:
-        return t("settings.configSync.status.notConfigured");
-    }
-  }, [state?.status, t]);
-
   const configured = state?.configured === true;
   const locked = state?.locked === true;
   const stateReady = state !== null;
   const syncing = state?.status === "syncing";
   const controlsBusy = busy !== null || syncing;
-  const categories = selection;
-  // Backups ride the connected Minih Router account; there is nothing to
-  // configure beyond being signed in.
-  const accountConnected = state?.accountConnected === true;
-  const connectionReady = accountConnected;
+  const connectionReady = state?.accountConnected === true;
+  const loadFailed = stateLoadFailed(state, error);
+  const accountRequired = accountRequiredShown(state, error);
   const vaultPasswordReady =
     form.backupPassword.length === 0
       ? configured && !locked
       : form.backupPassword.length >= 8;
+  // The question belongs to a first join only: an existing vault, no acknowledged
+  // baseline yet, and an account that can be configured here.
+  const joinOffered = !configured && connectionReady && joinStrategyOffered(vaultExists);
   // Host progress continues independently of this view; a page reopened while
   // syncing listens for the remaining reports and keeps duplicate actions off.
   const syncProgress =
@@ -407,95 +429,33 @@ export function ConfigSyncPage() {
       : null;
 
   return (
-    <div
-      className="settings-stack settings-config-sync"
-      aria-busy={loading || undefined}
-    >
-      <p className="settings-config-sync-intro">{t("settings.configSync.connectionDescription")}</p>
+    <div className="settings-stack settings-config-sync" aria-busy={loading || undefined}>
+      <p className="settings-config-sync-intro">
+        {t("settings.configSync.connectionDescription")}
+      </p>
       {loading && !state ? (
         <div className="settings-config-sync-refresh" role="status">
           <IconRefresh size={14} />
           {t("common.loading")}
         </div>
       ) : null}
-      {error || state?.lastError ? (
-        <ConfigSyncError message={error ?? state?.lastError ?? ""} />
+      {loadFailed && state === null ? (
+        <ConfigSyncError message={error ?? t("settings.configSync.loadFailedBody")} />
       ) : null}
-      {state?.skippedPackages?.length ? (
-        <SettingsCard title={t("settings.configSync.skippedPackagesTitle")}>
-          <p className="settings-config-sync-note">
-            {t("settings.configSync.skippedPackagesDescription")}
-          </p>
-          {state.skippedPackages.map((item) => (
-            <SettingsRow
-              key={item.id}
-              title={t(skippedPackageMessageKey(item.reason), {
-                name: item.name,
-                actual: item.actual,
-                limit: item.limit,
-              })}
-            >
-              <div className="settings-config-sync-actions">
-                {(["document", "skip"] as const).map((choice) => (
-                  <Button
-                    key={choice}
-                    size="sm"
-                    variant={item.choice === choice ? "primary" : "ghost"}
-                    aria-pressed={item.choice === choice}
-                    disabled={controlsBusy}
-                    onClick={() => void decideSkillPackage(item.id, choice)}
-                  >
-                    {t(`settings.configSync.skillPackageChoice.${choice}`)}
-                  </Button>
-                ))}
-              </div>
-            </SettingsRow>
-          ))}
-        </SettingsCard>
+      {error && state !== null ? <ConfigSyncError message={error} /> : null}
+      {state?.lastError && !error ? <ConfigSyncError message={state.lastError} /> : null}
+      {state?.configured ? (
+        <ConfigSyncStatusCard
+          state={state}
+          disabled={controlsBusy}
+          busy={busy === "sync"}
+          backupPassword={form.backupPassword}
+          onBackupPasswordChange={(value) => updateForm("backupPassword", value)}
+          onSync={() => void run("sync")}
+          onUnlock={() => void run("unlock")}
+          onTogglePause={() => void togglePause()}
+        />
       ) : null}
-      {state?.configured && (
-        <SettingsCard title={t("settings.configSync.statusTitle")}>
-          <SettingsRow title={t("settings.configSync.statusLabel")}
-            detail={<>
-              <span>{state.accountEndpoint}</span>
-              {state.lastSuccessAt ? <span>{" · "}{t("settings.configSync.lastSuccess", { date: formatStamp(state.lastSuccessAt) })}</span> : null}
-            </>}>
-            <div className="settings-config-sync-actions">
-              <Badge tone={statusTone(state.status)}>{statusLabel}</Badge>
-              {!locked ? (
-                <Button variant="primary" onClick={() => void run("sync")}
-                  disabled={controlsBusy || state.paused}>
-                  <IconCloudDown size={14} />
-                  {t(state.mode === "backup" ? "settings.configSync.backupNow" : "settings.configSync.syncNow")}
-                </Button>
-              ) : null}
-            </div>
-          </SettingsRow>
-          {locked ? (
-            <SettingsRow title={t("settings.configSync.unlockTitle")}
-              description={t("settings.configSync.unlockDescription")}>
-              <div className="settings-config-sync-password-actions">
-                <PasswordInput value={form.backupPassword}
-                  onChange={(event) => updateForm("backupPassword", event.target.value)}
-                  aria-label={t("settings.configSync.backupPassword")} autoComplete="current-password"
-                  showLabel={t("settings.configSync.showPassword")} hideLabel={t("settings.configSync.hidePassword")}
-                  disabled={controlsBusy} />
-                <Button variant="primary" onClick={() => void run("unlock")}
-                  disabled={controlsBusy || !form.backupPassword}>
-                  <IconShield size={14} />
-                  {t("settings.configSync.unlock")}
-                </Button>
-              </div>
-            </SettingsRow>
-          ) : (
-            <SettingsRow title={t("settings.configSync.pauseTitle")}
-              description={t("settings.configSync.pauseDescription")}>
-              <SettingsToggle checked={state.paused} label={t("settings.configSync.pauseTitle")}
-                disabled={controlsBusy} onChange={() => void togglePause()} />
-            </SettingsRow>
-          )}
-        </SettingsCard>
-      )}
 
       {/* Progress is independent of setup, including the first configuration. */}
       {syncProgress ? (
@@ -527,197 +487,82 @@ export function ConfigSyncPage() {
           {syncProgress.determinate ? (
             <div className="settings-config-sync-progress-figures">
               {syncProgress.objects ? (
-                <span>
-                  {t(
-                    "settings.configSync.progress.objects",
-                    syncProgress.objects,
-                  )}
-                </span>
+                <span>{t("settings.configSync.progress.objects", syncProgress.objects)}</span>
               ) : null}
               {syncProgress.bytes ? (
-                <span>
-                  {t("settings.configSync.progress.bytes", syncProgress.bytes)}
-                </span>
+                <span>{t("settings.configSync.progress.bytes", syncProgress.bytes)}</span>
               ) : null}
             </div>
           ) : null}
         </div>
       ) : null}
 
-      <SettingsCard>
-        <SettingsDisclosure title={t("settings.configSync.connectionTitle")}
-          open={!configured || initialDraft.saved === false}>
-          {accountConnected ? (
-            <>
-              <SettingsRow title={t("settings.configSync.accountTitle")}
-                detail={<span aria-label={t("settings.configSync.accountEndpointLabel")}>{state?.accountEndpoint}</span>}>
-                <Button variant="secondary" onClick={() => void run("test")}
-                  disabled={controlsBusy || loading || !stateReady}>
-                  <IconRefresh size={14} />
-                  {t("settings.configSync.testConnection")}
-                </Button>
-              </SettingsRow>
-              <p className="settings-config-sync-note">{t("settings.configSync.accountBackupNote")}</p>
-              <SettingsRow title={t("settings.configSync.mode")} description={t("settings.configSync.modeHint")}>
-                <SettingsMenuSelect label={t("settings.configSync.mode")} value={form.mode} disabled={controlsBusy}
-                  options={[
-                    { id: "sync", label: t("settings.configSync.modeSync") },
-                    { id: "backup", label: t("settings.configSync.modeBackup") },
-                  ]}
-                  onChange={(value) => { if (value === "sync" || value === "backup") updateForm("mode", value); }} />
-              </SettingsRow>
-              <div className="settings-config-sync-form">
-                <Field label={t("settings.configSync.deviceLabel")}>
-                  <Input value={form.deviceLabel} onChange={(event) => updateForm("deviceLabel", event.target.value)}
-                    placeholder={t("settings.configSync.defaultDevice")}
-                    aria-label={t("settings.configSync.deviceLabel")}
-                    autoComplete="off" disabled={controlsBusy} />
-                </Field>
-                {!locked ? (
-                  <Field label={configured ? t("settings.configSync.backupPasswordUnlock") : t("settings.configSync.backupPassword")}
-                    hint={configured ? t("settings.configSync.backupPasswordOptional") : t("settings.configSync.backupPasswordHint")}>
-                    <PasswordInput value={form.backupPassword}
-                      onChange={(event) => updateForm("backupPassword", event.target.value)}
-                      aria-label={t("settings.configSync.backupPassword")} autoComplete="new-password"
-                      showLabel={t("settings.configSync.showPassword")} hideLabel={t("settings.configSync.hidePassword")}
-                      disabled={controlsBusy} />
-                  </Field>
-                ) : null}
-              </div>
-              <SettingsRow title={t("settings.configSync.automaticSync")}>
-                <SettingsToggle checked={form.automaticSync} onChange={() => updateForm("automaticSync", !form.automaticSync)}
-                  label={t("settings.configSync.automaticSync")} disabled={controlsBusy} />
-              </SettingsRow>
-            </>
-          ) : (
-            <div className="settings-config-sync-approval" role="note">
-              <div>
-                <div className="settings-config-sync-approval-title">
-                  {t("settings.configSync.accountRequiredTitle")}
-                </div>
-                <div className="settings-config-sync-approval-meta">
-                  {t("settings.configSync.accountRequiredBody")}
-                </div>
-              </div>
-              <Button variant="primary" onClick={() => setSettingsTab("accounts")}>
-                {t("settings.configSync.goToAccounts")}
-              </Button>
-            </div>
-          )}
-          <ConfigSyncScopeFields selection={selection} disabled={controlsBusy} onChange={updateSelection} />
-          <div className="settings-config-sync-actions settings-config-sync-form-actions">
-            <Button variant="primary" onClick={() => void run("configure")}
-              disabled={controlsBusy || loading || !stateReady || !connectionReady || !vaultPasswordReady}>
-              <IconCloudDown size={14} />
-              {configured ? t("settings.configSync.save") : t("settings.configSync.enable")}
-            </Button>
-          </div>
-        </SettingsDisclosure>
-      </SettingsCard>
+      <ConfigSyncSetupCard
+        state={state}
+        form={form}
+        selection={selection}
+        loading={loading}
+        disabled={controlsBusy}
+        busy={busy !== null}
+        connectionReady={connectionReady}
+        vaultPasswordReady={vaultPasswordReady}
+        stateReady={stateReady}
+        accountRequired={accountRequired}
+        loadFailed={loadFailed}
+        joinOffered={joinOffered}
+        initiallyOpen={initialDraft.saved === false}
+        onTest={() => void run("test")}
+        onConfigure={() => void run("configure")}
+        onRetryLoad={() => void refresh()}
+        onGoToAccounts={() => setSettingsTab("accounts")}
+        onUpdateForm={updateForm}
+        onUpdateSelection={updateSelection}
+      />
 
       {configured ? (
         <>
+          <ConfigSyncApprovals
+            approvals={state?.pendingApprovals ?? []}
+            disabled={controlsBusy}
+            onApprove={(approvalId, digest) => void approve(approvalId, digest, true)}
+            onReject={(approvalId, digest) => void approve(approvalId, digest, false)}
+          />
 
-          {state?.pendingApprovals.length ? (
-            <ConfigSyncApprovals
-              approvals={state.pendingApprovals}
-              disabled={controlsBusy}
-              onApprove={(approvalId, digest) => void approve(approvalId, digest, true)}
-              onReject={(approvalId, digest) => void approve(approvalId, digest, false)}
-            />
-          ) : null}
+          <ConfigSyncSkipped
+            entities={state?.skippedEntities}
+            disabled={controlsBusy}
+            onChoose={(skillId, choice) => void decideSkillPackage(skillId, choice)}
+          />
+          <ConfigSyncHistory
+            preview={state?.preview}
+            history={history}
+            mode={state?.mode ?? "sync"}
+            locked={locked}
+            disabled={controlsBusy}
+            busy={busy === "history" || busy === "restore"}
+            onRefresh={() => void loadHistory()}
+            onRestore={(entry) => void restore(entry)}
+          />
 
-          {state?.preview ? (
-            <SettingsCard>
-              <SettingsDisclosure title={t("settings.configSync.previewTitle")}>
-              <div className="settings-config-sync-preview">
-                <span>
-                  {t("settings.configSync.previewSupported", {
-                    count: state.preview.supported,
-                  })}
-                </span>
-                <span>
-                  {t("settings.configSync.previewExcluded", {
-                    count: state.preview.excluded,
-                  })}
-                </span>
-                <span>
-                  {t("settings.configSync.previewSecrets", {
-                    count: state.preview.secretBearing,
-                  })}
-                </span>
-                <span>
-                  {t("settings.configSync.previewMapping", {
-                    count: state.preview.mappingRequired,
-                  })}
-                </span>
-                <span>
-                  {t("settings.configSync.previewPending", {
-                    count: state.preview.pendingActivation,
-                  })}
-                </span>
-                <span>
-                  {t("settings.configSync.previewConflicts", {
-                    count: state.preview.conflicts,
-                  })}
-                </span>
-              </div>
-              </SettingsDisclosure>
-            </SettingsCard>
-          ) : null}
+          <ConfigSyncResolutions
+            resolutions={resolutions}
+            count={state?.recentResolutionCount ?? 0}
+            disabled={controlsBusy || locked}
+            busy={busy === "resolution"}
+            onRestore={(resolution) => void restoreResolution(resolution)}
+            onRefresh={() => void refreshResolutions()}
+          />
 
-          <SettingsCard>
-            <SettingsDisclosure title={t("settings.configSync.historyTitle")}>
-              <p className="settings-config-sync-note">{t("settings.configSync.historyDescription")}</p>
-            <div className="settings-config-sync-history-actions">
-              <Button
-                variant="secondary"
-                onClick={() => void loadHistory()}
-                disabled={controlsBusy || locked}
-              >
-                <IconRefresh size={14} />
-                {t("settings.configSync.refreshHistory")}
-              </Button>
-            </div>
-            {history.length ? (
-              <div className="settings-config-sync-history">
-                {history.map((entry) => (
-                  <div key={entry.revisionId} className="settings-config-sync-history-row">
-                    <div>
-                      <div className="settings-config-sync-approval-title">
-                        {entry.current
-                          ? t("settings.configSync.currentRevision")
-                          : entry.revisionId}
-                      </div>
-                      <div className="settings-config-sync-approval-meta">
-                        {formatStamp(entry.createdAt)} · {entry.entityCount}{" "}
-                        {t("settings.configSync.historyItems")}
-                      </div>
-                    </div>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => void restore(entry)}
-                      disabled={controlsBusy || (entry.current && state.mode === "sync") || locked}
-                    >
-                      {t("settings.configSync.restore")}
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="settings-config-sync-history-empty">
-                {locked
-                  ? t("settings.configSync.historyLocked")
-                  : t("settings.configSync.historyEmpty")}
-              </div>
-            )}
-            </SettingsDisclosure>
-          </SettingsCard>
+          <ConfigSyncDevices devices={state?.devices} storage={state?.storage} />
 
-          <ConfigSyncVaultSettings form={form} locked={locked} disabled={controlsBusy}
-            onChange={updateForm} onChangePassword={() => void changePassword()}
-            onDisconnect={() => void run("disconnect")} />
+          <ConfigSyncVaultSettings
+            form={form}
+            locked={locked}
+            disabled={controlsBusy}
+            onChange={updateForm}
+            onChangePassword={() => void changePassword()}
+            onDisconnect={() => void run("disconnect")}
+          />
         </>
       ) : null}
     </div>
