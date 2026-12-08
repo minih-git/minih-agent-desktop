@@ -191,7 +191,7 @@ if (agentsRaw) {
  * a change makes the files smaller, lower the cap in the same commit; never
  * raise it.
  */
-const AGENTS_BYTE_BUDGET = 34025;
+const AGENTS_BYTE_BUDGET = 31797;
 const AGENTS_BYTE_TARGET = 32768;
 const POLICY_FILES = ["AGENTS.md", "apps/desktop/src/AGENTS.md", "docs/plugin-plan/AGENTS.md"];
 const agentsBytes = POLICY_FILES.reduce((total, relPath) => {

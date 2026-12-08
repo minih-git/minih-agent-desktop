@@ -22,12 +22,12 @@ import {
   CapabilityToggle,
   CapabilityToolbar,
   matchesCapabilitySearch,
-  projectDisplayName,
   useAgentProjects,
   useArmedDelete,
   type CapabilityFilter,
   type CapabilityMenuItem,
 } from "./AgentCapabilityLayout";
+import { projectDisplayName } from "@minih-agent/shared";
 import {
   SkillEditorSheet,
   draftFromSkill,

@@ -2029,6 +2029,31 @@ fn ensure_project_dedupes_symlinked_spellings() {
     assert_eq!(db.list_projects().unwrap().len(), 1);
 }
 
+/// The key rule, asserted against the table the renderer's mirror reads.
+///
+/// `packages/shared/fixtures/project-path.fixture.json` is compiled in here and
+/// read by `packages/shared/src/project-path.test.ts`, so the Rust authority and
+/// the TypeScript mirror cannot drift: a row added for one side is a test on
+/// both.
+#[test]
+fn normalize_project_path_matches_the_shared_fixture_table() {
+    const FIXTURE: &str =
+        include_str!("../../../../packages/shared/fixtures/project-path.fixture.json");
+    let parsed: serde_json::Value = serde_json::from_str(FIXTURE).expect("fixture parses");
+    let rows = parsed["keys"].as_array().expect("fixture has keys");
+    assert!(rows.len() >= 15, "the table must keep its cases");
+    for row in rows {
+        let input = row["input"].as_str();
+        let expected = row["key"].as_str().map(str::to_string);
+        let why = row["why"].as_str().unwrap_or("");
+        let actual = input.and_then(normalize_project_path);
+        assert_eq!(
+            actual, expected,
+            "normalize_project_path({input:?}) — {why}"
+        );
+    }
+}
+
 #[test]
 fn normalize_project_path_strips_extended_length_prefix() {
     // Forward-slash variant stored by older DB versions on Windows

@@ -1,4 +1,5 @@
-import { MAX_PROJECT_NAME_CHARS } from "./sidebar-preferences";
+import { projectDisplayName } from "@minih-agent/shared";
+import { MAX_PROJECT_NAME_CHARS } from "./sidebar-preferences.ts";
 
 /**
  * Default display names for the Create project dialog. A local pick is named
@@ -10,8 +11,9 @@ import { MAX_PROJECT_NAME_CHARS } from "./sidebar-preferences";
 
 /** The last segment of a local path, in either slash direction. */
 export function folderNameFromPath(path: string): string {
-  const parts = path.split(/[\\/]/).filter(Boolean);
-  return parts.at(-1) ?? path.trim();
+  // The shared label rule, with an empty path staying empty: this dialog needs a
+  // string to offer, not "nothing to show".
+  return projectDisplayName(path, null) ?? "";
 }
 
 /**

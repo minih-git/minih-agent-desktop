@@ -74,7 +74,7 @@ import {
   sidebarSessionStatus,
   type SidebarSessionStatus,
 } from "../lib/sidebar-session-status";
-import { ErrorCodes, formatSessionLink } from "@minih-agent/shared";
+import { ErrorCodes, formatSessionLink, projectDisplayName } from "@minih-agent/shared";
 import type { SessionSummary } from "@minih-agent/shared";
 import type {
   ProjectMeta,
@@ -177,12 +177,6 @@ function clearSidebarResizeStyles(): void {
   document.documentElement.removeAttribute("data-sidebar-resizing");
 }
 
-function projectName(path: string, fallback?: string) {
-  if (fallback?.trim()) return fallback.trim();
-  const clean = path.replace(/[\\/]+$/, "");
-  const parts = clean.split(/[\\/]/).filter(Boolean);
-  return parts[parts.length - 1] || path;
-}
 
 function timestamp(value?: string) {
   const parsed = value ? Date.parse(value) : 0;
@@ -815,7 +809,7 @@ export function Sidebar({
       const existing = byPath.get(normalized);
       if (existing) {
         existing.open ||= open;
-        if (name && existing.name === projectName(existing.path)) existing.name = name;
+        if (name && existing.name === projectDisplayName(existing.path)) existing.name = name;
         if (branch && !existing.branch) existing.branch = branch;
         return;
       }
@@ -825,7 +819,7 @@ export function Sidebar({
         displayPath: openProjects.find((project) => normalizeProjectPath(project.path) === normalized)?.remote?.path
           ?? (normalizeProjectPath(workspace?.path) === normalized ? workspace?.remote?.path : undefined),
         key: normalized,
-        name: projectName(rawPath, meta.name ?? name),
+        name: projectDisplayName(rawPath, meta.name ?? name),
         sessions: [],
         open,
         active: normalized === activeProjectPath,
@@ -1089,7 +1083,7 @@ export function Sidebar({
       temporary,
       space: isRemoteSession(session)
         ? `${session.remoteWorkspaceLabel ?? t("remote:workspace")} · ${session.remoteHostLabel ?? t("remote:remote")}`
-        : temporary ? t("nav.hoverCardTemporarySpace") : entry?.name ?? projectName(projectPath),
+        : temporary ? t("nav.hoverCardTemporarySpace") : entry?.name ?? projectDisplayName(projectPath),
       branch: entry?.branch,
     });
   }, [projectEntriesByPath, revealSessionHoverCard, t, taskTitle]);
@@ -1887,7 +1881,7 @@ export function Sidebar({
         ? session.remoteWorkspaceLabel ?? session.remoteHostLabel ?? t("remote:remote")
         : normalizedProjectPath
           ? projectEntriesByPath.get(normalizedProjectPath)?.name
-            ?? projectName(normalizedProjectPath, projectMetaFor(normalizedProjectPath, projectMeta).name)
+            ?? projectDisplayName(normalizedProjectPath, projectMetaFor(normalizedProjectPath, projectMeta).name)
           : t("nav.hoverCardTemporarySpace")
       : t("nav.hoverCardTemporarySpace");
     const activityPreview = isActivity

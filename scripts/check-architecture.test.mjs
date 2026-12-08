@@ -1,0 +1,148 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import test from "node:test";
+
+/*
+ * The size ratchet, proven on throwaway repositories.
+ *
+ * Two things are being pinned here, both of which have failed in practice:
+ *
+ *  1. An allowlisted file may not grow past its recorded `maxLoc`. Before this,
+ *     an entry was a permanent free pass: the file could double and the check
+ *     still passed.
+ *  2. The file scan survives a workspace with a large untracked directory. The
+ *     old invocation (`git ls-files -co --exclude-standard`, no pathspec, no
+ *     `maxBuffer`) died with ENOBUFS before it could report anything.
+ *
+ * Every case runs the real script in its own repository, so the proof is the
+ * script's exit code, not a re-implementation of its logic.
+ */
+
+const script = new URL("./check-architecture.mjs", import.meta.url).pathname;
+
+/** A throwaway git repo with `files` written, an allowlist, and a base commit. */
+function fixtureRepo(files, allowlist) {
+  const root = mkdtempSync(join(tmpdir(), "pi-arch-fixture-"));
+  const git = (args) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  git(["init", "-q", "-b", "main"]);
+  git(["config", "user.email", "fixture@example.com"]);
+  git(["config", "user.name", "fixture"]);
+  // The two files the checker requires to exist, so a fixture only adds cases.
+  const required = {
+    "apps/desktop/electron/main/index.ts": "export const main = 1;\n",
+    "apps/desktop/src/stores/app-store.ts": "export const store = 1;\n",
+  };
+  for (const [path, content] of Object.entries({ ...required, ...files })) {
+    const target = join(root, path);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, content);
+  }
+  if (allowlist) {
+    mkdirSync(join(root, "docs/architecture"), { recursive: true });
+    writeFileSync(join(root, "docs/architecture/allowlist.json"), JSON.stringify(allowlist, null, 2));
+  }
+  git(["add", "-A"]);
+  git(["commit", "-q", "-m", "fixture"]);
+  return { root, git };
+}
+
+function run(root) {
+  try {
+    const stdout = execFileSync(process.execPath, [script, "--base", "HEAD"], {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    return { status: 0, output: stdout };
+  } catch (error) {
+    return { status: error.status ?? 1, output: `${error.stdout ?? ""}${error.stderr ?? ""}` };
+  }
+}
+
+const lines = (count) => Array.from({ length: count }, (_, index) => `// line ${index}`).join("\n") + "\n";
+
+test("an allowlisted file at its ceiling passes", (t) => {
+  const { root } = fixtureRepo(
+    { "packages/big/src/hot.ts": lines(900) },
+    { typescript: { "packages/big/src/hot.ts": { maxLoc: 900, reason: "historical" } }, rust: {} },
+  );
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const result = run(root);
+  assert.equal(result.status, 0, result.output);
+});
+
+test("an allowlisted file that grew past its ceiling fails", (t) => {
+  const { root } = fixtureRepo(
+    // The file is the same size as in the passing case; only its recorded
+    // ceiling is lower, which is what a real "it grew" diff looks like.
+    { "packages/big/src/hot.ts": lines(900) },
+    { typescript: { "packages/big/src/hot.ts": { maxLoc: 800, reason: "historical" } }, rust: {} },
+  );
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const result = run(root);
+  assert.equal(result.status, 1, "growth must fail the check");
+  assert.match(result.output, /grew past its allowlisted ceiling of 800 LOC/);
+  assert.match(result.output, /Shrink it back, or raise maxLoc/);
+});
+
+test("an allowlist entry without a ceiling fails, so a free pass cannot be added", (t) => {
+  const { root } = fixtureRepo(
+    { "packages/big/src/hot.ts": lines(20) },
+    { typescript: { "packages/big/src/hot.ts": "a reason but no ceiling" }, rust: {} },
+  );
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const result = run(root);
+  assert.equal(result.status, 1);
+  assert.match(result.output, /without a maxLoc ceiling/);
+});
+
+test("a rust file over the limit with a ceiling is reported the same way", (t) => {
+  const { root } = fixtureRepo(
+    { "crates/host-core/src/big.rs": lines(1_100) },
+    { typescript: {}, rust: { "crates/host-core/src/big.rs": { maxLoc: 1_050, reason: "historical" } } },
+  );
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const result = run(root);
+  assert.equal(result.status, 1);
+  assert.match(result.output, /grew past its allowlisted ceiling of 1050 LOC/);
+});
+
+test("a large untracked directory no longer breaks the scan", (t) => {
+  const { root } = fixtureRepo(
+    { "packages/small/src/ok.ts": "export const x = 1;\n" },
+    { typescript: {}, rust: {} },
+  );
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  // Enough untracked paths to exceed `execFileSync`'s default 1 MiB buffer, which
+  // is what made the old invocation die with ENOBUFS. Long names keep the fixture
+  // small; the directory sits outside the measured roots, where real junk
+  // (`.artifacts/`, `target/`) lives.
+  const junk = join(root, ".artifacts/bulk");
+  mkdirSync(junk, { recursive: true });
+  const name = "n".repeat(180);
+  for (let index = 0; index < 6_000; index += 1) {
+    writeFileSync(join(junk, `${name}-${index}.js`), "x");
+  }
+
+  // The old invocation, reproduced verbatim: no pathspec, no buffer.
+  let oldFailure = null;
+  try {
+    execFileSync("git", ["ls-files", "-co", "--exclude-standard"], {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (error) {
+    oldFailure = error.code ?? "unknown";
+  }
+  assert.equal(oldFailure, "ENOBUFS", "the old invocation must be shown to overflow");
+
+  const result = run(root);
+  assert.equal(result.status, 0, result.output);
+  assert.match(result.output, /Architecture check passed/);
+});

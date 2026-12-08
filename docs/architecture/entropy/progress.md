@@ -444,3 +444,180 @@ ADR 0343 still said the wire shape was untouched.
 
 **Gates.** `vitest run src/rpc-error.test.ts` → 32 passed; `docs` package tests →
 13 passed; `pnpm lint` → pass (canonical guard 3 concepts / 0 violations).
+
+## Batch 4 — the project path key and the project label (2026-12-08)
+
+Branch `refactor/entropy-governance-2` from `e285c6ccc`; new worktree
+`.worktree/entropy-governance-2`.
+
+**Concept before → after.** "Which project is this path, and what is it called"
+was seven key copies and seven label copies:
+
+- keys: `src/lib/sidebar-preferences.ts`, `src/lib/sidebar-session-groups.ts`
+  (byte-identical), `packages/shared/src/activation.ts` (answered `""`, never
+  stripped `//?/`), `src/lib/recent-projects.ts` and `src/lib/session-projects.ts`
+  (`/\/+$/` turned `C:/` into `C:`), and `samePath` in both project dialogs;
+- labels: `ChatSurface.tsx`, `ConversationTopbar.tsx` (no trim, so a
+  whitespace-only name won), `Sidebar.tsx`, `extensions/ScopeControl.tsx`,
+  `settings/AgentCapabilityLayout.tsx`, `scheduled/ScheduledExecutionSettings.tsx`,
+  `lib/session-projects.ts`, plus `folderNameFromPath`, `projectNameOf` and
+  `projectBasename` under other names.
+
+After: `projectPathKey` and `projectDisplayName` in
+`packages/shared/src/project-path.ts`. The key mirrors host-core's
+`normalize_project_path`; both implementations read
+`packages/shared/fixtures/project-path.fixture.json`, so the authority and the
+mirror cannot drift.
+
+**Bugs found and fixed.** B3 and B4 (below), each with a failing test first.
+
+**Guard.** The `project-path` concept: a hand-rolled
+"separators then trailing strip", the drive-root-guard regex, and a second
+`projectName`/`projectLabel`/`projectBasename`/`projectNameOf` declaration fail
+`pnpm lint`. The first two patterns were narrowed after the first run: an earlier
+version flagged 66 sites, because stripping a trailing slash from a *URL* is not
+this concept. Two `replace`-pair sites that survived the narrowing are allowed
+with reasons (`pi.file-manager`'s plugin `main.js`, and
+`agent-runtime/prompt-templates.ts`, which normalises a template name).
+`normalizeWorkPanelFilePath`, `fs-policy`, `workspace-files`, `session-media`,
+`theme-css` and `project-instructions` were checked and are different concepts;
+they need no allow after the narrowing.
+
+- Manual violation: appending `probeProjectPath` (trim → separators → trailing
+  strip) to `src/lib/session-projects.ts` reported
+  `session-projects.ts:37: project-path: Normalises a project path by hand…` and
+  exit 1; restored, then `4 concepts, no violations`.
+
+**Not merged, deliberately.** `host-core`'s `project_display_name` (which answers
+`workspace` when a path has no segment) stays Rust-side and separate from
+`projectDisplayName`: one names a stored row, the other labels a renderer row.
+
+**Colour input unchanged.** `projectColor` still hashes exactly the string it is
+given. The recent list now dedupes and keys by `projectPathKey`, but the colour
+argument at every call site is what it was, so no existing project changes
+colour. A legacy-comparison test (`test/project-path-key.test.mjs`, palette and
+hash copied from `origin/main`) pins that.
+
+**Checks run.**
+
+| Check | Result |
+| --- | --- |
+| `vitest run src/project-path.test.ts` (shared) | 25 passed (19 fixture rows + 6 rules) |
+| `cargo test -p host-core normalize_project_path` (rustc 1.95.0) | 2 passed — incl. `normalize_project_path_matches_the_shared_fixture_table` |
+| `node --test test/project-path-key.test.mjs` | 5 passed (2 failed before the fix) |
+| `node --test test/project-display-name.test.mjs` | 4 passed (baseline body compared inline) |
+| `node --test test/*.test.mjs` (apps/desktop) | 5777 tests, 5773 passed, 0 failed, 4 skipped |
+| `vitest run` (shared, agent-runtime, host-runtime, agent-host, racp, plugin-sdk, i18n, voice-runtime, plugin-devkit, remote-web, remote-gateway, agent-host-cli) | 2136 / 1924 / 238 / 103 / 214 / 466 / 33 / 52 / 52 / 1093 / 243 / 82 passed, 0 failed, 1 skipped |
+| `pnpm --filter @minih-agent/docs test` | 13 passed |
+| `pnpm … build:js`, `--filter @minih-agent/desktop build`, `typecheck` | pass |
+| `pnpm … lint` | pass (canonical guard: 4 concepts, 0 violations) |
+| `node scripts/check-architecture.mjs` | pass |
+| `pnpm … check:agent-policy` | pass (34,025 bytes) |
+
+Notes on the environment: `cargo` on this host is 1.90 by default and the pinned
+`easytier` needs 1.95, so the Rust check ran under `rustup run 1.95.0 cargo`;
+`--config.verify-deps-before-run=false` was used for every `pnpm` command, and
+`apps/desktop/test/import-groups.test.mjs` was updated to assert
+`projectDisplayName` (its `projectNameOf` wrapper was deleted).
+
+## Batch 5 — size ratchet, ENOBUFS, AGENTS budget (2026-12-08)
+
+**Concept before → after.** `docs/architecture/allowlist.json` was a list of
+*reason strings*: an allowlisted file could double in size and the check still
+passed, so the "grandfathered, shrink or stay stable" claim was a comment. After:
+every entry carries `maxLoc`, and `scripts/check-architecture.mjs` fails when the
+file grows past it.
+
+- `allowlist.json` migrates all 23 entries to `{ maxLoc, reason }`, with `maxLoc`
+  recorded from the file as it is today.
+- Four unlisted giants now have a ceiling and a reason ("historical God module;
+  shrink or stay stable"): `packages/agent-runtime/src/runtime.ts` (10,733),
+  `apps/desktop/electron/main/plugin-runtime.ts` (7,383),
+  `apps/desktop/src/components/Sidebar.tsx` (3,060),
+  `apps/desktop/src/lib/api.ts` (2,401). They predate the new-file rule, so
+  nothing had ever looked at them.
+- An entry without a ceiling now fails too, so a future "just add it to the
+  allowlist" cannot recreate the free pass. The summary line reports
+  `Allowlist ceilings: 23 files, N over`.
+
+**S2 (ENOBUFS).** `trackedSourceFiles()` ran `git ls-files -co --exclude-standard`
+with no pathspec and no `maxBuffer`. The fixture proves both halves: a throwaway
+repo with 6,000 long untracked paths makes the old invocation fail with
+`ENOBUFS` (asserted in the test, not narrated) and the fixed one pass.
+
+**AGENTS budget: 34,025 → 31,797 bytes, under the 32,768 target.** The ratchet
+constant is lowered to 31,797. What was removed, and why it is not a policy loss:
+
+| Removed | Bytes | Why it is safe to remove |
+| --- | --- | --- |
+| §12 "Surface / Typical checks" table | 350 | Every command in it is executed by `scripts/pre-push-gate.mjs` and `.github/workflows/ci.yml`, which the section now names as the authority. |
+| §2 "Placement beyond § 4 / § 8" paragraph | 231 | Restated § 4's ownership table and `docs/spec/02-architecture/03-repo-structure.md`, which §2 already links. Replaced by two lines pointing at them. |
+| §15 PR-intake body (root-cause bullets, retain rules, landing blockers, two validation stages) | 1,606 | `docs/spec/06-delivery/03-ai-development-workflow.md` R6/R6.1 is the authoritative text for the same bar; AGENTS keeps the decision-shaped summary (verify the root cause, preserve the contributor's work, do not merge a draft) and names R6. |
+| §17 message-format detail | trimmed to cite §4.1 | The Conventional Commits type table lives in `06-delivery/03-ai-development-workflow.md` §4.1; the subject/blank-line/body rule and the 72-column wrap stay here because nothing else states them. |
+| §16.1 record template | **kept** | Checked: no spec file specifies this record shape, so removing it would lose the only statement of it. |
+| §17 "single-line commits are rejected" | **kept** | Checked: not stated anywhere else, and no commit-msg hook enforces it. |
+
+Two candidate cuts were reverted after checking them: the §16.1 record template and
+the §17 body/column rule have no second source, and the brief says not to drop a
+policy that is not enforced elsewhere.
+
+**Checks run.**
+
+| Check | Result |
+| --- | --- |
+| `node --test scripts/check-architecture.test.mjs` | 5 passed — growth fails, a ceiling-less entry fails, a rust ceiling fails, the old invocation is shown to raise ENOBUFS, the fixed one passes |
+| `node scripts/check-architecture.mjs` | pass (`Allowlist ceilings: 23 files, 0 over`) |
+| `pnpm … check:agent-policy` | pass at 31,797; appending one line fails with `31804 bytes, above the 31797-byte ratchet` |
+| `pnpm … lint` | pass (canonical guard: 4 concepts, 0 violations) |
+| `pnpm … -r test`, docs package, desktop suite | unchanged from batch 4's run plus the new script test — full re-run recorded in the report |
+
+**Environment notes.** Rust needs `rustup run 1.95.0` on this host (the default
+1.90 cannot build the pinned `easytier`); every `pnpm` command used
+`--config.verify-deps-before-run=false`.
+
+## Batch 4–5 review fixes (2026-12-08, third commit)
+
+Two blockers from the review, plus the rebase it asked for.
+
+**Rebase.** `refactor/entropy-governance-2` was rebased onto `3f571b053` (main
+with PR #321 merged). The two batch commits replayed cleanly:
+`efdf49b50` (batch 4) and `7c99b31ab` (batch 5).
+
+**R1 (blocker): `cargo fmt --all -- --check` failed.** `db/tests.rs` had two
+lines over the limit. Formatted with `rustup run 1.95.0 cargo fmt --all`; the
+check now passes. Ran the two gates that had been skipped too:
+`cargo clippy -p host-core --all-targets --locked` exits 0 (warnings only, all
+pre-existing), and the full `cargo test -p host-core --locked` runs.
+
+**R2 (blocker): §15 pruning removed policy with no other source.** The review
+grepped R6 and found no equivalent for the landing-blocker list or the two
+validation stages, and §5 and §16.2 still cited "§ 15" for the integration
+candidate. Fixed by moving the policy into the document AGENTS names as the
+authority, then repointing the references. Every removed sentence, and where it
+now lives:
+
+| Sentence removed from AGENTS §15 | Now lives at |
+| --- | --- |
+| "Landing blockers: build, typecheck, relevant test, or required E2E failure; merge conflict; PR head lacks the latest `origin/main`; data corruption risk; security violation; secret leakage; privilege / sandbox bypass; unresolved incompatible protocol change; root cause not actually fixed; larger than the smallest coherent fix without a stated reason. A sound idea does not override a failing landing gate." | `docs/spec/06-delivery/03-ai-development-workflow.md:190` ("Landing blockers" — all eight items, plus "a sound idea does not override a failing landing gate") |
+| "Two validation stages: Task Candidate Validation (request worktree, latest `origin/main` incorporated), then PR Integration Validation of the code about to land (PR merge ref, merge queue candidate, equivalent synthetic merge commit, or another trusted candidate from current target `main`). E2E never requires merging into local `main`. A PR head equals an integration candidate only if both yield the same executable tree against target `main`; if `main` moved since, the old result alone does not prove it." | `docs/spec/06-delivery/03-ai-development-workflow.md:202` ("Two validation stages" — both stages enumerated, the candidate kinds, the equal-executable-tree rule, and the no-local-main-merge sentence) |
+
+Reference repair: AGENTS §5 "Refresh and PR base" and §16.2 now cite R6 instead
+of the deleted "§ 15", and §15's closing sentence names R6 as the holder of the
+blocker list and the validation stages. AGENTS bytes 31,797 → **31,790**, so the
+ratchet constant stays at 31,797.
+
+**R3: the ratchet caught the fmt change, as designed.** Formatting
+`db/tests.rs` split two long lines, so the file went 2,757 → 2,761 LOC and
+`check-architecture.mjs` failed with "grew past its allowlisted ceiling of 2757
+LOC". This is the ratchet working: the ceiling was raised to 2,761 in the same
+diff, with the reason recorded in the entry ("cargo fmt split two long lines in
+the shared-fixture test; the LOC count rose, no test was added").
+
+**Gate notes.** `cargo clippy -p host-core --all-targets --locked` exits 0
+(warnings only, all pre-existing); full `cargo test -p host-core --locked` is
+1823 passed / 0 failed / 1 ignored plus a second binary 8 passed. `pnpm lint`
+needed one environment repair: the primary checkout's `node_modules/.bin/biome`
+and `pi-plugin` shims had absolute paths baked in that pointed at the removed
+`entropy-governance` worktree; the two shims were regenerated by stripping the
+stale path (no repository file touched), after which `biome` reports version
+2.5.13 and `pnpm lint` passes.

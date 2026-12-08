@@ -1,25 +1,98 @@
 {
   "typescript": {
-    "apps/desktop/electron/main/bootstrap/window.ts": "Existing window lifecycle extraction from the main-process facade; further decomposition is outside this follow-up scope.",
-    "packages/agent-runtime/src/native-pi-session.test.ts": "Native Pi continuation regression coverage is kept with the source boundary while the protocol and fixture contract stabilise; split by lifecycle once the native adapter surface settles.",
-    "packages/agent-runtime/src/native-pi-session.ts": "Native Pi discovery, immutable projection, guarded continuation, and fork publication share one sidecar-private source boundary; split by lifecycle once the native adapter contract stabilises without widening path ownership.",
-    "packages/shared/src/changelog-en.ts": "Declarative English release-note catalog kept as one independently loaded locale chunk; changelog data is exempt from the ordinary source-module size budget.",
-    "packages/shared/src/changelog-zh-CN.ts": "Declarative Simplified Chinese release-note catalog kept as one independently loaded locale chunk; changelog data is exempt from the ordinary source-module size budget.",
-    "packages/shared/src/changelog-zh-TW.ts": "Declarative Traditional Chinese release-note catalog kept as one independently loaded locale chunk; changelog data is exempt from the ordinary source-module size budget."
+    "apps/desktop/electron/main/bootstrap/window.ts": {
+      "maxLoc": 2139,
+      "reason": "Existing window lifecycle extraction from the main-process facade; further decomposition is outside this follow-up scope."
+    },
+    "packages/agent-runtime/src/native-pi-session.test.ts": {
+      "maxLoc": 1306,
+      "reason": "Native Pi continuation regression coverage is kept with the source boundary while the protocol and fixture contract stabilise; split by lifecycle once the native adapter surface settles."
+    },
+    "packages/agent-runtime/src/native-pi-session.ts": {
+      "maxLoc": 1258,
+      "reason": "Native Pi discovery, immutable projection, guarded continuation, and fork publication share one sidecar-private source boundary; split by lifecycle once the native adapter contract stabilises without widening path ownership."
+    },
+    "packages/shared/src/changelog-en.ts": {
+      "maxLoc": 1445,
+      "reason": "Declarative English release-note catalog kept as one independently loaded locale chunk; changelog data is exempt from the ordinary source-module size budget."
+    },
+    "packages/shared/src/changelog-zh-CN.ts": {
+      "maxLoc": 1445,
+      "reason": "Declarative Simplified Chinese release-note catalog kept as one independently loaded locale chunk; changelog data is exempt from the ordinary source-module size budget."
+    },
+    "packages/shared/src/changelog-zh-TW.ts": {
+      "maxLoc": 1307,
+      "reason": "Declarative Traditional Chinese release-note catalog kept as one independently loaded locale chunk; changelog data is exempt from the ordinary source-module size budget."
+    },
+    "packages/agent-runtime/src/runtime.ts": {
+      "maxLoc": 10733,
+      "reason": "Historical God module: one Runtime class that owns the turn loop, tool dispatch and provider binding. Shrink or stay stable; new behaviour belongs in its own module."
+    },
+    "apps/desktop/electron/main/plugin-runtime.ts": {
+      "maxLoc": 7383,
+      "reason": "Historical God module: the plugin host process broker, registry and every host API it serves. Shrink or stay stable; new APIs belong in a domain module."
+    },
+    "apps/desktop/src/components/Sidebar.tsx": {
+      "maxLoc": 3060,
+      "reason": "Historical God module: the whole sidebar in one component. Shrink or stay stable; new rows and menus belong in their own component."
+    },
+    "apps/desktop/src/lib/api.ts": {
+      "maxLoc": 2401,
+      "reason": "Historical God module: the single renderer IPC surface. Shrink or stay stable; new channels are added through their own typed module where possible."
+    }
   },
   "rust": {
-    "crates/host-core/src/rpc/mod.rs": "Legacy RPC dispatch module; its extraction is outside this refactor scope.",
-    "crates/host-core/src/sessions.rs": "Legacy session service module; its extraction is outside this refactor scope.",
-    "crates/host-core/src/tools/mod.rs": "Legacy builtin tool dispatch module; its extraction is outside this refactor scope.",
-    "crates/host-core/src/plugin_sessions.rs": "Legacy plugin session lifecycle module; its extraction is outside this refactor scope.",
-    "crates/host-core/src/transcripts.rs": "Legacy transcript persistence module; its extraction is outside this refactor scope.",
-    "crates/host-core/src/plugins/tests.rs": "Existing plugin-domain test module retained while production plugin code is split.",
-    "crates/host-core/src/db/tests.rs": "Existing database-domain test module retained while production database code is split.",
-    "crates/host-core/src/providers/tests.rs": "Existing provider-domain test module retained while production provider code is split.",
-    "crates/host-core/src/user_skills.rs": "User-skill catalog crossed the Rust 1000-LOC limit when the scan-and-batch-import path landed (PR #515); the file still holds one cohesive discovery/import lifecycle and is exempted until the batch-import surface is separated.",
-    "crates/host-core/src/config_sync/engine.rs": "Configuration-sync orchestration keeps capture, reconciliation, approval gating, journal recovery, and public state projection in one lifecycle; transport, domain capture, remote history, and apply responsibilities are already separated, and the remaining orchestration will be split after the sync lifecycle stabilises.",
-    "crates/host-core/src/config_sync/engine_router_tests.rs": "Two-device engine tests for the sync lifecycle; the global-scope, plugin-intent, and global-skill convergence cases all drive one in-process router fixture with the same vault, guard, and approval helpers, so splitting by scenario would duplicate that harness instead of isolating a responsibility.",
-    "crates/host-core/src/project_archive_tests.rs": "Archive round-trip, limit, path-safety, and rollback cases exercise one archive format through a shared fixture builder that creates projects, groups, skills, MCP definitions, and automations; the production side is already split into export, import, and path modules.",
-    "crates/host-core/src/task_delivery_tests.rs": "The delivery side of one chain is one story: the green gate, the refused middle step, the whole-chain merge with its cleanup, and the refused fork all run against the same two-branch, two-worktree repository fixture; splitting the fork case out would duplicate that fixture."
+    "crates/host-core/src/rpc/mod.rs": {
+      "maxLoc": 12876,
+      "reason": "Legacy RPC dispatch module; its extraction is outside this refactor scope."
+    },
+    "crates/host-core/src/sessions.rs": {
+      "maxLoc": 9642,
+      "reason": "Legacy session service module; its extraction is outside this refactor scope."
+    },
+    "crates/host-core/src/tools/mod.rs": {
+      "maxLoc": 6554,
+      "reason": "Legacy builtin tool dispatch module; its extraction is outside this refactor scope."
+    },
+    "crates/host-core/src/plugin_sessions.rs": {
+      "maxLoc": 1591,
+      "reason": "Legacy plugin session lifecycle module; its extraction is outside this refactor scope."
+    },
+    "crates/host-core/src/transcripts.rs": {
+      "maxLoc": 2772,
+      "reason": "Legacy transcript persistence module; its extraction is outside this refactor scope."
+    },
+    "crates/host-core/src/plugins/tests.rs": {
+      "maxLoc": 3642,
+      "reason": "Existing plugin-domain test module retained while production plugin code is split."
+    },
+    "crates/host-core/src/db/tests.rs": {
+      "maxLoc": 2761,
+      "reason": "Existing database-domain test module retained while production database code is split. The ceiling moved 2757 -> 2761 when cargo fmt --all split two long lines in the shared-fixture test; the LOC count rose, no test was added."
+    },
+    "crates/host-core/src/providers/tests.rs": {
+      "maxLoc": 2211,
+      "reason": "Existing provider-domain test module retained while production provider code is split."
+    },
+    "crates/host-core/src/user_skills.rs": {
+      "maxLoc": 1523,
+      "reason": "User-skill catalog crossed the Rust 1000-LOC limit when the scan-and-batch-import path landed (PR #515); the file still holds one cohesive discovery/import lifecycle and is exempted until the batch-import surface is separated."
+    },
+    "crates/host-core/src/config_sync/engine.rs": {
+      "maxLoc": 1555,
+      "reason": "Configuration-sync orchestration keeps capture, reconciliation, approval gating, journal recovery, and public state projection in one lifecycle; transport, domain capture, remote history, and apply responsibilities are already separated, and the remaining orchestration will be split after the sync lifecycle stabilises."
+    },
+    "crates/host-core/src/config_sync/engine_router_tests.rs": {
+      "maxLoc": 1142,
+      "reason": "Two-device engine tests for the sync lifecycle; the global-scope, plugin-intent, and global-skill convergence cases all drive one in-process router fixture with the same vault, guard, and approval helpers, so splitting by scenario would duplicate that harness instead of isolating a responsibility."
+    },
+    "crates/host-core/src/project_archive_tests.rs": {
+      "maxLoc": 1027,
+      "reason": "Archive round-trip, limit, path-safety, and rollback cases exercise one archive format through a shared fixture builder that creates projects, groups, skills, MCP definitions, and automations; the production side is already split into export, import, and path modules."
+    },
+    "crates/host-core/src/task_delivery_tests.rs": {
+      "maxLoc": 1180,
+      "reason": "The delivery side of one chain is one story: the green gate, the refused middle step, the whole-chain merge with its cleanup, and the refused fork all run against the same two-branch, two-worktree repository fixture; splitting the fork case out would duplicate that fixture."
+    }
   }
 }

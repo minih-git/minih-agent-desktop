@@ -10,7 +10,7 @@ import { searchSettings, settingsHitPath, type SettingsSearchHit } from "../lib/
 import { useSessionSearch, useSessionSearchState } from "../hooks/use-session-search";
 import { SearchHighlight } from "./SearchHighlight";
 import { SearchSessionResults, type SearchRow } from "./SearchSessionResults";
-import type { SessionSummary, CommandItem } from "@minih-agent/shared";
+import { projectDisplayName, type SessionSummary, type CommandItem } from "@minih-agent/shared";
 import type { SessionMeta } from "../lib/sidebar-preferences";
 import {
   IconAt,
@@ -48,12 +48,6 @@ function sessionArchived(
   return Boolean(
     meta?.archived || (session as SessionSummary & { archived?: boolean }).archived,
   );
-}
-
-function projectBasename(path: string): string {
-  const clean = path.replace(/[\\/]+$/, "");
-  const parts = clean.split(/[\\/]/).filter(Boolean);
-  return parts[parts.length - 1] || path;
 }
 
 function groupKeyFor(updatedAt: string | undefined, startOfToday: number): GroupKey {
@@ -170,7 +164,7 @@ export function SearchDialog({ open, onClose }: { open: boolean; onClose: () => 
       const projectLabel =
         hit?.projectName ||
         (projectKey
-          ? (projectNames.get(projectKey) ?? projectBasename(projectKey))
+          ? (projectNames.get(projectKey) ?? projectDisplayName(projectKey))
           : t("nav.temporarySessions"));
       candidates.push({ session, archived, projectLabel, hit });
     }

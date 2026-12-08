@@ -5,7 +5,7 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
-import type { ProjectRecord } from "@minih-agent/shared";
+import { projectDisplayName, type ProjectRecord } from "@minih-agent/shared";
 import { api } from "../../lib/api";
 import { useAppStore } from "../../stores/app-store";
 import { Button, SegmentedControl, SettingsToggle, TooltipButton, cx } from "../ui";
@@ -27,11 +27,6 @@ export type AgentProjectOption = {
 /** Which level the workbench is currently showing. */
 export type CapabilityFilter = "all" | "global" | "project";
 
-export function projectDisplayName(path: string, fallback?: string): string {
-  if (fallback?.trim()) return fallback.trim();
-  const parts = path.replaceAll("\\", "/").split("/").filter(Boolean);
-  return parts.at(-1) || path;
-}
 
 /** Recent projects plus the project currently open in the window. */
 export function useAgentProjects() {

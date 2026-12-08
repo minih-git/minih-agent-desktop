@@ -36,11 +36,15 @@ const limits = {
   },
 };
 
-function git(args) {
+/** 64 MiB: an order of magnitude above any plausible `ls-files` output here. */
+const GIT_MAX_BUFFER = 64 * 1024 * 1024;
+
+function git(args, maxBuffer) {
   return execFileSync("git", args, {
     cwd: root,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
+    ...(maxBuffer ? { maxBuffer } : {}),
   }).trimEnd();
 }
 
@@ -58,7 +62,13 @@ function isSourcePath(filePath) {
 }
 
 function trackedSourceFiles() {
-  return git(["ls-files", "-co", "--exclude-standard"])
+  // The pathspecs keep the scan to the roots this check measures, and the buffer
+  // keeps a worktree with a large untracked directory from killing the process
+  // with ENOBUFS before it can report anything.
+  return git(
+    ["ls-files", "-co", "--exclude-standard", "--", ...sourceRoots],
+    GIT_MAX_BUFFER,
+  )
     .split("\n")
     .filter(Boolean)
     .filter(isSourcePath)
@@ -134,6 +144,51 @@ function allowlistReason(entries, path) {
   return null;
 }
 
+function allowlistMaxLoc(entries, path) {
+  const value = entries[path];
+  return value && typeof value.maxLoc === "number" ? value.maxLoc : null;
+}
+
+/**
+ * A grandfathered file may not grow. The entry records the LOC it had when the
+ * ratchet was introduced, so a later change either shrinks it or raises the
+ * ceiling deliberately in the same diff — where a reviewer sees it.
+ */
+function checkAllowlistCeilings(entries, kind) {
+  for (const [path, entry] of Object.entries(entries)) {
+    const maxLoc = allowlistMaxLoc(entries, path);
+    if (maxLoc === null) {
+      failures.push(
+        path +
+          " is allowlisted without a maxLoc ceiling (" +
+          kind +
+          "); record the current LOC so the file cannot grow unnoticed",
+      );
+      continue;
+    }
+    const metric = byPath.get(path);
+    if (!metric) continue;
+    if (metric.loc > maxLoc) {
+      ceilingBreaches += 1;
+      failures.push(
+        formatEntry(metric) +
+          " grew past its allowlisted ceiling of " +
+          maxLoc +
+          " LOC. Shrink it back, or raise maxLoc in docs/architecture/allowlist.json with a reason a reviewer can weigh.",
+      );
+    } else if (typeof entry === "object" && entry && !entry.reason) {
+      failures.push(path + " is allowlisted without a reason");
+    }
+  }
+}
+
+let ceilingBreaches = 0;
+
+/** How many allowlisted files are over their ceiling, for the summary line. */
+function allowlistCeilingBreachCount() {
+  return ceilingBreaches;
+}
+
 function formatEntry(entry) {
   return entry.path + " (" + entry.loc + " LOC)";
 }
@@ -169,6 +224,9 @@ for (const { path, max } of [limits.mainIndex, limits.appStore]) {
     failures.push(path + " is " + entry.loc + " LOC; maximum is " + max);
   }
 }
+
+checkAllowlistCeilings(allowlist.rust, "rust");
+checkAllowlistCeilings(allowlist.typescript, "typescript");
 
 const largeRust = metrics.filter(
   (entry) => extname(entry.path) === ".rs" && entry.loc > limits.rust.max,
@@ -243,6 +301,13 @@ console.log(
 console.log(
   "  New TS/TSX files checked: " +
     (base ? addedFiles.length : "skipped; no usable base"),
+);
+console.log(
+  "  Allowlist ceilings: " +
+    (Object.keys(allowlist.typescript).length + Object.keys(allowlist.rust).length) +
+    " files, " +
+    allowlistCeilingBreachCount() +
+    " over",
 );
 
 if (largeNewTypeScript.length > 0) {

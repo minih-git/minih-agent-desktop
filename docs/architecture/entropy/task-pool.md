@@ -15,8 +15,8 @@ in batches 1–3.
 | B2 | Budget disagreement between Settings and the jobs | done (batch 2) |
 | D4 | Model key → `formatModelKey` / `parseModelKey` | done (batch 3) |
 | B3 | Embeddings key with an empty part reached a provider | done (batch 3) |
-| 4 | D3 Project path key + display name → shared project-path module | open |
-| 5 | S1 + S2 Size ratchet with per-file ceilings; `check-architecture.mjs` ENOBUFS | open |
+| 4 | D3 Project path key + display name → shared project-path module | done (batch 4) |
+| 5 | S1 + S2 Size ratchet with per-file ceilings; `check-architecture.mjs` ENOBUFS | done (batch 5) |
 | 6 | D5 Rust host error constructors; spec-table drift (B7) | open, P1 decided |
 | 7 | D6 Rust RPC param readers ×3 (B5) | open |
 | 8 | D7 Byte formatting ×7 (B6) | open |
@@ -30,12 +30,13 @@ in batches 1–3.
 
 ## Item 5 sub-items
 
-- [ ] Bring the combined AGENTS bytes to ≤32,768 (currently 34,074, ratcheted).
-- [ ] Give every `allowlist.json` entry a `maxLoc` ceiling so a grandfathered file
-      cannot grow.
+- [x] Bring the combined AGENTS bytes to ≤32,768 (batch 5: 34,025 → **31,797**).
+- [x] Give every `allowlist.json` entry a `maxLoc` ceiling so a grandfathered file
+      cannot grow (batch 5).
 - [x] Replace the stale §7 hotspot list with a pointer to `allowlist.json` (batch 1).
-- [ ] `check-architecture.mjs:61` runs `git ls-files -co` with no pathspec and no
-      `maxBuffer`, so a large untracked directory makes it die with `ENOBUFS`.
+- [x] `check-architecture.mjs` runs `git ls-files -co` with no pathspec and no
+      `maxBuffer`, so a large untracked directory made it die with `ENOBUFS`
+      (batch 5: pathspecs + a 64 MiB buffer, proven on a fixture repo).
 
 ## Bugs found
 
@@ -106,6 +107,38 @@ in batches 1–3.
 - **Tests:** `apps/desktop/test/learned-memory-budget.test.mjs` (the renderer and
   the shared module agree on every stored value) and
   `packages/shared/src/learned-memory-budget.test.ts` (the clamp table).
+
+### B3 (batch 4) — one folder was several projects, and one folder changed colour
+
+- **Who is affected:** anyone on Windows, or with a path stored by an older
+  build. The session-project list kept `C:/` as `C:/` but the sidebar's other
+  copies stripped it to `C:`; the extended-length spelling `//?/C:/app` was
+  stripped in the sidebar and kept in the session-project list. One folder
+  therefore showed as one sidebar row and two Projects rows, and the recent
+  list could give the same folder two colours (`C:\` and `C:/` hashed
+  differently).
+- **Repro (measured before the fix):**
+  `collectSessionProjects([//?/C:/Users/mi/app, C:/Users/mi/app, C:\Users\mi\app\])`
+  → 2 rows; `activation.normalizeProjectPath("//?/C:/Users/mi/app")` →
+  `"//?/C:/Users/mi/app"`; `projectColor("C:\\")` ≠ `projectColor("C:/")`.
+- **Fix:** one key (`projectPathKey`, mirroring the Rust authority) behind every
+  copy, and the recent list dedupes by it. The colour *input* was left alone so
+  no existing project is repainted.
+- **Tests:** `apps/desktop/test/project-path-key.test.mjs` (2 of 5 failed before
+  the fix).
+
+### B4 (batch 4) — a whitespace-only project name blanked the topbar
+
+- **Who is affected:** a project whose saved name is spaces only (hand-edited
+  preferences, or a name field that once accepted them).
+  `ChatSurface.projectName` and `ConversationTopbar.projectName` used
+  `if (name) return name`, so `"   "` won and rendered an empty label, while the
+  other five copies trimmed and showed the folder.
+- **Repro:** `legacyLabel("/Users/mi/app", "   ")` → `"   "`.
+- **Fix:** `projectDisplayName` trims a saved name and falls back to the last
+  segment.
+- **Test:** `apps/desktop/test/project-display-name.test.mjs`, which carries the
+  pre-fix label rule inline and compares against it.
 
 ### B3 — an embeddings key with an empty part reached the provider
 

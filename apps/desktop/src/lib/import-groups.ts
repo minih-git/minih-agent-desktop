@@ -1,3 +1,4 @@
+import { projectDisplayName } from "@minih-agent/shared";
 import type { ImportCandidate } from "./api";
 
 export type ImportGroupLabels = {
@@ -17,11 +18,6 @@ export type ImportGroup = {
   latest: string;
 };
 
-export function projectNameOf(projectPath: string | null): string {
-  if (!projectPath) return "";
-  const parts = projectPath.replace(/[\\/]+$/, "").split(/[\\/]/);
-  return parts[parts.length - 1] || projectPath;
-}
 
 export function groupImportCandidates(
   candidates: ImportCandidate[],
@@ -44,7 +40,7 @@ export function groupImportCandidates(
         id: `${groupBy}:${key || "(none)"}`,
         name:
           groupBy === "path"
-            ? projectNameOf(projectPath) || labels.noProject
+            ? projectDisplayName(projectPath) || labels.noProject
             : labels.sources[key as ImportCandidate["source"]],
         projectPath,
         items: [...items].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),

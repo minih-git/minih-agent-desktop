@@ -112,6 +112,7 @@ export * from "./racp-pairing-ticket.js";
 export * from "./learned-memory.js";
 export * from "./learned-memory-budget.js";
 export * from "./model-key.js";
+export * from "./project-path.js";
 export * from "./bot-session.js";
 export * from "./bot-stage.js";
 export * from "./bot-ipc.js";

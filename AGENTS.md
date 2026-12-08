@@ -64,11 +64,8 @@ code patterns. Layout: `docs/spec/02-architecture/03-repo-structure.md`.
 
 Before writing a helper, see `docs/architecture/canonical-implementations.md`.
 
-Placement beyond § 4 / § 8: IPC surface = preload + `packages/shared/`
-contracts + main handlers; persistence, schema, and host tools =
-`crates/host-core/` domain modules; plugin API = `packages/plugin-sdk/` +
-host plugin modules, with plugin specs updated. Unclear ownership: follow
-the process model and existing domain modules; a new boundary needs an ADR.
+Where new code belongs: follow § 4's ownership and
+`docs/spec/02-architecture/03-repo-structure.md`; a new boundary needs an ADR.
 
 ## 3. Preserve Existing Behavior by Default
 
@@ -169,7 +166,7 @@ record why. Clean CI and release runners may install from lockfiles.
 Before candidate validation, refresh against the latest `origin/main`
 (private branch: `git fetch origin main && git rebase origin/main`; shared
 branch: no force-push merely to rebase, use a non-destructive merge or the
-PR integration candidate, § 15). Resolve conflicts in your own worktree,
+PR integration candidate, R6). Resolve conflicts in your own worktree,
 never in the primary checkout. Before opening or updating a PR, run
 `pnpm check:pr-base` (`origin/main` must be an ancestor of `HEAD`). Do not
 open or update a PR that is behind `origin/main`.
@@ -385,13 +382,8 @@ and stable contracts, not private implementation, call counts, fragile DOM,
 or large snapshots. Use controlled clocks and explicit sync points; no
 arbitrary `sleep`.
 
-| Surface | Typical checks |
-| --- | --- |
-| JS packages | `pnpm build:js` · `pnpm --filter @minih-agent/desktop typecheck` · `pnpm lint` · `pnpm -r --if-present test` |
-| Rust host-core | `cargo fmt --check` · `cargo test -p host-core --locked` · `cargo clippy -p host-core --all-targets` |
-| Full local | `pnpm typecheck` · `pnpm test` |
-| Architecture budgets | `node scripts/check-architecture.mjs` |
-| E2E | `pnpm test:e2e`, targeted `pnpm test:e2e:*` |
+The authoritative gate list is `scripts/pre-push-gate.mjs` and
+`.github/workflows/ci.yml`; do not restate it here.
 
 Run the minimum sufficient set for the changed surface: no ceremonial
 expensive runs when a narrower gate is authoritative, no skipping an
@@ -430,54 +422,23 @@ and leave it open. Do not implement first and investigate later.
 
 ## 15. GitHub Pull Request Intake
 
-**Temporary PR type scope (effective 2026-09-26).** Outside contributions
-are limited to `perf` and `fix` pull requests. A `feat`, `refactor`,
-`docs`, `test`, `chore`, `build`, or `ci` PR from a contributor without
-write access is not a landing candidate: comment the policy in the PR's
-language, close it without merging, and do not reimplement it as a
-replacement while the restriction is in force. Maintainers — accounts with
-write access, plus the branches and automated agent work they direct — keep
-every change type. The restriction is lifted by removing this paragraph and
-R6.1 in `docs/spec/06-delivery/03-ai-development-workflow.md`.
+**Temporary PR type scope (effective 2026-09-26).** Outside contributions are
+limited to `perf` and `fix` pull requests. Comment the policy in the PR's
+language, close an out-of-scope PR without merging, and do not reimplement it
+while the restriction is in force. Maintainers keep every change type. It is
+lifted by removing this paragraph and R6.1 in
+`docs/spec/06-delivery/03-ai-development-workflow.md`.
 
 Fetch a linked PR first; do not replace the contributor's work before this
 review completes. A sound direction is not enough: verify the change must
-fix the reported root cause with the smallest coherent change:
-
-1. The reported problem is real (same bar as § 14).
-2. The diff removes that failure mode at the root — not a nearby symptom, a
-   docs-only restatement, a config contract test, or a partial workaround
-   leaving the original path intact.
-3. Extra files, refactors, and spec theater do not compensate for an
-   incomplete fix.
-
-If (2) or (3) fail: do not merge or approve as "direction is fine, follow up
-later"; comment with evidence in the PR's language; prefer minimally
-completing the author's approach when it can reach the root cause; do not
-rewrite from scratch, force-push, or silently reimplement unless the user
-asks to take the work over.
-
-If (1)–(3) hold: preserve the contributor's work and authorship; never
-force-push their branch or make them restart over minor issues; missing
-specs, tests, i18n, naming, or formatting are follow-ups unless needed to
-prove the fix (§ 12); make only minimal fixes for blockers that would break
-`main`. Do not merge a draft PR unless explicitly
-authorized or marked ready.
-
-Landing blockers: build, typecheck, relevant test, or required E2E failure;
-merge conflict; PR head lacks the latest `origin/main`; data corruption
-risk; security violation; secret leakage; privilege / sandbox bypass;
-unresolved incompatible protocol change; root cause not actually fixed;
-larger than the smallest coherent fix without a stated reason. A sound idea
-does not override a failing landing gate.
-
-Two validation stages: Task Candidate Validation (request worktree, latest
-`origin/main` incorporated), then PR Integration Validation of the code
-about to land (PR merge ref, merge queue candidate, equivalent synthetic
-merge commit, or another trusted candidate from current target `main`). E2E
-never requires merging into local `main`. A PR head equals an integration
-candidate only if both yield the same executable tree against target
-`main`; if `main` moved since, the old result alone does not prove it.
+fix the reported root cause with the smallest coherent change — the real
+problem, the failure mode removed at the root (not a symptom, docs-only
+restatement, or partial workaround), and no extra files compensating for an
+incomplete fix. Then preserve the work: never force-push the contributor's
+branch, and treat missing specs, tests, and naming as follow-ups unless they
+are needed to prove the fix (§ 12). Do not merge a draft PR unless
+authorized. R6 in `docs/spec/06-delivery/03-ai-development-workflow.md` holds
+the landing-blocker list and the two validation stages.
 
 ## 16. E2E Validates Integration Candidates, Not Branch Names
 
@@ -505,7 +466,8 @@ A result applies only to the commit that actually ran. Do not modify local
 
 ### 16.2 PR integration E2E
 
-The final landing decision uses PR integration E2E on the § 15 candidate.
+The final landing decision uses PR integration E2E on the R6 integration
+candidate.
 
 ## 17. Git Hygiene and Commit Messages
 
@@ -521,9 +483,9 @@ command: `git reset --hard`, `git checkout .`, `git clean -fd`, `git stash`,
 * Never commit API keys, tokens, credentials, local DBs, logs,
   `node_modules/`, build artifacts, or machine-specific paths.
 * Message: subject + blank line + body (single-line commits are rejected).
-  Subject uses the semantic prefix (`feat(scope): ...`, `fix(scope): ...`,
-  `refactor(scope): ...`); body is 1–3 short paragraphs on **why**, not a
-  diff listing, wrapped around 72 columns.
+  Subject uses the Conventional Commits type table in
+  `docs/spec/06-delivery/03-ai-development-workflow.md` §4.1; body is 1–3 short
+  paragraphs on **why**, not a diff listing, wrapped around 72 columns.
 * No `Co-Authored-By` or `Signed-off-by` unless requested. Related issue as
   a trailer after a blank line: `fixes #N` or `closes #N`.
 * Do not force-push. If a rebase conflict lands in a file this task did not
