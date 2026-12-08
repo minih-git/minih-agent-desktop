@@ -11376,12 +11376,11 @@ selection already in place shows it without waiting for another event.
      receiving device and changes none of its own project settings. Existing
      vault `projects` entities and project-scoped records are ignored on
      sync/restore, preserving local projects and cloud history. Exercise disjoint
-     edits,
-     same-entity conflicts (shown as one row with "accept this device" and
-     "accept the vault"), explicit choice convergence, remote deletion
-     versus offline edit, and repeated polling. Credential opt-out must not
-     manufacture local edits or prevent deletion convergence. No real executable
-     capability is run.
+     edits, same-entity edits (merged without a question, with the losing
+     version listed in the resolution log), remote deletion versus offline edit,
+     and repeated polling. Credential opt-out must not manufacture local edits or
+     prevent deletion convergence. No real executable capability is run. The
+     scenarios below split the same surface into named cases.
   4. Configure backup mode. Verify remote configuration is not applied, backup
      history is separate, unchanged snapshots do not duplicate revisions, and
      a local restore does not change either cloud head. Add an ordinary provider
@@ -11493,6 +11492,79 @@ selection already in place shows it without waiting for another event.
   asserted by the channel contracts rather than by a mocked page test.
 - **Specs:** `03-runtime/23-project-archive.md`, `04-ux/06-settings-ia.md`,
   `docs/adr/0336-global-config-sync-and-project-archive.md`.
+
+### E2E-CONFIG-SYNC-no-conflict-choice
+
+- **Preconditions:** Two configured sync devices against the router fixture, and
+  a page opened from a state whose `pendingApprovals` contains a decoded v1
+  conflict candidate plus one real execution-surface approval.
+- **Steps:**
+  1. Edit the same application preference field on both devices and sync. Both
+     devices converge on the newer write and the other version appears in the
+     resolution log; no approval appears.
+  2. Open Settings → Cloud sync. Confirm only the execution-surface, credential,
+     plugin-install and dependency reasons are listed, each with its sentence,
+     and that neither the conflict pair nor "accept this device / accept the
+     vault" is rendered.
+- **Expected:** No conflict candidate reaches the vault, the page shows no
+  conflict choice, and the merged value is identical on both devices.
+
+### E2E-CONFIG-SYNC-first-join-strategy
+
+- **Preconditions:** An existing vault created by another device, and a device
+  with no acknowledged baseline for the same account.
+- **Steps:**
+  1. Test the connection on the new device. Confirm the probe reports
+     `vaultExists: true` and the setup card reveals the first-join question with
+     `merge` selected.
+  2. Select `preferLocal`, save, and verify this device's version wins for an
+     entity both sides have while a vault-only entity still arrives.
+  3. Repeat on a third device with `merge` and confirm the vault wins and this
+     device's version is listed as a resolution.
+- **Expected:** The question appears only when a vault already exists, the
+  chosen strategy reaches the host, and the join produces no conflict.
+
+### E2E-CONFIG-SYNC-resolution-restore
+
+- **Preconditions:** A device whose resolution log holds one text-merged
+  instruction decision and one remote-won decision.
+- **Steps:**
+  1. Open the folded resolution section and confirm each row shows time, domain,
+     item and outcome.
+  2. Restore the remote-won entry, then confirm a toast, an empty corresponding
+     row, and a shrunk `recentResolutionCount`.
+  3. Sync, then confirm the other device converges on the restored value.
+- **Expected:** Restoring writes an ordinary local edit that the next run
+  publishes.
+
+### E2E-CONFIG-SYNC-load-failure-and-version-skew
+
+- **Preconditions:** A host whose `public_state` returns `stateError` (an
+  unreadable local bundle), and a host whose stored error code is
+  `VERSION_SKEW`.
+- **Steps:**
+  1. Open Settings → Cloud sync with the unreadable state. Confirm "could not be
+     read" with a retry action, and that the account-required prompt never
+     appears.
+  2. Reload and confirm the page recovers once the state reads.
+  3. Set `VERSION_SKEW` and confirm the status badge and its copy say another
+     device used a newer version and this build must be upgraded — not a retry.
+- **Expected:** A local read error is never reported as a missing account, and a
+  newer format is reported as an upgrade.
+
+### E2E-CONFIG-SYNC-skipped-entities-and-devices
+
+- **Preconditions:** A device with a linked skill folder, a skill package over
+  its byte bound, and a vault roster of nine devices with a reported usage.
+- **Steps:**
+  1. Confirm the skipped section names the linked folder with its own sentence
+     and the oversized skill with its measured bound and document/skip choice.
+  2. Confirm the device section lists all nine, marks this device, and shows the
+     shared-key hint without disabling sync.
+  3. Confirm the used/quota figures appear, and disappear for a Router that
+     reports no quota.
+- **Expected:** A partial sync never looks whole, and a large roster is a hint,
+  not a block.
 
 ### E2E-CONFIG-SYNC-skill-package-repository-metadata
 
