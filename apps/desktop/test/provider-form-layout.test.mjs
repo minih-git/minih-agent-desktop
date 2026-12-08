@@ -386,7 +386,7 @@ test("Advanced says a fullwidth value folds and a non-Latin-1 value is refused",
   // mirrored in host-core; this pins that the editor asks it, refuses a bad
   // value next to the row it is about, and announces a value the host will
   // fold once as a toast instead of taking a line above the list.
-  assert.match(headerEditorSource, /import \{ APP_VERSION, inspectHeaderValue \}/);
+  assert.match(headerEditorSource, /import \{ APP_VERSION, inspectHeaderValue, isRecord \}/);
   assert.match(headerEditorSource, /inspectHeaderValue\(pair\.value\)/);
   // Only a row that will be persisted may claim it folds: the hint has to
   // agree with what the host and the runtime do with the row.
