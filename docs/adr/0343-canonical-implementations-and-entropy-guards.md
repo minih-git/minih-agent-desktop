@@ -117,6 +117,25 @@ shape; it reads nothing).
 **Not changed:** the `rpcErrorToWire` / `rpcErrorFromWire` wire shape, every
 string `errorCode` value, IPC shapes, moved persisted data, the process model.
 
+### Batch 2 (2026-12-08)
+
+**Concept changed.** "What a stored learned-memory daily budget spends": five
+decisions (one renderer clamp, four job clamps) → `learnedMemoryDailyTokenBudget`
+and `learnedMemoryBudgetDay` in
+`packages/shared/src/learned-memory-budget.ts`.
+
+**Visible behaviour change (item B2).** A stored budget in (0, 5,000) — reachable
+through a configuration sync, an older build, or a hand edit, because the
+Settings field refuses that range — now reads 5,000 in Settings instead of
+200,000, and the four background jobs spend up to 5,000 instead of the stored
+value. The Settings page and the jobs finally describe the same limit.
+
+**Deleted:** `EXTRACTION_DEFAULT_DAILY_BUDGET` and its four importers; the four
+`localDayOf` copies.
+
+**Not changed:** the default 200,000, the 10,000,000 ceiling, the accounting-day
+key format, and the host-side ledger that enforces the total.
+
 ## Alternatives considered
 
 - **Split `pluginCallErrorCode` into the canonical reader and let the plugin see

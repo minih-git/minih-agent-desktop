@@ -17,15 +17,11 @@
  */
 
 import { completeOneShot as completeOneShotImpl, type RuntimeProviderConfig } from "@minih-agent/agent-runtime";
-import { errorCodeOf, type AppSettings } from "@minih-agent/shared";
+import { errorCodeOf, learnedMemoryBudgetDay, learnedMemoryDailyTokenBudget, type AppSettings } from "@minih-agent/shared";
 import type { Context } from "@earendil-works/pi-ai";
 import type { Logger } from "../logger";
 import type { RuntimeModelResolver } from "../runtime/model-resolution";
-import {
-  EXTRACTION_DEFAULT_DAILY_BUDGET,
-  EXTRACTION_LEASE_OWNER,
-  resolveExtractionProvider,
-} from "./memory-extraction-service";
+import { EXTRACTION_LEASE_OWNER, resolveExtractionProvider } from "./memory-extraction-service";
 import {
   buildTaskExperienceRequest,
   parseTaskExperienceAnswer,
@@ -100,11 +96,6 @@ export type TaskExperienceService = {
   dispose: () => void;
 };
 
-function localDayOf(date: Date): string {
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-}
-
 /**
  * Everything the service owns: one poll timer, the in-flight set, and the pause
  * after a failure. Nothing here holds a lease the host does not also hold.
@@ -113,7 +104,7 @@ export function createTaskExperienceService(
   deps: TaskExperienceDeps,
 ): TaskExperienceService {
   const now = deps.now ?? (() => Date.now());
-  const localDay = deps.localDay ?? (() => localDayOf(new Date(now())));
+  const localDay = deps.localDay ?? (() => learnedMemoryBudgetDay(new Date(now())));
   const running = new Set<string>();
   // A task that just failed is not retried on the next poll; the host counts
   // the attempts, this only keeps the same failure from burning them in a
@@ -138,14 +129,10 @@ export function createTaskExperienceService(
     if (learned?.learn !== true) return { ok: false, outcome: "disabled" };
     const modelKey = String(learned.model ?? "").trim();
     if (!modelKey) return { ok: false, outcome: "no-model" };
-    const budget = Number(learned.dailyTokenBudget);
     return {
       ok: true,
       modelKey,
-      dailyBudget:
-        Number.isFinite(budget) && budget > 0
-          ? Math.min(Math.floor(budget), 10_000_000)
-          : EXTRACTION_DEFAULT_DAILY_BUDGET,
+      dailyBudget: learnedMemoryDailyTokenBudget(learned),
     };
   };
 

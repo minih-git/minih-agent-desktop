@@ -140,3 +140,89 @@ tests fail with `ENOENT` — an environment prerequisite, not a regression.
 **Not run, and why.** No Rust changed, so no cargo gate. No E2E: nothing in this
 batch changes a user path beyond the three bug fixes, each of which is pinned by a
 node test, and every desktop test that exercises those paths was run.
+
+## Batch 2 — the learned-memory daily budget (2026-12-08)
+
+**Concept before → after.** "What a stored daily token budget spends" had five
+decisions. The renderer clamped a positive value below 5,000 UP to 5,000 and
+treated a missing value as the default; each of the four main-process jobs
+(`memory-extraction`, `memory-curation`, `conversation-summary`,
+`task-experience`) used `Math.min(Math.floor(budget), 10_000_000)` with the raw
+value, and `EXTRACTION_DEFAULT_DAILY_BUDGET` (declared in the extraction service
+and imported by the other three) was the only shared piece. After:
+`packages/shared/src/learned-memory-budget.ts` holds the three bounds,
+`learnedMemoryDailyTokenBudget`, and the accounting day
+(`learnedMemoryBudgetDay`); all five places call it.
+
+**Why the shared module and not a renderer export:** `AppSettings.learnedMemory`
+belongs to `packages/shared`, so the rule about that stored value belongs beside
+it. A renderer module cannot be imported by `electron/main`, and the jobs were
+the ones disagreeing.
+
+**Ordering decision (recorded because it was a choice):** `splitModelKey` ×3
+stayed in batch 2's surface but was folded into batch 3's `parseModelKey`
+instead of getting its own helper, so the model-key concept lands once.
+
+**Bugs fixed.** B2 (below). Its failing test was written first.
+
+**Guard.** The `learned-memory-budget` concept in the registry: a hand-rolled
+`Math.min(Math.floor(budget), 10_000_000)`, a re-declared
+`DEFAULT|MIN|MAX_DAILY_TOKEN_BUDGET`, a second `localDayOf`, or a local
+`padStart(2, "0")` calendar-day formatter fails `pnpm lint`. Allow: the canonical
+module and its test, plus `src/lib/learned-memory-extraction.ts` (the renderer's
+own names for the shared functions, which delegate).
+
+- Manual violation, run in this worktree:
+
+  ```
+  $ printf '\nfunction localDayOf(date: Date): string {\n  const pad = (value: number) => String(value).padStart(2, "0");\n  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;\n}\n' >> apps/desktop/electron/main/memory/task-experience-service.ts
+  $ node scripts/check-canonical-implementations.mjs ; echo exitCode=$?
+  apps/desktop/electron/main/memory/task-experience-service.ts:316: learned-memory-budget: Declares a second accounting-day formatter; use learnedMemoryBudgetDay.
+      function localDayOf(date: Date): string {
+  apps/desktop/electron/main/memory/task-experience-service.ts:317: learned-memory-budget: Re-implements the zero-padded calendar day; use learnedMemoryBudgetDay.
+      const pad = (value: number) => String(value).padStart(2, "0");
+
+  canonical-implementations: 2 violation(s). Use the canonical module, or record a reason in docs/architecture/canonical-implementations.json.
+  exitCode=1
+  ```
+
+  Restored from a backup; the guard then reported `2 concepts, no violations`.
+
+**Baseline tests before touching a hotspot.** `task-experience-service.ts` had no
+test of its own; `test/task-experience-extraction.test.mjs` exercises it through
+six behaviours (one archive extracted once, the off switch, a restart, the
+three-attempt cap, no usable lesson, quit). That suite was run green before the
+budget change and after it.
+
+**Deleted.** `EXTRACTION_DEFAULT_DAILY_BUDGET` and its four importers; the four
+`localDayOf` copies.
+
+**Visible changes.** A stored budget in (0, 5,000) — reachable through a config
+sync, an older build, or a hand edit, because the Settings field refuses it —
+now reads 5,000 in Settings instead of 200,000, and the jobs spend up to 5,000
+instead of the stored value. This is item B2's fix, and the ADR records it as an
+Impact entry.
+
+**Checks run.**
+
+| Check | Result |
+| --- | --- |
+| `pnpm --filter @minih-agent/shared build` | pass |
+| `vitest run src/learned-memory-budget.test.ts` (shared) | 6 passed |
+| `vitest run` (shared, whole package) | 2062 passed |
+| `node --test test/learned-memory-budget.test.mjs` | 7 passed (1 failed before the fix) |
+| `node --test test/{memory-extraction-service,task-experience-extraction,memory-curation-service,conversation-summary-service,learned-memory-settings}.test.mjs` | 73 passed |
+| `node --test test/*.test.mjs` (apps/desktop) | 5761 tests, 5756 pass, 0 fail, 5 skipped |
+| `node --test scripts/check-canonical-implementations.test.mjs` | 6 passed |
+| `node scripts/check-canonical-implementations.mjs` | exit 0 |
+| `pnpm lint` | pass |
+| `pnpm --filter @minih-agent/desktop typecheck` | pass |
+| `node scripts/check-architecture.mjs` | pass (8 new TS/TSX files checked) |
+| `pnpm check:agent-policy` | pass (bytes unchanged) |
+
+One existing expectation changed because the fix is the point:
+`test/learned-memory-settings.test.mjs` asserted that a stored `1` reads as
+200,000; it now asserts 5,000, with the reason in a comment.
+
+**Not run, and why.** No Rust. No E2E: the changed surface is a number clamp and
+a day key, exercised end to end by the four service suites and the Settings test.

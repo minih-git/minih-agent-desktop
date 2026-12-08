@@ -5,6 +5,7 @@ register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 const {
   DEFAULT_DAILY_TOKEN_BUDGET,
   MAX_DAILY_TOKEN_BUDGET,
+  MIN_DAILY_TOKEN_BUDGET,
   dailyTokenBudget,
   extractionEnabled,
   extractionModelOptions,
@@ -32,7 +33,13 @@ test("an unusable ceiling falls back to the documented default", () => {
   );
   // Zero would silently disable the feature rather than budget it.
   assert.equal(dailyTokenBudget({ learnedMemory: { dailyTokenBudget: 0 } }), DEFAULT_DAILY_TOKEN_BUDGET);
-  assert.equal(dailyTokenBudget({ learnedMemory: { dailyTokenBudget: 1 } }), DEFAULT_DAILY_TOKEN_BUDGET);
+  // A stored value below the floor clamps UP to it: the field cannot produce
+  // one, but a config sync or an older build can, and the jobs clamp the same
+  // way (item B2, `learnedMemoryDailyTokenBudget`).
+  assert.equal(
+    dailyTokenBudget({ learnedMemory: { dailyTokenBudget: 1 } }),
+    MIN_DAILY_TOKEN_BUDGET,
+  );
   assert.equal(dailyTokenBudget({ learnedMemory: { dailyTokenBudget: 50_000 } }), 50_000);
   assert.equal(
     dailyTokenBudget({ learnedMemory: { dailyTokenBudget: 99_999_999 } }),

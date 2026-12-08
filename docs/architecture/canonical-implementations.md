@@ -7,6 +7,25 @@ Before writing a helper, look it up here. One business concept has one
 canonical implementation; `pnpm lint` fails when a second copy appears in a
 tracked source file without a recorded reason.
 
+## learned-memory-budget: The learned-memory daily token budget and its accounting day
+
+- Canonical module: `packages/shared/src/learned-memory-budget.ts`
+- Exports: `learnedMemoryDailyTokenBudget`, `learnedMemoryBudgetDay`, `DEFAULT_LEARNED_MEMORY_DAILY_TOKEN_BUDGET`, `MIN_LEARNED_MEMORY_DAILY_TOKEN_BUDGET`, `MAX_LEARNED_MEMORY_DAILY_TOKEN_BUDGET`
+- Rule: One clamp decides what a stored budget spends: missing, non-finite or non-positive is the default 200,000; a positive value below 5,000 clamps up to 5,000; above 10,000,000 clamps down; the result floors. The accounting day is the user's local calendar day.
+
+Forbidden outside the canonical module:
+
+- `Math\.min\(Math\.floor\(budget\), 10_000_000\)` — Clamps the learned-memory budget by hand; call learnedMemoryDailyTokenBudget.
+- `\bconst (DEFAULT|MIN|MAX)_DAILY_TOKEN_BUDGET\b` — Declares the budget bounds again; import the shared constants.
+- `\bfunction localDayOf\s*\(` — Declares a second accounting-day formatter; use learnedMemoryBudgetDay.
+- `\bconst pad = \(value: number\) => String\(value\)\.padStart\(2, "0"\)` — Re-implements the zero-padded calendar day; use learnedMemoryBudgetDay.
+
+Allowed with a reason:
+
+- `packages/shared/src/learned-memory-budget.ts` — The canonical module itself.
+- `packages/shared/src/learned-memory-budget.test.ts` — The clamp table the module is pinned by.
+- `apps/desktop/src/lib/learned-memory-extraction.ts` — The renderer's names for the shared clamp (`dailyTokenBudget`, `localDay`) so the Settings components keep their vocabulary; both delegate.
+
 ## rpc-error-code: Reading the application error code of a failed call
 
 - Canonical module: `packages/shared/src/rpc-error.ts`

@@ -17,7 +17,7 @@
  */
 
 import { completeOneShot as completeOneShotImpl, type RuntimeProviderConfig } from "@minih-agent/agent-runtime";
-import { errorCodeOf, type AppSettings } from "@minih-agent/shared";
+import { errorCodeOf, learnedMemoryBudgetDay, learnedMemoryDailyTokenBudget, type AppSettings } from "@minih-agent/shared";
 import type { Context } from "@earendil-works/pi-ai";
 import type { Logger } from "../logger";
 import {
@@ -38,8 +38,6 @@ export const EXTRACTION_MAX_ATTEMPTS = 3;
 export const EXTRACTION_MAX_OUTPUT_TOKENS = 900;
 /** Lease owner every extraction run presents to the host. */
 export const EXTRACTION_LEASE_OWNER = "memory-extraction";
-/** Default daily budget when the setting is absent. */
-export const EXTRACTION_DEFAULT_DAILY_BUDGET = 200_000;
 
 /** One host shape the service needs; injected so tests need no pipe. */
 export type ExtractionHost = {
@@ -160,11 +158,6 @@ export async function resolveExtractionProvider(
   } as RuntimeProviderConfig;
 }
 
-function localDayOf(date: Date): string {
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-}
-
 /**
  * Everything the service owns: the debounce timers, the in-flight runs, and the
  * one switch a settings change flips.
@@ -194,7 +187,7 @@ export function createMemoryExtractionService(
   deps: MemoryExtractionDeps,
 ): MemoryExtractionService {
   const now = deps.now ?? (() => Date.now());
-  const localDay = deps.localDay ?? (() => localDayOf(new Date(now())));
+  const localDay = deps.localDay ?? (() => learnedMemoryBudgetDay(new Date(now())));
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   const running = new Set<string>();
   // Sessions that already failed their attempts in this process; the host holds
@@ -217,14 +210,10 @@ export function createMemoryExtractionService(
     if (learned?.learn !== true) return { ok: false, outcome: "disabled" };
     const modelKey = String(learned.model ?? "").trim();
     if (!modelKey) return { ok: false, outcome: "no-model" };
-    const budget = Number(learned.dailyTokenBudget);
     return {
       ok: true,
       modelKey,
-      dailyBudget:
-        Number.isFinite(budget) && budget > 0
-          ? Math.min(Math.floor(budget), 10_000_000)
-          : EXTRACTION_DEFAULT_DAILY_BUDGET,
+      dailyBudget: learnedMemoryDailyTokenBudget(learned),
     };
   };
 

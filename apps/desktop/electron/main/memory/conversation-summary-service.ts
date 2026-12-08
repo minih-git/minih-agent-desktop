@@ -16,7 +16,7 @@
  */
 
 import { completeOneShot as completeOneShotImpl, type RuntimeProviderConfig } from "@minih-agent/agent-runtime";
-import { errorCodeOf, type AppSettings } from "@minih-agent/shared";
+import { errorCodeOf, learnedMemoryBudgetDay, learnedMemoryDailyTokenBudget, type AppSettings } from "@minih-agent/shared";
 import type { Context } from "@earendil-works/pi-ai";
 import type { Logger } from "../logger";
 import {
@@ -31,7 +31,6 @@ import {
 // one daily budget and one idle window for both features, so a future change to
 // the extractor cannot silently leave these two on different numbers.
 import {
-  EXTRACTION_DEFAULT_DAILY_BUDGET,
   EXTRACTION_IDLE_DEBOUNCE_MS,
   EXTRACTION_MAX_ATTEMPTS,
   extractionRetryDelay,
@@ -130,16 +129,11 @@ function splitModelKey(modelKey: string): { providerId: string; modelId: string 
   };
 }
 
-function localDayOf(date: Date): string {
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-}
-
 export function createConversationSummaryService(
   deps: ConversationSummaryDeps,
 ): ConversationSummaryService {
   const now = deps.now ?? (() => Date.now());
-  const localDay = deps.localDay ?? (() => localDayOf(new Date(now())));
+  const localDay = deps.localDay ?? (() => learnedMemoryBudgetDay(new Date(now())));
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   const running = new Set<string>();
   const exhausted = new Set<string>();
@@ -167,14 +161,10 @@ export function createConversationSummaryService(
     if (learned?.archive !== true) return { ok: false, outcome: "disabled" };
     const modelKey = String(learned.model ?? "").trim();
     if (!modelKey) return { ok: false, outcome: "no-model" };
-    const budget = Number(learned.dailyTokenBudget);
     return {
       ok: true,
       modelKey,
-      dailyBudget:
-        Number.isFinite(budget) && budget > 0
-          ? Math.min(Math.floor(budget), 10_000_000)
-          : EXTRACTION_DEFAULT_DAILY_BUDGET,
+      dailyBudget: learnedMemoryDailyTokenBudget(learned),
     };
   };
 

@@ -87,6 +87,25 @@ in batches 1–3.
 - **Test:** `apps/desktop/test/learned-memory-renderer-conflict.test.mjs`
   (2 of 3 cases failed on the old code).
 
+### B2 — Settings and the jobs disagreed about the same stored budget
+
+- **Who is affected:** a user whose `learnedMemory.dailyTokenBudget` is in
+  (0, 5000). The Settings field refuses that range, so the value arrives from a
+  configuration sync, an older build, or a hand edit. The Settings page showed
+  `200,000` and never said "paused"; the four background jobs spent the stored
+  value instead, so the feature paused at an amount the page never showed.
+- **Repro:** `dailyTokenBudget({ learnedMemory: { dailyTokenBudget: 4000 } })`
+  returned `200000` while every job's own clamp returned `4000`; a counter of
+  4,500 then read as "not exhausted" in Settings and as "exhausted" to the jobs.
+  Measured on the old code before the fix:
+  `renderer budget for stored 4000: 200000 / renderer paused at 4500 spent: false / job budget for stored 4000: 4000`.
+- **Fix:** one clamp, `learnedMemoryDailyTokenBudget`, used by all five places.
+  A value in (0, 5000) clamps up to 5,000, which is what the Settings page
+  already claimed to enforce.
+- **Tests:** `apps/desktop/test/learned-memory-budget.test.mjs` (the renderer and
+  the shared module agree on every stored value) and
+  `packages/shared/src/learned-memory-budget.test.ts` (the clamp table).
+
 ## Recorded, not doing
 
 - `redact` ×3 (cold, identical text): no drift, no caller.
