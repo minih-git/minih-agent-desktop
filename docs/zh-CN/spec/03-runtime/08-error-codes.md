@@ -49,6 +49,7 @@ type AppError = {
 | `PROTOCOL_MISMATCH` | 不 | handshake/protocol 版本不匹配 |
 | `HOST_UNAVAILABLE` | 是的 | Rust 主机不是 running/reachable |
 | `HOST_OVERLOADED` | 是的 | 绑定主机 RPC/tool 容量已满；背压后重试 |
+| `HOST_RPC_TIMEOUT` | 是的 | 单个请求超出其挂钟预算并释放了槽位；会话本身不受影响 |
 | `AGENT_UNAVAILABLE` | 是的 | pi sidecar 不是 running/reachable |
 | `APP_DEGRADED` | 是的 | 应用程序以有限的功能运行 |
 | `INTERNAL` | 也许 | 意外的内部故障 |
