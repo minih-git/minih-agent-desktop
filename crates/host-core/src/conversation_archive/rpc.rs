@@ -10,6 +10,7 @@
 use super::{feed, repo};
 use crate::db::Database;
 use crate::rpc::{internal, invalid_params, json, not_found, AppState, JsonRpcError, Value};
+use crate::rpc::{optional_i64, optional_str, required_str};
 
 /// Rent one summary run holds; a crashed run's lease expires on its own.
 const ARCHIVE_LEASE_MS: i64 = 10 * 60 * 1000;
@@ -33,33 +34,6 @@ pub(crate) fn handle(st: &AppState, method: &str, params: Value) -> Result<Value
 
 fn invalid(message: impl Into<String>) -> JsonRpcError {
     invalid_params(message.into())
-}
-
-fn required_str<'a>(params: &'a Value, key: &str) -> Result<&'a str, JsonRpcError> {
-    params
-        .get(key)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| invalid(format!("{key} is required")))
-}
-
-fn optional_i64(params: &Value, key: &str) -> Result<Option<i64>, JsonRpcError> {
-    match params.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(value) => value
-            .as_i64()
-            .map(Some)
-            .ok_or_else(|| invalid(format!("{key} must be an integer"))),
-    }
-}
-
-fn optional_str<'a>(params: &'a Value, key: &str) -> Result<Option<&'a str>, JsonRpcError> {
-    match params.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(value)) => Ok(Some(value.as_str())),
-        Some(_) => Err(invalid(format!("{key} must be a string"))),
-    }
 }
 
 fn changes(db: &Database, params: &Value) -> Result<Value, JsonRpcError> {

@@ -115,3 +115,20 @@ Allowed with a reason:
 - `packages/racp/src/jsonrpc.ts` — Frozen RACP wire surface (AGENTS § 4): the code a peer receives must not change, so this file keeps its pre-canonical precedence. Swapping the canonical reader in fails packages/racp/src/wire-error-code.test.ts.
 - `packages/racp/src/client.ts` — Frozen RACP wire surface (AGENTS § 4): the code a peer receives must not change, so this file keeps its pre-canonical precedence. Swapping the canonical reader in fails packages/racp/src/wire-error-code.test.ts.
 - `packages/racp/src/operations.ts` — Frozen RACP wire surface (AGENTS § 4): the code a peer receives must not change, so this file keeps its pre-canonical precedence. Swapping the canonical reader in fails packages/racp/src/wire-error-code.test.ts.
+
+## rpc-param-reader: Reading a typed parameter out of an RPC params object
+
+- Canonical module: `crates/host-core/src/rpc/params.rs`
+- Exports: `required_str`, `required_text`, `optional_str`, `optional_text`, `optional_i64`, `optional_bool`, `integer_array`, `string_array`
+- Rule: One reader per shape. A required value is trimmed and refused when blank; an optional value keeps absent and empty distinct because an update uses the empty one to clear a stored field; a bounded value takes its ceiling as a parameter instead of a second function.
+
+Forbidden outside the canonical module:
+
+- `fn (required_str|required_text|optional_str|optional_text|optional_i64|optional_bool|str_param|param)<` — Declares a second parameter reader; call the one in rpc/params.rs.
+
+Allowed with a reason:
+
+- `crates/host-core/src/rpc/params.rs` — The canonical readers themselves.
+- `crates/host-core/src/rpc/params_tests.rs` — The behaviour table the readers are defined by.
+- `crates/host-core/src/task_stage.rs` — Task staging reads its own job payload, not an RPC request: different layer, different error type.
+- `crates/host-core/src/plugin_sessions.rs` — Domain-level field validation over an owned string, returning anyhow::Error rather than a JSON-RPC answer.

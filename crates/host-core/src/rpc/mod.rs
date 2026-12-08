@@ -6,10 +6,15 @@ mod errors;
 #[cfg(test)]
 #[path = "errors_tests.rs"]
 mod errors_tests;
+mod params;
+#[cfg(test)]
+#[path = "params_tests.rs"]
+mod params_tests;
 pub(crate) use errors::{
     conflict, host_error, host_error_with_data, internal, invalid_argument, invalid_params,
     not_found, session_not_found, unauthorized, unsupported, PARSE_ERROR_SLOT,
 };
+pub(crate) use params::{optional_bool, optional_i64, optional_str, required_str, string_array};
 mod memory_rpc;
 mod memory_tools;
 mod notification_ack_rpc;

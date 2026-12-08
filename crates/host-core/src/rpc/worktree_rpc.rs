@@ -8,6 +8,7 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
+use super::params::required_str;
 use super::{host_error_with_data, internal, invalid_params, not_found, JsonRpcError};
 use crate::session_worktrees::git::GitRunner;
 use crate::session_worktrees::{delegate, lifecycle, merge, probe, registry, WorktreeError};
@@ -46,15 +47,6 @@ pub(super) fn ensure_local_project(
     }
 }
 
-fn str_param<'a>(params: &'a Value, name: &str) -> Result<&'a str, JsonRpcError> {
-    params
-        .get(name)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| invalid_params(format!("{name} required")))
-}
-
 pub(super) async fn handle(
     state: &Arc<Mutex<AppState>>,
     method: &str,
@@ -65,7 +57,7 @@ pub(super) async fn handle(
         // Whether a project can host isolated sessions, for the create switch
         // (PRD R6) and the "uncommitted changes are not included" notice (R2b).
         "worktree.probe" => {
-            let project = str_param(&params, "projectPath")?;
+            let project = required_str(&params, "projectPath")?;
             if let Err(error) = ensure_local_project(&state.lock().await.db, project) {
                 let data = error.data.unwrap_or_default();
                 return Ok(json!({
@@ -90,15 +82,15 @@ pub(super) async fn handle(
             }
         }
         "worktree.preview" => {
-            let session_id = str_param(&params, "sessionId")?;
+            let session_id = required_str(&params, "sessionId")?;
             let preview = lifecycle::preview_session(state, &git, session_id)
                 .await
                 .map_err(to_rpc)?;
             Ok(json!({ "preview": preview }))
         }
         "worktree.merge" => {
-            let session_id = str_param(&params, "sessionId")?;
-            let token = str_param(&params, "previewToken")?;
+            let session_id = required_str(&params, "sessionId")?;
+            let token = required_str(&params, "previewToken")?;
             let outcome = lifecycle::merge_session(state, &git, session_id, token)
                 .await
                 .map_err(to_rpc)?;
@@ -107,7 +99,7 @@ pub(super) async fn handle(
         // "Sync from project": `behind` sizes the menu item, `sync` merges
         // the project's branch into the session worktree.
         "worktree.behind" => {
-            let session_id = str_param(&params, "sessionId")?;
+            let session_id = required_str(&params, "sessionId")?;
             let commits = lifecycle::behind_session(state, &git, session_id)
                 .await
                 .map_err(to_rpc)?;
@@ -118,21 +110,21 @@ pub(super) async fn handle(
             Ok(json!(behind))
         }
         "worktree.sync" => {
-            let session_id = str_param(&params, "sessionId")?;
+            let session_id = required_str(&params, "sessionId")?;
             let outcome = lifecycle::sync_session(state, &git, session_id)
                 .await
                 .map_err(to_rpc)?;
             Ok(json!({ "outcome": outcome }))
         }
         "worktree.pendingWork" => {
-            let session_id = str_param(&params, "sessionId")?;
+            let session_id = required_str(&params, "sessionId")?;
             let pending = lifecycle::pending_work(state, &git, session_id)
                 .await
                 .map_err(to_rpc)?;
             Ok(json!({ "pending": pending }))
         }
         "worktree.setupLog" => {
-            let session_id = str_param(&params, "sessionId")?;
+            let session_id = required_str(&params, "sessionId")?;
             let st = state.lock().await;
             let row = registry::for_owner(&st.db, session_id, None)
                 .map_err(|e| internal(e.to_string()))?;
@@ -144,7 +136,7 @@ pub(super) async fn handle(
         // For Electron Main's "Reveal in folder" only; never forwarded to
         // the renderer.
         "worktree.location" => {
-            let session_id = str_param(&params, "sessionId")?;
+            let session_id = required_str(&params, "sessionId")?;
             let st = state.lock().await;
             let root = lifecycle::tool_root(&st.db, session_id)
                 .map_err(to_rpc)?
@@ -159,8 +151,8 @@ pub(super) async fn handle(
         // Called by the agent runtime for Write/Edit subagents of an
         // isolated session; `delegationId` is the subagent's chain id.
         "worktree.delegate.create" => {
-            let session_id = str_param(&params, "sessionId")?;
-            let delegation_id = str_param(&params, "delegationId")?;
+            let session_id = required_str(&params, "sessionId")?;
+            let delegation_id = required_str(&params, "delegationId")?;
             let worktree =
                 delegate::create_delegate_worktree(state, &git, session_id, delegation_id)
                     .await
@@ -168,8 +160,8 @@ pub(super) async fn handle(
             Ok(json!({ "worktree": worktree }))
         }
         "worktree.delegate.settle" => {
-            let session_id = str_param(&params, "sessionId")?;
-            let delegation_id = str_param(&params, "delegationId")?;
+            let session_id = required_str(&params, "sessionId")?;
+            let delegation_id = required_str(&params, "delegationId")?;
             let merge = params
                 .get("merge")
                 .and_then(Value::as_bool)
@@ -181,14 +173,14 @@ pub(super) async fn handle(
             Ok(json!({ "settlement": settlement }))
         }
         "worktree.setupCommand.get" => {
-            let project = str_param(&params, "projectPath")?;
+            let project = required_str(&params, "projectPath")?;
             let st = state.lock().await;
             let command =
                 lifecycle::setup_command(&st.db, project).map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "command": command }))
         }
         "worktree.setupCommand.set" => {
-            let project = str_param(&params, "projectPath")?;
+            let project = required_str(&params, "projectPath")?;
             let command = params.get("command").and_then(Value::as_str);
             let st = state.lock().await;
             let updated = lifecycle::set_setup_command(&st.db, project, command)

@@ -348,6 +348,34 @@ removal restoring a clean run.
 after. Nineteen pairs differ and each is either a correction above or a pair that
 moved from a computed expression to a named constructor; nothing else changed.
 
+### Batch 7 (2026-12-08)
+
+**Concept changed.** "Read one typed parameter out of an RPC `params` object" had
+five copies: three full readers (`conversation_archive/rpc.rs`,
+`rpc/memory_rpc.rs`, `rpc/plugin_tasks_rpc.rs`) and two identical single-string
+helpers (`task_rpc::param`, `worktree_rpc::str_param`). `rpc/params.rs` is now the
+one reader, with a per-shape function and the bound as a parameter.
+
+**One copy disagreed in a way that lost data (B5).** `memory_rpc::required_str`
+validated the trimmed text and returned the untrimmed one, so an id sent as
+`"  mem_01J  "` was looked up with its spaces and read as missing. Every required
+read now returns what it validated, pinned by
+`rpc/params_tests.rs::a_required_string_comes_back_trimmed`.
+
+**Visible changes.** Two, both intended: the refusal message is
+`"{key} is required"` everywhere (it was `"{key} required"` in three copies), and
+`memory_rpc` now trims identifiers before using them. The bounded reads kept their
+256-code-point ceiling by passing it, not by keeping a second function.
+
+**Two optionals stay distinct.** `optional_str` returns the value as sent, because
+`Some("")` is how an update clears a stored field; `optional_text` is the bounded
+identifier reader. Folding them together would have silently changed what an
+update does.
+
+**Guard.** The `rpc-param-reader` concept fails a sixth declaration anywhere under
+the scanned roots; `task_stage.rs` and `plugin_sessions.rs` are allow entries with
+the reason "domain layer, `anyhow::Error` rather than a JSON-RPC answer".
+
 ## Consequences
 
 - A new helper that duplicates a registered concept fails `pnpm lint`, with the

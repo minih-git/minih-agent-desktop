@@ -712,3 +712,62 @@ from this worktree, an environment gap unrelated to this change).
 Temporary symlinks into the primary checkout's `node_modules` were created to run
 the targeted checks and removed afterwards; no repository file was touched and
 nothing was installed.
+
+## Batch 7 — one reader per parameter shape (2026-12-08)
+
+**Concept before → after.** "Read one typed parameter out of an RPC `params`
+object" had five siblings. `conversation_archive/rpc.rs`, `rpc/memory_rpc.rs`, and
+`rpc/plugin_tasks_rpc.rs` each declared their own `required_str`, `optional_str`,
+and `optional_i64`; `rpc/task_rpc.rs` had `param` and `rpc/worktree_rpc.rs` had
+`str_param`, both byte-identical to each other. After: `rpc/params.rs` is the one
+reader, and the guard's `rpc-param-reader` concept fails a sixth.
+
+**The copies disagreed, and one disagreement was a live bug (B5).**
+
+| Copy | `required_str` | What it did to a caller |
+| --- | --- | --- |
+| `conversation_archive` | trims, returns trimmed | correct |
+| `plugin_tasks` | trims, returns trimmed, bounds to `MAX_ID_CHARS` | correct, bounded |
+| `task_rpc`, `worktree_rpc` | trims, returns trimmed | correct |
+| `memory_rpc` | **validates** `trim().is_empty()` but **returns the untrimmed** text | an id sent as `"  mem_01J  "` was looked up with the spaces still in it and read as missing |
+
+The batch removed the untrimmed path: every required read now returns what it
+validated. `rpc/params_tests.rs` pins it (`a_required_string_comes_back_trimmed`,
+`a_whitespace_only_required_string_is_refused`).
+
+**Messages unified.** `"{key} is required"` was `"{key} required"` in three of the
+five copies and `"{key} is required"` in two. Every reader now answers the latter,
+which is the shape `conversation_archive` already had. A refusal a caller can
+read is worth more than preserving four spellings of one sentence.
+
+**Two optionals, kept apart on purpose.** `optional_str` returns the value as
+sent, because an update uses `Some("")` to clear a stored field and folding that
+into `None` would turn "clear this" into "leave it alone". `optional_text` is the
+bounded identifier reader: absent stays absent, present is trimmed, blank is
+refused, and the ceiling is a parameter rather than a second function. The only
+two callers that needed the bounded form (`pluginTasks.list`'s `cursor`,
+`pluginTasks.create`'s `maxPermission`) keep their 256-code-point ceiling.
+
+**Behaviour changes, all visible.** The `"{key} required"` → `"{key} is required"`
+wording above, and `memory_rpc`'s trimmed identifiers. No other output changed: the
+`plugin_tasks` cursor and `maxPermission` reads still trim, still refuse blank
+values, and still bound at the same ceiling, which is why they moved to
+`optional_text` instead of `optional_str`.
+
+**Left alone on purpose.** `task_stage.rs` and `plugin_sessions.rs` have their own
+`required_text`, but they read a job payload and a manifest field inside a
+transaction and answer `anyhow::Error`, not a JSON-RPC response. Different layer,
+different error type, so they are allow entries with that reason rather than
+migrations.
+
+**Guard.** `docs/architecture/canonical-implementations.json` gained the
+`rpc-param-reader` concept, whose pattern matches a sixth declaration of
+`required_str`/`required_text`/`optional_str`/`optional_text`/`optional_i64`/
+`optional_bool`/`str_param`/`param`. Proved by a probe file that the check
+rejected and by its removal restoring a clean run.
+
+**Checks run.** `cargo fmt --all -- --check` clean; `cargo check -p host-core`
+without a warning from the touched modules; `cargo test -p host-core --locked`
+1839 passed / 1 ignored (the whole suite, not a filtered subset);
+`params_tests` 10 passed; `node scripts/check-canonical-implementations.mjs` 6
+concepts and no violations.

@@ -6,6 +6,9 @@
 
 use std::path::Path;
 
+use super::params::{
+    integer_array, optional_bool, optional_i64, optional_str, required_str, string_array,
+};
 use super::{host_error, internal, invalid_params, json, not_found, AppState, JsonRpcError, Value};
 use crate::db::{now_ms, Database};
 use serde::Serialize;
@@ -774,69 +777,4 @@ fn session_scopes(db: &Database, session_id: &str) -> Result<Vec<MemoryScope>, J
     db.learned_memory_scopes_for_session(session_id)
         .map_err(internal)?
         .ok_or_else(|| not_found("session not found"))
-}
-
-fn required_str<'a>(params: &'a Value, key: &str) -> Result<&'a str, JsonRpcError> {
-    params
-        .get(key)
-        .and_then(Value::as_str)
-        .filter(|value| !value.trim().is_empty())
-        .ok_or_else(|| invalid_params(format!("{key} required")))
-}
-
-fn optional_str<'a>(params: &'a Value, key: &str) -> Result<Option<&'a str>, JsonRpcError> {
-    match params.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(value)) => Ok(Some(value.as_str())),
-        Some(_) => Err(invalid_params(format!("{key} must be a string"))),
-    }
-}
-
-fn optional_i64(params: &Value, key: &str) -> Result<Option<i64>, JsonRpcError> {
-    match params.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(value) => value
-            .as_i64()
-            .map(Some)
-            .ok_or_else(|| invalid_params(format!("{key} must be an integer"))),
-    }
-}
-
-fn optional_bool(params: &Value, key: &str) -> Result<Option<bool>, JsonRpcError> {
-    match params.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(value) => value
-            .as_bool()
-            .map(Some)
-            .ok_or_else(|| invalid_params(format!("{key} must be a boolean"))),
-    }
-}
-
-fn integer_array(params: &Value, key: &str) -> Result<Vec<i64>, JsonRpcError> {
-    match params.get(key) {
-        None | Some(Value::Null) => Ok(Vec::new()),
-        Some(Value::Array(items)) => items
-            .iter()
-            .map(|item| {
-                item.as_i64()
-                    .ok_or_else(|| invalid_params(format!("{key} must contain integers")))
-            })
-            .collect(),
-        Some(_) => Err(invalid_params(format!("{key} must be an array"))),
-    }
-}
-
-fn string_array(params: &Value, key: &str) -> Result<Vec<String>, JsonRpcError> {
-    match params.get(key) {
-        None | Some(Value::Null) => Ok(Vec::new()),
-        Some(Value::Array(items)) => items
-            .iter()
-            .map(|item| {
-                item.as_str()
-                    .map(str::to_string)
-                    .ok_or_else(|| invalid_params(format!("{key} must contain strings")))
-            })
-            .collect(),
-        Some(_) => Err(invalid_params(format!("{key} must be an array"))),
-    }
 }
