@@ -1,0 +1,446 @@
+# Architecture entropy: progress
+
+One entry per batch: what changed, the commit, and what was actually run. This
+file is the audit trail; `task-pool.md` is the plan, and
+`../../adr/0343-canonical-implementations-and-entropy-guards.md` is the decision.
+
+## Batch 1 — canonical error code, guard, AGENTS budget (2026-12-08)
+
+**Concept before → after.** "The code of a failed call" had ~27 extraction sites
+in four incompatible precedence orders, and the renderer case (the string `code`
+the IPC boundary sets) was read by no main-process caller and missed by two
+renderer callers. After: `rpcErrorCode` (declared codes only: `data.errorCode`,
+then `errorCode`) and `errorCodeOf` (adds the non-empty string `code`) in
+`packages/shared/src/rpc-error.ts`; every caller reads one of them.
+
+**Landed.**
+
+- `packages/shared/src/rpc-error.ts`: `rpcErrorCode` and `errorCodeOf` exported;
+  `rpcErrorToWire` / `rpcErrorFromWire` delegate; the wire shape is unchanged.
+- `packages/shared/src/rpc-error.test.ts`: an 11-row precedence table over both
+  readers (nested, flat, string code, numeric slot, errno, empty string,
+  non-string, scalar payload, null).
+- 24 call sites migrated: the four memory services, `runtime/plans.ts`,
+  `runtime/session-launch.ts` (two), `runtime/host.ts`, `ipc/agent-ipc.ts`,
+  `ipc/session-ipc.ts` (two), `ipc/error-code.ts`, `mcp-control.ts`,
+  `plugin-credential-slots.ts`, `plugin-runtime.ts`, `plugin-renderer-extension.ts`,
+  `services/task-changes.ts`, `services/session-collaboration.ts`,
+  `services/session-messaging-tools.ts`, `services/plugin-services.ts`,
+  `bootstrap/remote-hosts.ts` (two), `bootstrap/gateway-link.ts`,
+  `remote/gateway-link/gateway-link-service.ts`,
+  `remote/gateway-link/account-mode.ts`, `remote/gateway-link/racp-gateway-link-port.ts`,
+  `remote/ssh-bootstrap.ts`, `live-voice/call-service-internals.ts`,
+  `live-voice/call-service.ts`, `src/lib/remote-gateway-state.ts`,
+  `src/lib/learned-memory-manager.ts`, `src/lib/learned-memory-curation.ts`,
+  `src/lib/mcp-oauth-error.ts`, `src/lib/project-group-errors.ts`,
+  `src/features/worktree/worktree-actions.ts`,
+  `src/features/plugins/{usePluginUiActivation,install-progress}.ts`,
+  `src/features/voice/live/live-call-controller.ts`,
+  `src/features/chat/composer/hooks/useRemoteModelCatalog.ts`,
+  `src/features/chat/transcript/MemoryRememberReceipt.tsx`,
+  `src/components/ProjectDeleteDialog.tsx`, `packages/host-runtime/` (seven),
+  `packages/agent-runtime/` (four), `packages/racp/` (three),
+  `apps/agent-host-cli/src/cli.ts`.
+- Deleted wrappers that only delegated: `memoryErrorCode`, `projectGroupErrorCode`,
+  `worktreeErrorCode`, the `errorCode` helper in `session-collaboration.ts`.
+- Live voice keeps its two own rules and delegates extraction: the controller's
+  `DOMException` microphone mapping (`liveErrorCode`) and the service's live-code
+  allow-list (`liveErrorOutcome`, renamed from `errorCode`).
+- `pluginCallErrorCode` keeps its plugin-visible output, including the numeric
+  passthrough (decision 2026-12-08, item P3); pinned by
+  `apps/desktop/test/plugin-runtime-error-code.test.mjs`.
+
+**Bugs found and fixed** (details in `task-pool.md`): B1a, B1b (two sites), B1c.
+Each got a failing test on the old code first.
+
+**Guard.** `scripts/check-canonical-implementations.mjs` +
+`docs/architecture/canonical-implementations.{json,md}`. Batch 1 registers one
+concept (`rpc-error-code`); the other two land with their batches.
+
+- Proof the guard catches a violation: the fixture suite
+  `scripts/check-canonical-implementations.test.mjs` (6 tests).
+- One manual violation, run in this worktree:
+
+  ```
+  $ cp apps/desktop/src/lib/project-group-errors.ts /tmp/pge.bak
+  $ printf '\nexport function probeErrorCode(error: unknown): string | undefined {\n  return (error as { data?: { errorCode?: string } })?.data?.errorCode;\n}\n' >> apps/desktop/src/lib/project-group-errors.ts
+  $ node scripts/check-canonical-implementations.mjs ; echo exitCode=$?
+  apps/desktop/src/lib/project-group-errors.ts:25: rpc-error-code: Declares a second error-code reader; extend or call the canonical one instead.
+      export function probeErrorCode(error: unknown): string | undefined {
+  apps/desktop/src/lib/project-group-errors.ts:26: rpc-error-code: Asserts an error-code shape; use the canonical reader's `unknown` parameter instead.
+      return (error as { data?: { errorCode?: string } })?.data?.errorCode;
+  apps/desktop/src/lib/project-group-errors.ts:27: rpc-error-code: Reads a declared code by hand; call rpcErrorCode or errorCodeOf from @minih-agent/shared.
+      return (error as { data?: { errorCode?: string } })?.data?.errorCode;
+
+  canonical-implementations: 3 violation(s). Use the canonical module, or record a reason in docs/architecture/canonical-implementations.json.
+  exitCode=1
+  ```
+
+  Restored from the backup immediately; the guard then reported
+  `1 concepts, no violations` and exit 0.
+- A stale table also fails: `--write` is what regenerates the md, and the check
+  compares it byte for byte.
+- The scan reads `git ls-files -z` with the `apps`/`packages` pathspecs and a 64 MiB
+  buffer, so untracked directories cannot overflow it (the `ENOBUFS` failure mode
+  of `check-architecture.mjs`); `S2` in the task pool tracks that other script.
+
+**AGENTS budget.** Combined policy bytes 34,046 → 34,074.
+
+- §7's stale hotspot list (which named files no longer at their ceiling) is
+  replaced by a pointer to `docs/architecture/allowlist.json`; §2 gains the
+  canonical-table pointer; `apps/desktop/src/AGENTS.md` gains one line next to
+  its primitive catalog.
+- Net effect is +28 bytes, so the ratchet is set at the post-batch value (34,074)
+  and the ≤32 KiB target stays open as item 5's sub-item. The check now fails any
+  growth above the committed constant, proven by appending a line to `AGENTS.md`
+  (34,072 → failure naming 34,072 bytes against the 34,074 cap is the passing
+  direction; the probe run reported `34072 bytes ... above the 34026-byte ratchet`
+  before the constant was raised to the final value).
+- `check-agent-policy-sync.mjs` no longer requires the stale hotspot anchor; it
+  requires `docs/architecture/allowlist.json` instead.
+
+**Checks run.**
+
+| Check | Result |
+| --- | --- |
+| `pnpm --filter @minih-agent/shared build` | pass |
+| `vitest run src/rpc-error.test.ts` (shared) | 25 passed |
+| `node --test test/task-changes-transient-host.test.mjs` | 5 passed (3 failed before the fix) |
+| `node --test test/session-messaging-tool-error-code.test.mjs` | 4 passed (1 failed before) |
+| `node --test test/mcp-control-error-code.test.mjs` | 4 passed (1 failed before) |
+| `node --test test/learned-memory-renderer-conflict.test.mjs` | 3 passed (2 failed before) |
+| `node --test test/plugin-runtime-error-code.test.mjs` | 7 passed |
+| `node --test test/live-voice-outcome.test.mjs` | 4 passed |
+| `node --test test/learned-memory-{manager,curation}.test.mjs test/project-memory-limit.test.mjs` | 14 passed |
+| `node --test test/mcp-control.test.mjs` | 13 passed |
+| `node --test scripts/check-canonical-implementations.test.mjs` | 6 passed |
+| `node scripts/check-canonical-implementations.mjs` | exit 0 |
+| `node scripts/check-architecture.mjs` | pass |
+| `pnpm check:agent-policy` | pass |
+| `tsc -p tsconfig.json --noEmit` (desktop) | pass |
+| `tsc -p tsconfig.json` (shared, agent-host, racp, agent-runtime, host-runtime, plugin-sdk, voice-runtime, agent-host-cli) | pass |
+| `pnpm lint` | pass (`biome lint` clean on 431 files, style tokens OK, canonical guard exit 0) |
+| `pnpm --filter @minih-agent/desktop typecheck` | pass |
+| `node --test test/*.test.mjs` (apps/desktop, after `electron-vite build`) | 5754 tests, 5749 pass, 0 fail, 5 skipped |
+| `vitest run` (shared, racp, agent-runtime, host-runtime, agent-host, plugin-sdk, voice-runtime, i18n, remote-web, remote-gateway, agent-host-cli) | 2050 / 207 / 1922 / 238 / 103 / 466 / 52 / 33 / 1093 / 243 / 82 pass, 0 fail, 1 skipped |
+
+Two existing source-contract tests asserted the old inline code and were updated
+to assert the canonical call, not to relax the assertion:
+`test/session-project-move.test.mjs` (`rpcErrorCode(error) === ErrorCodes.CONFLICT`)
+and `test/project-delete.test.mjs` (`errorCodeOf(error) === ErrorCodes.CONFLICT`).
+`test/learned-memory-manager.test.mjs` and `test/project-memory-limit.test.mjs`
+lost the two local-wrapper assertions; the same facts are covered by
+`test/learned-memory-renderer-conflict.test.mjs` and the canonical reader's own
+table.
+
+The `apps/desktop` suite needs a built renderer (`pnpm --filter @minih-agent/desktop
+build`), because several tests load `out/renderer/index.html`. Without it, six
+tests fail with `ENOENT` — an environment prerequisite, not a regression.
+
+**Not run, and why.** No Rust changed, so no cargo gate. No E2E: nothing in this
+batch changes a user path beyond the three bug fixes, each of which is pinned by a
+node test, and every desktop test that exercises those paths was run.
+
+## Batch 2 — the learned-memory daily budget (2026-12-08)
+
+**Concept before → after.** "What a stored daily token budget spends" had five
+decisions. The renderer clamped a positive value below 5,000 UP to 5,000 and
+treated a missing value as the default; each of the four main-process jobs
+(`memory-extraction`, `memory-curation`, `conversation-summary`,
+`task-experience`) used `Math.min(Math.floor(budget), 10_000_000)` with the raw
+value, and `EXTRACTION_DEFAULT_DAILY_BUDGET` (declared in the extraction service
+and imported by the other three) was the only shared piece. After:
+`packages/shared/src/learned-memory-budget.ts` holds the three bounds,
+`learnedMemoryDailyTokenBudget`, and the accounting day
+(`learnedMemoryBudgetDay`); all five places call it.
+
+**Why the shared module and not a renderer export:** `AppSettings.learnedMemory`
+belongs to `packages/shared`, so the rule about that stored value belongs beside
+it. A renderer module cannot be imported by `electron/main`, and the jobs were
+the ones disagreeing.
+
+**Ordering decision (recorded because it was a choice):** `splitModelKey` ×3
+stayed in batch 2's surface but was folded into batch 3's `parseModelKey`
+instead of getting its own helper, so the model-key concept lands once.
+
+**Bugs fixed.** B2 (below). Its failing test was written first.
+
+**Guard.** The `learned-memory-budget` concept in the registry: a hand-rolled
+`Math.min(Math.floor(budget), 10_000_000)`, a re-declared
+`DEFAULT|MIN|MAX_DAILY_TOKEN_BUDGET`, a second `localDayOf`, or a local
+`padStart(2, "0")` calendar-day formatter fails `pnpm lint`. Allow: the canonical
+module and its test, plus `src/lib/learned-memory-extraction.ts` (the renderer's
+own names for the shared functions, which delegate).
+
+- Manual violation, run in this worktree:
+
+  ```
+  $ printf '\nfunction localDayOf(date: Date): string {\n  const pad = (value: number) => String(value).padStart(2, "0");\n  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;\n}\n' >> apps/desktop/electron/main/memory/task-experience-service.ts
+  $ node scripts/check-canonical-implementations.mjs ; echo exitCode=$?
+  apps/desktop/electron/main/memory/task-experience-service.ts:316: learned-memory-budget: Declares a second accounting-day formatter; use learnedMemoryBudgetDay.
+      function localDayOf(date: Date): string {
+  apps/desktop/electron/main/memory/task-experience-service.ts:317: learned-memory-budget: Re-implements the zero-padded calendar day; use learnedMemoryBudgetDay.
+      const pad = (value: number) => String(value).padStart(2, "0");
+
+  canonical-implementations: 2 violation(s). Use the canonical module, or record a reason in docs/architecture/canonical-implementations.json.
+  exitCode=1
+  ```
+
+  Restored from a backup; the guard then reported `2 concepts, no violations`.
+
+**Baseline tests before touching a hotspot.** `task-experience-service.ts` had no
+test of its own; `test/task-experience-extraction.test.mjs` exercises it through
+six behaviours (one archive extracted once, the off switch, a restart, the
+three-attempt cap, no usable lesson, quit). That suite was run green before the
+budget change and after it.
+
+**Deleted.** `EXTRACTION_DEFAULT_DAILY_BUDGET` and its four importers; the four
+`localDayOf` copies.
+
+**Visible changes.** A stored budget in (0, 5,000) — reachable through a config
+sync, an older build, or a hand edit, because the Settings field refuses it —
+now reads 5,000 in Settings instead of 200,000, and the jobs spend up to 5,000
+instead of the stored value. This is item B2's fix, and the ADR records it as an
+Impact entry.
+
+**Checks run.**
+
+| Check | Result |
+| --- | --- |
+| `pnpm --filter @minih-agent/shared build` | pass |
+| `vitest run src/learned-memory-budget.test.ts` (shared) | 6 passed |
+| `vitest run` (shared, whole package) | 2062 passed |
+| `node --test test/learned-memory-budget.test.mjs` | 7 passed (1 failed before the fix) |
+| `node --test test/{memory-extraction-service,task-experience-extraction,memory-curation-service,conversation-summary-service,learned-memory-settings}.test.mjs` | 73 passed |
+| `node --test test/*.test.mjs` (apps/desktop) | 5761 tests, 5756 pass, 0 fail, 5 skipped |
+| `node --test scripts/check-canonical-implementations.test.mjs` | 6 passed |
+| `node scripts/check-canonical-implementations.mjs` | exit 0 |
+| `pnpm lint` | pass |
+| `pnpm --filter @minih-agent/desktop typecheck` | pass |
+| `node scripts/check-architecture.mjs` | pass (8 new TS/TSX files checked) |
+| `pnpm check:agent-policy` | pass (bytes unchanged) |
+
+One existing expectation changed because the fix is the point:
+`test/learned-memory-settings.test.mjs` asserted that a stored `1` reads as
+200,000; it now asserts 5,000, with the reason in a comment.
+
+**Not run, and why.** No Rust. No E2E: the changed surface is a number clamp and
+a day key, exercised end to end by the four service suites and the Settings test.
+
+## Batch 3 — the model key (2026-12-08)
+
+**Concept before → after.** "The `providerId/modelId` key" was formatted in 14
+places and parsed in 11, each with its own rule about the separator. Three
+`splitModelKey` copies in the memory services were byte-identical; two more
+parsers (`parsePluginModelKey` in main, `modelKey` in remote-web) and
+`subagentModelKey` in shared were the same rule under different names. After:
+`formatModelKey` and `parseModelKey` in `packages/shared/src/model-key.ts`, one
+rule — split at the first `/`, both parts non-empty, no trimming.
+
+**Ordering note (recorded in batch 2's entry too):** `splitModelKey` was folded
+here rather than into a batch-2 helper, so the concept lands once.
+
+**Landed.**
+
+- `packages/shared/src/model-key.ts` + `model-key.test.ts` (5 tests: round trip,
+  a model id containing `/`, the rejected shapes, no trimming, format does not
+  validate).
+- Format sites migrated: `runtime/host.ts`, `runtime/sidecar.ts`,
+  `plugin-completion-service.ts`, `plugin-prompt-enhancement-migration.ts`,
+  `follow-up-suggestion-service.ts`, `plugin-agent-complete.ts`,
+  `ipc/session-ipc.ts`, `completion-models.ts`,
+  `src/features/chat/composer/hooks/useComposerTransforms.ts`,
+  `settings/SubagentEditorSheet.tsx` (two),
+  `services/session-create-target.ts` (an error message that printed the key),
+  `packages/agent-runtime/src/runtime.ts` (two error messages),
+  `packages/agent-runtime/src/compaction-model.ts`,
+  `packages/shared/src/subagent-definition.ts`, and
+  `apps/remote-web/src/lib/model-choice.ts`.
+- Parse sites migrated: the memory services ×3, `plugin-agent-complete.ts`,
+  `completion-models.ts`, `runtime/sidecar.ts`, `services/session-create-target.ts`,
+  `packages/shared/src/subagent-definition.ts` (manifest validation, error text
+  kept), `settings/subagent-models.ts` (called with `pin.trim()`, `providerPart`
+  naming kept), and `packages/agent-runtime/src/runtime.ts` (both override
+  checks; only the provider part is read there, so an empty model id never
+  matched before either).
+- Deleted: `parsePluginModelKey`, `splitModelKey` ×3 (+ `MODEL_KEY_SEPARATOR`
+  ×3), shared `subagentModelKey`, remote-web `modelKey` and its three callers'
+  imports, local `modelKey` wrapper.
+- Provider-alias normalization: `providerAlias` in
+  `packages/agent-runtime/src/subagent-definitions.ts` was private; it is now
+  exported and `runtime.ts` uses it instead of four inline copies of the same
+  expression. Semantics are identical (same package, same expression), and a
+  test pins the alias rule. `findSubagentProviderSource` is untouched.
+
+**Bug B3 — an empty model id could reach an embeddings provider.** `plugin-embeddings.ts`
+validated its key with `includes("/")` (upstream, line 70) and then took
+everything after the first `/` (line 206), so `/bge-m3` sent an empty
+`providerId` upstream and `router/` sent an empty `model` to the provider. Both
+now fail `parseModelKey` with the documented `INVALID_ARGUMENT`. The fix was
+first written as a failing test: with the old validator restored, the two new
+cases fail.
+
+**Different concepts, deliberately untouched** (recorded, not model keys):
+`model-config-import.ts:894`, `plugin-view-host.ts:386`,
+`remote-web settings-view.ts:143`, `vendor-live-models.ts:287`,
+`work-panel-tabs.ts:245`, `html-page.ts:33`, `host-runtime session-media.ts:85`.
+
+**Guard.** The `model-key` concept: a hand-built
+`${providerId}/${modelId}` and a `…modelKey….indexOf|split("/")` fail
+`pnpm lint`. Allow: the canonical module and its test, the plugin-sdk doc
+comment (that package cannot import desktop code, and it builds nothing), and
+`**/*.test.*` fixtures.
+
+- Manual violation, run in this worktree:
+
+  ```
+  $ printf '\nexport function probeModelKey(providerId: string, modelId: string): string {\n  return `${providerId}/${modelId}`;\n}\n' >> apps/desktop/electron/main/services/session-create-target.ts
+  $ node scripts/check-canonical-implementations.mjs ; echo exitCode=$?
+  apps/desktop/electron/main/services/session-create-target.ts:273: model-key: Builds a model key by hand; call formatModelKey.
+      return `${providerId}/${modelId}`;
+
+  canonical-implementations: 1 violation(s). Use the canonical module, or record a reason in docs/architecture/canonical-implementations.json.
+  exitCode=1
+  ```
+
+  Restored; the guard then reported `3 concepts, no violations`.
+
+- **Residual risk, recorded:** the parse pattern only catches a `/` split
+  reached through an identifier containing `modelKey`. A generic
+  `key.indexOf("/")` in a file that also splits a model key is not caught; the
+  registry's rule sentence and code review carry that case.
+
+**Visible changes.** One user-visible fix (B3: a malformed embeddings key is
+refused instead of being sent with an empty part) and no other behaviour change:
+every other migration was a mechanically equivalent rewrite, verified by the
+existing suites.
+
+**Checks run.**
+
+| Check | Result |
+| --- | --- |
+| `pnpm --filter @minih-agent/shared build` | pass |
+| `vitest run src/model-key.test.ts` (shared) | 5 passed |
+| `node --test test/plugin-embeddings.test.mjs` | 7 passed (the B3 case failed with the old validator restored) |
+| `node --test test/plugin-complete.test.mjs` | 12 passed |
+| `node --test test/*.test.mjs` (apps/desktop) | 5761 tests, 5756 pass, 0 fail, 5 skipped |
+| `vitest run` (shared, agent-runtime, host-runtime, agent-host, racp, plugin-sdk, i18n, voice-runtime, remote-web, remote-gateway, agent-host-cli) | 2072 / 1922 / 238 / 103 / 207 / 466 / 33 / 52 / 1093 / 243 / 82 pass, 0 fail, 1 skipped |
+| `tsc` (shared, agent-host, agent-runtime, host-runtime, racp, plugin-sdk, voice-runtime, plugin-devkit, remote-web, remote-gateway, agent-host-cli, desktop `--noEmit`) | pass |
+| `pnpm lint` | pass |
+| `node scripts/check-architecture.mjs` | pass (11 new TS/TSX files checked) |
+| `pnpm check:agent-policy` | pass (bytes unchanged) |
+| `node --test scripts/check-canonical-implementations.test.mjs` | 6 passed |
+
+One intermittent failure appeared and did not reproduce:
+`plugin-tcp-imap-runtime.test.mjs` ("unloading while the credential is being
+resolved cannot create a late socket") failed once in a full parallel run and
+passed four times in isolation and in the final full run. It exercises a
+socket-close race, not a model key, and the file is untouched by this batch; it
+is reported here rather than "fixed" by loosening anything.
+
+**Not run, and why.** No Rust. No E2E: the batch is a mechanical rewrite plus one
+input validation, all covered by the suites above.
+
+## Batch 1–3 review fixes (2026-12-08, fourth commit)
+
+Review verdict was CHANGES REQUESTED. The three batch commits are unamended; this
+entry records what the review found and what changed.
+
+**B1 (blocker): the docs gate failed.** `docs/scripts/check-docs.test.mjs`
+requires every ADR file to have an index row. ADR 0343 had none, because the
+`docs` package's tests were never run. Fixed: a `0343` row in
+`docs/adr/README.md`, and `pnpm -r test` now includes the docs package.
+
+**B2 (blocker): P3 was violated, and the characterization test was written from
+the new code, not the old.** On `origin/main`, `pluginCallErrorCode` returned the
+raw value:
+
+- `{ code: -32000 }` → the **number** `-32000`; my version returned the string
+  `"-32000"`, so `postMessage` carried a different type to plugins.
+- `{ data: { errorCode: "" }, errorCode: "", code: "INVALID_PARAMS" }` → `""`; my
+  version returned `"INVALID_PARAMS"`.
+
+Fixed: the function is restored to the origin/main body (nullish chain on raw
+values, return type `unknown`). The test is now derived from the old code: it
+carries `legacyPluginCallErrorCode` (the origin/main body, verbatim) and asserts
+`Object.is` equality on 12 shapes plus 2 direct assertions (14 tests). Proof the
+comparison bites: putting the batch-1 implementation back fails 6 of the 14.
+ADR 0343 item P3's claim was corrected and the mistake recorded in the entry.
+
+**B3 (blocker): an unrecorded change on a frozen surface.** `packages/racp/src/jsonrpc.ts`
+(`errorObjectFrom`) had started preferring `data.errorCode` and skipping empty
+strings; `client.ts` (`toRacpError`) and `operations.ts` (the pairing catch) had
+started reading `data.errorCode` too. RACP wire codes are frozen, so all three
+are restored to their origin/main bodies verbatim (comments added only) — the
+option that leaves every producer's output identical rather than the option of
+pinning a changed one. `packages/racp/src/wire-error-code.test.ts` (7 tests) pins
+the wire code for the real producer shapes: a Host failure whose nested code
+differs from its flat code, `rpcErrorFromWire(rpcErrorToWire(x))`, a plain
+`Error` with a string `code`, `ENOENT`, an empty declared code, a numeric slot,
+and a `RacpError`. Proof: re-applying `errorCodeOf` fails 2 of the 7 with
+`expected 'SOMETHING_ELSE' to be 'HOST_UNAVAILABLE'` and
+`expected 'INVALID_PARAMS' to be ''`. The three files carry a reasoned allow entry
+in the canonical registry.
+
+**B4 (also required): empty-string audit, and one real tightening.** Measuring
+every old/new reader pair on nine empty-string shapes showed the empty nested code
+was being treated as a code, which let it shadow a real flat one. `rpcErrorCode`
+now counts only a **non-empty** string on either layer; `errorCodeOf` already did.
+`rpc-error.test.ts` gained two rows for the case (29 tests). Every migrated call
+site's empty-string difference is listed in ADR 0343's Impact table with the
+reader shape and the consequence; the two authorized fallback changes
+(`session-messaging-tools` → `FAILED`, `mcp-control` → `INTERNAL`) and B1a's are
+the only ones that alter a reported value, and `plugin-credential-slots`'s
+`hostErrorCode` has no difference at all.
+
+**B5 (also required): the AGENTS bytes went up.** The combined total was 34,074,
+28 above the pre-batch 34,046, though the brief required a net decrease. The two
+added pointers are now one sentence each; the total is **34,025**, below the
+pre-batch value, and `AGENTS_BYTE_BUDGET` is lowered to 34,025. Proof the ratchet
+still bites: appending one line reports `34032 bytes, above the 34025-byte
+ratchet`.
+
+**Follow-ups recorded, not implemented** (task-pool "G0 hardening"): allow entries
+are whole-file globs, so a new copy inside an allowed file passes — plan is
+symbol- or line-scoped allows and a narrower `as { … errorCode` pattern; and the
+renderer's `DEFAULT/MIN/MAX_DAILY_TOKEN_BUDGET` aliases fail the deletion test.
+
+**Gates run after the fixes.**
+
+| Gate | Result |
+| --- | --- |
+| `pnpm --config.verify-deps-before-run=false build:js` | pass (includes the docs site build) |
+| `pnpm … --filter @minih-agent/desktop typecheck` | pass |
+| `pnpm … --filter @minih-agent/desktop build` | pass (renderer bundle, 6.0s) |
+| `pnpm … lint` | pass (biome 431 files, style tokens, canonical guard 3 concepts / 0 violations) |
+| `node scripts/check-architecture.mjs` | pass |
+| `pnpm … check:agent-policy` | pass (34,025 bytes, ratchet 34,025) |
+| `pnpm … -r --no-bail --if-present test` | 1 failure: `packages/racp/src/hostlink-devices.test.ts` "queues a revocation made while the link is down and re-offers it on the next link" — the baseline-flaky one the reviewer named. Isolated reruns: failed 1 in 4, then 3 in 3 passed; one more full-suite run of `packages/racp` passed 214/214. Reverting `client.ts` to its origin/main body does not change the result (3/3 passed in that state), and the test's file is untouched by this branch. Every other package passed, including `docs` (13 tests) and `apps/desktop` (5768 tests, 5763 passed, 5 skipped, 0 failed). |
+| `node --test apps/desktop/test/plugin-runtime-error-code.test.mjs` | 14 passed; with the batch-1 body restored, 6 fail |
+| `vitest run src/wire-error-code.test.ts` (racp) | 7 passed; with `errorCodeOf` restored, 2 fail |
+| `vitest run src/rpc-error.test.ts` (shared) | 29 passed |
+
+### Blank-code wire edge case (2026-12-08, fifth commit)
+
+Re-review verified blockers 1–3 and items 4–5, and found one gap: the empty-string
+tightening in `rpcErrorCode` changes `rpcErrorToWire` output for one shape, while
+ADR 0343 still said the wire shape was untouched.
+
+- Measurement, both versions run side by side on
+  `Object.assign(new Error("m"), { data: { errorCode: "" }, errorCode: "X" })`:
+  before → `{"code":-32000,"message":"m","data":{"errorCode":""}}`,
+  after → `{"code":-32000,"message":"m","data":{"errorCode":"X"}}`.
+  `rpcErrorFromWire` on the same wire value: before → no `errorCode`; after →
+  `errorCode: "X"`, with `data` copied as the peer sent it.
+- Every other shape (blank flat only, blank nested only, a normal host error, a
+  flat-only code, scalar data) is byte-identical.
+- No producer in this repository emits a blank `errorCode`, so the tightening
+  stays; it is now pinned instead of implied.
+- `packages/shared/src/rpc-error.test.ts` gained 3 tests (32 total): the `toWire`
+  row, the `fromWire` row, and a row asserting the other five shapes are unchanged
+  by the tightening.
+- ADR 0343's "Not changed" sentence was corrected and the edge case recorded with
+  the before/after wire text.
+
+**Gates.** `vitest run src/rpc-error.test.ts` → 32 passed; `docs` package tests →
+13 passed; `pnpm lint` → pass (canonical guard 3 concepts / 0 violations).

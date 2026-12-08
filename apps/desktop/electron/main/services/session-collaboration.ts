@@ -6,9 +6,15 @@ import type {
   SessionCollaborationMessage,
   SessionCollaborationSummary,
 } from "@minih-agent/shared";
-import { decodeMandate, encodeMandate, type SubagentDefinition } from "@minih-agent/shared";
+import {
+  decodeMandate,
+  encodeMandate,
+  errorCodeOf,
+  parseModelKey,
+  type SubagentDefinition,
+} from "@minih-agent/shared";
 import { DESKTOP_PRINCIPAL, type AgentHostBridge } from "../agent-host-bridge";
-import { listReadyPluginModels, parsePluginModelKey } from "../plugin-agent-complete";
+import { listReadyPluginModels } from "../plugin-agent-complete";
 import type { McpControlInvokeInput } from "../mcp-control";
 import { resolveSessionCreateTarget } from "./session-create-target";
 
@@ -89,12 +95,6 @@ function messageKind(value: unknown): "task" | "message" {
   return value;
 }
 
-function errorCode(error: unknown): string | undefined {
-  if (!error || typeof error !== "object") return undefined;
-  const value = error as { code?: string; errorCode?: string; data?: { errorCode?: string } };
-  return value.data?.errorCode ?? value.errorCode ?? value.code;
-}
-
 function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
   if (typeof error === "string") return error;
@@ -117,7 +117,7 @@ function errorMessage(error: unknown): string {
 const TRANSIENT_DELIVERY_FAILURES = new Set(["HOST_UNAVAILABLE"]);
 
 function isTransientDeliveryFailure(error: unknown): boolean {
-  const code = errorCode(error);
+  const code = errorCodeOf(error);
   return code !== undefined && TRANSIENT_DELIVERY_FAILURES.has(code);
 }
 
@@ -289,11 +289,11 @@ export function createSessionCollaborationService(deps: SessionCollaborationDepe
         // condition. A full callback inbox is likewise deferred until a later
         // queue/turn change: it must not turn a completed task into a failure.
         const deferredCompletion =
-          message.kind === "completion" && errorCode(error) === "AGENT_BUSY";
+          message.kind === "completion" && errorCodeOf(error) === "AGENT_BUSY";
         if (deps.getHost() === host && !deferredCompletion && !isTransientDeliveryFailure(error)) {
           // The host persists free text, so the code is embedded to keep the
           // stored failure machine-readable and bounded.
-          const persisted = `${errorCode(error) ?? "FAILED"}: ${errorMessage(error)}`;
+          const persisted = `${errorCodeOf(error) ?? "FAILED"}: ${errorMessage(error)}`;
           await host.call("session.collaboration.fail", {
             messageId: message.id,
             error: persisted.slice(0, 2000),
@@ -457,7 +457,7 @@ export function createSessionCollaborationService(deps: SessionCollaborationDepe
             if (requested && !chosen.availableForSubagents && !chosen.isDefault) {
               fail("PERMISSION_DENIED", `Model "${requested}" is not enabled for AI delegation. Turn on "Available for AI delegation" for it in model settings, or omit modelKey to inherit.`);
             }
-            model = parsePluginModelKey(chosen.key);
+            model = parseModelKey(chosen.key);
           }
           checkCurrent(host, input.signal);
           sender(input);

@@ -6,12 +6,21 @@
  * to the documented default, only a provider this machine can actually call is
  * offered, and the usage counter is keyed by the user's own local day.
  */
-import { type AppSettings, isConversationModel, type ProviderPublic } from "@minih-agent/shared";
+import {
+  DEFAULT_LEARNED_MEMORY_DAILY_TOKEN_BUDGET,
+  isConversationModel,
+  learnedMemoryBudgetDay,
+  learnedMemoryDailyTokenBudget,
+  MAX_LEARNED_MEMORY_DAILY_TOKEN_BUDGET,
+  MIN_LEARNED_MEMORY_DAILY_TOKEN_BUDGET,
+  type AppSettings,
+  type ProviderPublic,
+} from "@minih-agent/shared";
 
-/** Default ceiling; matches the extraction service's own default. */
-export const DEFAULT_DAILY_TOKEN_BUDGET = 200_000;
-export const MIN_DAILY_TOKEN_BUDGET = 5_000;
-export const MAX_DAILY_TOKEN_BUDGET = 10_000_000;
+/** The bounds the Settings field enforces; the clamp itself is shared. */
+export const DEFAULT_DAILY_TOKEN_BUDGET = DEFAULT_LEARNED_MEMORY_DAILY_TOKEN_BUDGET;
+export const MIN_DAILY_TOKEN_BUDGET = MIN_LEARNED_MEMORY_DAILY_TOKEN_BUDGET;
+export const MAX_DAILY_TOKEN_BUDGET = MAX_LEARNED_MEMORY_DAILY_TOKEN_BUDGET;
 
 /** Whether extraction may run: on, and with a model that exists. */
 export function extractionEnabled(settings: AppSettings): boolean {
@@ -20,11 +29,14 @@ export function extractionEnabled(settings: AppSettings): boolean {
   );
 }
 
-/** The configured ceiling, or the default when the stored value is unusable. */
+/**
+ * The configured ceiling, or the default when the stored value is unusable.
+ *
+ * The clamp is `learnedMemoryDailyTokenBudget`: the same one every background
+ * job reads, so the number shown here is the number they spend.
+ */
 export function dailyTokenBudget(settings: AppSettings): number {
-  const value = Number(settings.learnedMemory?.dailyTokenBudget);
-  if (!Number.isFinite(value) || value < MIN_DAILY_TOKEN_BUDGET) return DEFAULT_DAILY_TOKEN_BUDGET;
-  return Math.min(Math.floor(value), MAX_DAILY_TOKEN_BUDGET);
+  return learnedMemoryDailyTokenBudget(settings.learnedMemory);
 }
 
 /**
@@ -55,8 +67,7 @@ export function extractionModelOptions(
 
 /** Today's local calendar day, which is what the host counter is keyed by. */
 export function localDay(date = new Date()): string {
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  return learnedMemoryBudgetDay(date);
 }
 
 /**

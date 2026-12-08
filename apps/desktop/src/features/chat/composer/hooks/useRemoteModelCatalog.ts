@@ -17,7 +17,7 @@
  *   picker is hidden and the session keeps the model it was created with.
  */
 import { useEffect, useState } from "react";
-import type { RacpModelSummary } from "@minih-agent/shared";
+import { errorCodeOf, type RacpModelSummary } from "@minih-agent/shared";
 
 import { api } from "../../../../lib/api";
 
@@ -48,7 +48,7 @@ export function useRemoteModelCatalog(sessionId: string | null | undefined): Rem
         if (live) setState({ models: result.models, loading: false, busy: false, unavailable: false });
       }).catch((error: unknown) => {
         if (!live) return;
-        const code = (error as { code?: string }).code ?? (error as { errorCode?: string }).errorCode;
+        const code = errorCodeOf(error);
         if (code === "CAPABILITY_UNAVAILABLE") {
           setState({ models: [], loading: false, busy: false, unavailable: true });
         } else if (code === "AGENT_BUSY") {

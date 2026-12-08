@@ -31,14 +31,15 @@ import {
   type AgentSessionEvent,
   type SessionMessageEntry,
 } from "@earendil-works/pi-coding-agent";
-import type {
-  AgentEvent,
-  AgentEventEnvelope,
-  SessionDetail,
-  SessionSearchPage,
-  SessionSummary,
-  ThinkingLevel,
-  UiMessage,
+import {
+  rpcErrorCode,
+  type AgentEvent,
+  type AgentEventEnvelope,
+  type SessionDetail,
+  type SessionSearchPage,
+  type SessionSummary,
+  type ThinkingLevel,
+  type UiMessage,
 } from "@minih-agent/shared";
 import {
   NativePiSessionLease,
@@ -758,7 +759,7 @@ export class NativePiSessionService {
     try {
       return this.forkInternal(input);
     } catch (error) {
-      const code = (error as { errorCode?: string })?.errorCode;
+      const code = rpcErrorCode(error);
       if (code && NATIVE_FORK_ERROR_CODES.has(code)) throw error;
       // Keep the original (path-bearing) failure for local logs only.
       console.error("[native-pi] fork failed:", error);

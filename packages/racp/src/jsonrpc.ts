@@ -97,6 +97,10 @@ export function errorObjectFrom(error: unknown, traceId: string): JsonRpcErrorOb
     return { code: numericCodeFor(error.code), message: error.message, data: error.toRemoteError(traceId) };
   }
   const candidate = error as { errorCode?: unknown; code?: unknown; message?: unknown; retriable?: unknown } | null;
+  // The RACP wire vocabulary is frozen: a string `errorCode`, then a string
+  // `code`, else INTERNAL. `errorCodeOf` is not used here because it would let a
+  // nested `data.errorCode` win, which changes the code a peer receives (ADR
+  // 0343, item P3 family: a frozen external shape outranks a code tidy-up).
   const code =
     typeof candidate?.errorCode === "string"
       ? candidate.errorCode

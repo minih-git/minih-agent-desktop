@@ -20,6 +20,7 @@
  */
 import {
   ErrorCodes,
+  rpcErrorCode,
   type RemoteHostBootstrapRequest,
   type RemoteHostSshMetadata,
 } from "@minih-agent/shared";
@@ -421,7 +422,7 @@ export function createSshBootstrap(deps: SshBootstrapDeps): SshBootstrap {
         log("error", "ssh bootstrap failed", {
           host: target.host,
           message: err.message,
-          errorCode: (error as { errorCode?: string }).errorCode,
+          errorCode: rpcErrorCode(error),
           step: (error as { step?: string }).step,
           stderr: String((error as { stderr?: string }).stderr ?? "").slice(-500),
         });

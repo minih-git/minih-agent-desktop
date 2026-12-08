@@ -16,7 +16,14 @@
  */
 
 import { completeOneShot as completeOneShotImpl, type RuntimeProviderConfig } from "@minih-agent/agent-runtime";
-import type { AppSettings, LearnedMemoryCurationInput } from "@minih-agent/shared";
+import {
+  errorCodeOf,
+  learnedMemoryBudgetDay,
+  learnedMemoryDailyTokenBudget,
+  parseModelKey,
+  type AppSettings,
+  type LearnedMemoryCurationInput,
+} from "@minih-agent/shared";
 import type { Context } from "@earendil-works/pi-ai";
 import type { Logger } from "../logger";
 import type { RuntimeModelResolver } from "../runtime/model-resolution";
@@ -26,7 +33,7 @@ import {
   parseCurationAnswer,
   type CurationPromptNote,
 } from "./memory-curation-prompt";
-import { EXTRACTION_DEFAULT_DAILY_BUDGET, extractionRetryDelay } from "./memory-extraction-service";
+import { extractionRetryDelay } from "./memory-extraction-service";
 
 /** How long the whole app must be idle before a pass starts. */
 export const CURATION_IDLE_DEBOUNCE_MS = 10 * 60 * 1000;
@@ -95,22 +102,6 @@ export type MemoryCurationService = {
   pending: () => boolean;
 };
 
-const MODEL_KEY_SEPARATOR = "/";
-
-function splitModelKey(modelKey: string): { providerId: string; modelId: string } | null {
-  const separator = modelKey.indexOf(MODEL_KEY_SEPARATOR);
-  if (separator <= 0 || separator === modelKey.length - 1) return null;
-  return {
-    providerId: modelKey.slice(0, separator),
-    modelId: modelKey.slice(separator + 1),
-  };
-}
-
-function localDayOf(date: Date): string {
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-}
-
 /**
  * The scope as the curation RPCs address it. A project scope is named by its
  * key (a group id or a canonical path); the user scope has none.
@@ -124,7 +115,7 @@ function scopeParams(scope: CurationScope): Record<string, unknown> {
 
 export function createMemoryCurationService(deps: MemoryCurationDeps): MemoryCurationService {
   const now = deps.now ?? (() => Date.now());
-  const localDay = deps.localDay ?? (() => localDayOf(new Date(now())));
+  const localDay = deps.localDay ?? (() => learnedMemoryBudgetDay(new Date(now())));
   let timer: ReturnType<typeof setTimeout> | null = null;
   let running = false;
   let disposed = false;
@@ -143,14 +134,10 @@ export function createMemoryCurationService(deps: MemoryCurationDeps): MemoryCur
     const modelKey = String(learned?.model ?? "").trim();
     if (learned?.curate !== true) return { ok: false, outcome: "disabled" };
     if (!modelKey) return { ok: false, outcome: "no-model" };
-    const budget = Number(learned?.dailyTokenBudget);
     return {
       ok: true,
       modelKey,
-      dailyBudget:
-        Number.isFinite(budget) && budget > 0
-          ? Math.min(Math.floor(budget), 10_000_000)
-          : EXTRACTION_DEFAULT_DAILY_BUDGET,
+      dailyBudget: learnedMemoryDailyTokenBudget(learned),
     };
   };
 
@@ -164,7 +151,7 @@ export function createMemoryCurationService(deps: MemoryCurationDeps): MemoryCur
     settings: AppSettings,
     modelKey: string,
   ): Promise<RuntimeProviderConfig | null> {
-    const parts = splitModelKey(modelKey);
+    const parts = parseModelKey(modelKey);
     if (!parts) return null;
     const model = await deps.resolveRuntimeModel(
       {},
@@ -280,10 +267,7 @@ export function createMemoryCurationService(deps: MemoryCurationDeps): MemoryCur
         text = completion.text;
         usageTokens = Number(completion.usage?.totalTokens ?? 0);
       } catch (error) {
-        const code =
-          (error as { errorCode?: string })?.errorCode ??
-          (error as { data?: { errorCode?: string } })?.data?.errorCode ??
-          "MODEL_CALL_FAILED";
+        const code = errorCodeOf(error) ?? "MODEL_CALL_FAILED";
         const failed = (await host.call("memory.curation.fail", {
           ...scopeParams(target),
           owner: CURATION_LEASE_OWNER,

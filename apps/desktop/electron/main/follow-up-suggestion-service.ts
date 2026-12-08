@@ -11,7 +11,7 @@
  */
 
 import { completeOneShot as completeOneShotImpl, type RuntimeProviderConfig } from "@minih-agent/agent-runtime";
-import type { AppSettings } from "@minih-agent/shared";
+import { formatModelKey, type AppSettings } from "@minih-agent/shared";
 import type { Context } from "@earendil-works/pi-ai";
 import { OAUTH_AUTH_KIND, type VendorOAuth } from "./oauth";
 import type { Logger } from "./logger";
@@ -112,7 +112,7 @@ async function composeFollowUpSuggestion(
         ? { providerId: stored.providerId, modelId: stored.modelId }
         : null;
     const sessionModelKey = storedIdentity
-      ? `${storedIdentity.providerId}/${storedIdentity.modelId}`
+      ? formatModelKey(storedIdentity)
       : null;
 
     // A listed model set doubles as the "is a provider ready" check: an

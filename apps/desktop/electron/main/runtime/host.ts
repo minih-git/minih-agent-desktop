@@ -1,6 +1,8 @@
 import {
   ErrorCodes,
   IPC,
+  errorCodeOf,
+  formatModelKey,
   type AgentEventEnvelope,
   type PlanExecutionFinishStatus,
   type Risk,
@@ -211,9 +213,7 @@ export function createHostRuntime({
               executionId: q.executionId,
               ok: false,
               errorCode:
-                (e as { code?: string; errorCode?: string })?.code === "TOOL_ABORTED"
-                  ? "TOOL_ABORTED"
-                  : (e as { errorCode?: string })?.errorCode ?? "TOOL_FAILED",
+                errorCodeOf(e) === "TOOL_ABORTED" ? "TOOL_ABORTED" : errorCodeOf(e) ?? "TOOL_FAILED",
               content: { error: e instanceof Error ? e.message : String(e) },
             };
           }
@@ -262,7 +262,7 @@ export function createHostRuntime({
                   sessionMode = session.mode;
                 }
                 if (session?.providerId && session?.modelId) {
-                  modelKey = `${session.providerId}/${session.modelId}`;
+                  modelKey = formatModelKey({ providerId: session.providerId, modelId: session.modelId });
                 }
                 thinkingLevel = session?.thinkingLevel;
               } catch {

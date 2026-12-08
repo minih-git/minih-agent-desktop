@@ -1,6 +1,7 @@
 import type { AgentHost } from "@minih-agent/agent-host";
 import type { HostRpc } from "@minih-agent/host-runtime";
 import type { HostNotifier } from "@minih-agent/racp";
+import { errorCodeOf } from "@minih-agent/shared";
 import type {
   AppSettings,
   RemoteGatewayAccountComputers,
@@ -176,7 +177,7 @@ export function getActiveGatewayLink(): GatewayLinkBootstrap | null {
 }
 
 function failure(error: unknown, code: string): { code: string; message: string } {
-  const reported = (error as { errorCode?: string } | null)?.errorCode;
+  const reported = errorCodeOf(error);
   return { code: reported ?? code, message: error instanceof Error ? error.message : String(error) };
 }
 

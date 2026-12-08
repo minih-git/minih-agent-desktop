@@ -992,16 +992,21 @@ function apiError(code: string, message: string): PluginApiError {
 }
 
 /**
- * Error code one host API call answers with. Host services classify their own
- * failures as `errorCode` (agent-runtime, host-core) while this runtime's own
- * refusals carry `code`; the broker forwards whichever is present so a plugin
- * can branch on the same documented code the app uses instead of reading every
- * service failure as a generic one. Every other host boundary reads the same
- * precedence — `data.errorCode`, then `errorCode`, then `code`.
+ * Error code one host API call answers with: `data.errorCode`, then `errorCode`,
+ * then `code`, then `PLUGIN_API_FAILED`.
+ *
+ * This is deliberately NOT the canonical reader. The value crosses the plugin
+ * boundary, and the Plugin SDK contract is backward-compatible by default
+ * (decision 2026-12-08, ADR 0343 item P3): a plugin may already branch on the
+ * raw value it receives, so a numeric slot stays a number and an empty declared
+ * code stays the empty string. `test/plugin-runtime-error-code.test.mjs` pins
+ * this against the pre-canonical implementation, case by case.
+ *
+ * Exported because it is the plugin-visible contract.
  */
-function pluginCallErrorCode(error: unknown): string {
+export function pluginCallErrorCode(error: unknown): unknown {
   const candidate = error as
-    | { code?: string; errorCode?: string; data?: { errorCode?: string } }
+    | { code?: unknown; errorCode?: unknown; data?: { errorCode?: unknown } }
     | null
     | undefined;
   return (

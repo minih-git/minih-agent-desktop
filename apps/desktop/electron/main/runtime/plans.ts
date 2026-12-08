@@ -1,4 +1,4 @@
-import { ErrorCodes, IPC, type AgentEventEnvelope, type AppNotification, type PlanExecution, type PlanExecutionFinishStatus, type UiMessage } from "@minih-agent/shared";
+import { ErrorCodes, IPC, rpcErrorCode, type AgentEventEnvelope, type AppNotification, type PlanExecution, type PlanExecutionFinishStatus, type UiMessage } from "@minih-agent/shared";
 import { executionFromResponse, executionListFromResponse, planExecutionFromUnknown } from "@minih-agent/host-runtime";
 import type { RuntimeState } from "./context";
 import type {
@@ -484,8 +484,7 @@ async function dispatchApprovedPlan(rawExecution: unknown): Promise<void> {
       data: { executionId: execution.id, turnId },
     });
   } catch (error: any) {
-    const errorCode =
-      error?.data?.errorCode || error?.errorCode || ErrorCodes.PLAN_EXECUTION_INTERRUPTED;
+    const errorCode = rpcErrorCode(error) || ErrorCodes.PLAN_EXECUTION_INTERRUPTED;
     // The identity captured before the awaits is the one this turn owns; the
     // finalizer refuses it when the session has moved on.
     if (turnId) {

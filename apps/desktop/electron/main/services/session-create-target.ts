@@ -23,10 +23,11 @@
  * priority chain is testable without Electron.
  */
 import {
+  formatModelKey,
   imageGenerationBindings,
   isImageGenerationModel,
   modelWireIdsEqual,
-  subagentModelKey,
+  parseModelKey,
   type AppSettings,
   type SubagentDefinition,
 } from "@minih-agent/shared";
@@ -124,15 +125,13 @@ function resolveModelKey(
 ): ReadyModel | undefined {
   const exact = models.find((item) => item.key === key);
   if (exact) return exact;
-  const slash = key.indexOf("/");
-  if (slash < 1) return undefined;
-  const providerPart = key.slice(0, slash);
-  const modelId = key.slice(slash + 1);
-  if (!modelId) return undefined;
-  const provider = findSubagentProviderSource(providerPart, providers);
+  const parsed = parseModelKey(key);
+  if (!parsed) return undefined;
+  const provider = findSubagentProviderSource(parsed.providerId, providers);
   if (!provider) return undefined;
   return models.find(
-    (item) => item.providerId === provider.id && modelWireIdsEqual(item.modelId, modelId),
+    (item) =>
+      item.providerId === provider.id && modelWireIdsEqual(item.modelId, parsed.modelId),
   );
 }
 
@@ -227,7 +226,7 @@ export function resolveSessionCreateTarget(
       );
     }
   } else if (definition?.model) {
-    const pinKey = subagentModelKey(definition.model);
+    const pinKey = formatModelKey(definition.model);
     chosen = resolveModelKey(pinKey, models, providers);
     if (!chosen) {
       return refusal(
@@ -250,7 +249,7 @@ export function resolveSessionCreateTarget(
     if (!chosen) {
       return refusal(
         "MODEL_UNAVAILABLE",
-        `The configured session creation model "${binding.providerId}/${binding.modelId}" is not available. Pick another one in Settings > AI.`,
+        `The configured session creation model "${formatModelKey(binding)}" is not available. Pick another one in Settings > AI.`,
       );
     }
   }

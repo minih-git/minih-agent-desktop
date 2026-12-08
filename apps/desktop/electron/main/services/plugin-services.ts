@@ -7,6 +7,8 @@ import { realpath, stat } from "node:fs/promises";
 import {
   IPC,
   ErrorCodes,
+  parseModelKey,
+  rpcErrorCode,
   type ActivationScope,
   type AppSettings,
   type AppNotification,
@@ -23,11 +25,7 @@ import type {
   PluginNativeNotificationResult,
   PluginNotificationPermission,
 } from "@minih-agent/plugin-sdk";
-import {
-  listReadyPluginModels,
-  parsePluginModelKey,
-  pluginSessionContextFromSession,
-} from "../plugin-agent-complete";
+import { listReadyPluginModels, pluginSessionContextFromSession } from "../plugin-agent-complete";
 import type { LegacyPromptEnhancementSettings } from "../plugin-prompt-enhancement-migration";
 import {
   type RuntimeProviderConfig,
@@ -137,8 +135,7 @@ export function createPluginServices({
 }: PluginServicesDependencies) {
   // A plugin request can lose its race with host shutdown or restart.
   const isHostUnavailable = (error: unknown): boolean =>
-    (error as { errorCode?: string } | null | undefined)?.errorCode ===
-    ErrorCodes.HOST_UNAVAILABLE;
+    rpcErrorCode(error) === ErrorCodes.HOST_UNAVAILABLE;
   const pluginPanels = new PluginPanelHost(
     async (pluginId, channel, payload, context) =>
       plugins.invokePanelBridge(pluginId, channel, payload, context),
@@ -574,7 +571,7 @@ export function createPluginServices({
     // Resolving the model and making the call both happen here, in the process
     // that holds the credential; the runtime only sees the numbers back.
     resolveEmbeddingsModel: async (modelKey) => {
-      const parsed = parsePluginModelKey(modelKey);
+      const parsed = parseModelKey(modelKey);
       if (!parsed || !getHost()) return undefined;
       const settings = await getHost()!.call<any>("settings.get");
       const model = await resolveRuntimeModel({}, settings, {

@@ -1,10 +1,11 @@
 import { LiveWorkOperationLedger, type LiveWorkOperation } from "./operation-ledger.js";
 import { parseLiveWorkIntent, type LiveWorkIntent, type LiveWorkQuestionAnswer } from "./intent.js";
-import type {
-  LiveWorkCancelQueuedOperationResult,
-  LiveWorkSelectionOption,
-  LiveWorkStopOperationResult,
-  SessionSource,
+import {
+  errorCodeOf as errorCode,
+  type LiveWorkCancelQueuedOperationResult,
+  type LiveWorkSelectionOption,
+  type LiveWorkStopOperationResult,
+  type SessionSource,
 } from "@minih-agent/shared";
 
 export function liveWorkUnselectedSessionId(callId: string): string {
@@ -1076,13 +1077,6 @@ function matchesTurn(operation: LiveWorkOperation, turnId: string, idempotencyKe
 
 function voiceIdempotencyKey(callId: string, operationId: string): string {
   return `voice:${callId}:${operationId}`;
-}
-
-function errorCode(error: unknown): string | undefined {
-  if (!error || typeof error !== "object" || Array.isArray(error)) return undefined;
-  const record = error as { code?: unknown; errorCode?: unknown };
-  if (typeof record.errorCode === "string") return record.errorCode;
-  return typeof record.code === "string" ? record.code : undefined;
 }
 
 function isKnownAdmissionRejection(code: string | undefined): boolean {

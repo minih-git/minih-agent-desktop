@@ -14,7 +14,7 @@ import test from "node:test";
 import { ErrorCodes } from "@minih-agent/shared";
 
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
-const { projectGroupErrorCode, projectGroupWriteError } = await import(
+const { projectGroupWriteError } = await import(
   "../src/lib/project-group-errors.ts"
 );
 const { catalogs, flattenCatalog } = await import("../../../packages/i18n/src/index.ts");
@@ -45,7 +45,5 @@ test("every other failure keeps the host's own message", () => {
   const otherFailure = { code: ErrorCodes.INVALID_PARAMS, message: "invalid params" };
   assert.equal(projectGroupWriteError(hostFailure, passthrough), hostFailure);
   assert.equal(projectGroupWriteError(otherFailure, passthrough), otherFailure);
-  assert.equal(projectGroupErrorCode(hostFailure), undefined);
-  assert.equal(projectGroupErrorCode({ errorCode: "INVALID_PARAMS" }), "INVALID_PARAMS");
   assert.equal(projectGroupWriteError("boom", passthrough), "boom");
 });

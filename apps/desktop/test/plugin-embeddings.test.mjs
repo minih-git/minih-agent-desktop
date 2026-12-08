@@ -112,6 +112,10 @@ test("every bound is refused before a provider is called", () => {
   const cases = [
     [{ ...base, modelKey: "bge-m3" }, /modelKey/],
     [{ ...base, modelKey: "" }, /modelKey/],
+    // A leading or trailing slash used to pass the old `includes("/")` check
+    // and reached the provider as an empty model id (item B3, batch 3).
+    [{ ...base, modelKey: "/bge-m3" }, /modelKey/],
+    [{ ...base, modelKey: "router/" }, /modelKey/],
     [{ ...base, texts: [] }, /1 to 64/],
     [{ ...base, texts: Array.from({ length: EMBEDDINGS_MAX_TEXTS + 1 }, () => "x") }, /1 to 64/],
     [{ ...base, texts: [123] }, /string/],

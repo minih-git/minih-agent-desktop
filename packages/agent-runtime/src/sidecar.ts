@@ -21,10 +21,11 @@ import {
 } from "./runtime.js";
 import { KeepWarmLedger } from "./keep-warm.js";
 import type { PluginSkillDef } from "./plugin-skills-prompt.js";
-import type {
-  LearnedMemoryIndex,
-  SessionMessageOrigin,
-  TrustedExtensionSpec,
+import {
+  rpcErrorCode,
+  type LearnedMemoryIndex,
+  type SessionMessageOrigin,
+  type TrustedExtensionSpec,
 } from "@minih-agent/shared";
 import type { ProjectInstructions } from "./project-instructions.js";
 import type { CustomSystemPrompt } from "./custom-system-prompt.js";
@@ -145,7 +146,7 @@ type RuntimeParams = {
    * declare `TaskReport`. Main resolves it from the session's `role`.
    */
   taskReporter?: boolean;
-  /** Provider bindings for pinned models, keyed by `subagentModelKey`. */
+  /** Provider bindings for pinned models, keyed by `formatModelKey`. */
   subagentProviders?: Record<string, RuntimeProviderConfig>;
   /** Opted-in override keys, separate from definition-only pinned bindings. */
   subagentModelKeys?: string[];
@@ -723,10 +724,9 @@ async function handle(method: string, params: any): Promise<unknown> {
       try {
         runtime = await runtimeFor(params);
       } catch (error) {
-        const code = (error as { errorCode?: string } | null)?.errorCode;
         return {
           status: "skipped",
-          reason: code === "AGENT_BUSY" ? "session_busy" : "runtime_unavailable",
+          reason: rpcErrorCode(error) === "AGENT_BUSY" ? "session_busy" : "runtime_unavailable",
         };
       }
       return runtime.keepWarm(typeof params.now === "number" ? { now: params.now } : {});

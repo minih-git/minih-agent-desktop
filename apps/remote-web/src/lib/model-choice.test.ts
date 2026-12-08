@@ -4,14 +4,13 @@ import {
   describeModel,
   effectiveThinkingLevel,
   isThinkingLevel,
-  modelKey,
   modelSwitchBlockedReason,
   orderedThinkingLevels,
   resolveNewSessionModel,
   thinkingLevelOnModelSwitch,
   thinkingLevelsFor,
 } from "./model-choice.js";
-import type { RacpModelSummary } from "@minih-agent/shared";
+import { formatModelKey, type RacpModelSummary } from "@minih-agent/shared";
 
 const model = (overrides: Partial<RacpModelSummary> = {}): RacpModelSummary => ({
   providerId: "anthropic",
@@ -131,6 +130,6 @@ describe("thinking level selection", () => {
 describe("describeModel", () => {
   it("names the model and its provider, which is what the sheet row shows", () => {
     expect(describeModel(model())).toBe("Claude Sonnet 5 · Anthropic");
-    expect(modelKey(model())).toBe("anthropic/claude-sonnet-5");
+    expect(formatModelKey(model())).toBe("anthropic/claude-sonnet-5");
   });
 });

@@ -1,3 +1,4 @@
+import { errorCodeOf } from "@minih-agent/shared";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { isIP } from "node:net";
@@ -659,6 +660,11 @@ export function projectSessionGetResult(value: unknown): unknown {
   return { ...root, session: projected };
 }
 
+/**
+ * The failure envelope an external agent reads: the declared string code, or
+ * `INTERNAL`. A numeric JSON-RPC slot is not a code — stringifying it produced
+ * `"-32000"`, which no protocol document lists.
+ */
 function errorInfo(error: unknown): { code: string; message: string; details?: unknown } {
   const candidate = error as {
     code?: unknown;
@@ -666,7 +672,7 @@ function errorInfo(error: unknown): { code: string; message: string; details?: u
     message?: unknown;
     data?: { errorCode?: unknown; details?: unknown };
   } | null;
-  const code = String(candidate?.data?.errorCode ?? candidate?.errorCode ?? candidate?.code ?? "INTERNAL");
+  const code = errorCodeOf(error) ?? "INTERNAL";
   const message = String(candidate?.message ?? error ?? "operation failed");
   const details = candidate?.data?.details;
   return details === undefined ? { code, message } : { code, message, details };

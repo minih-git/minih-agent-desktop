@@ -15,6 +15,7 @@
  *   `tools: inherit` (nested Task / mode-switch tools stay denied).
  */
 
+import { formatModelKey, parseModelKey } from "./model-key.js";
 import {
   SUBAGENT_THINKING_LEVELS,
   type SubagentThinkingLevel,
@@ -458,7 +459,7 @@ export function parseSubagentDefinition(
   const fallbackModels: SubagentModelPin[] = [];
   for (const value of asList(frontmatter.get("fallbackmodels"))) {
     const pin = parseModelPin(new Map([["model", value]]), errors);
-    if (pin && !fallbackModels.some((entry) => subagentModelKey(entry) === subagentModelKey(pin))) {
+    if (pin && !fallbackModels.some((entry) => formatModelKey(entry) === formatModelKey(pin))) {
       fallbackModels.push(pin);
     }
   }
@@ -558,17 +559,14 @@ function parseModelPin(
   if (declaredProvider) {
     return { providerId: declaredProvider, modelId: declaredModel };
   }
-  const slash = declaredModel.indexOf("/");
-  if (slash <= 0 || slash === declaredModel.length - 1) {
+  const parsed = parseModelKey(declaredModel);
+  if (!parsed) {
     errors.push(
       `\`model\` must be "<provider>/<model>" or paired with \`provider\` (got "${declaredModel}")`,
     );
     return undefined;
   }
-  return {
-    providerId: declaredModel.slice(0, slash),
-    modelId: declaredModel.slice(slash + 1),
-  };
+  return parsed;
 }
 
 /**
@@ -652,16 +650,6 @@ export function mergeSubagentDefinitions(
     byName.set(definition.name, definition);
   }
   return { definitions: [...byName.values()], dropped };
-}
-
-/**
- * Key of one resolved pin. Electron main resolves each distinct pin once and
- * hands the sidecar a map under these keys; the sidecar looks a delegate's
- * provider up by the same key, so an unresolvable pin is a missing entry rather
- * than a silent fallback to the session model.
- */
-export function subagentModelKey(pin: SubagentModelPin): string {
-  return `${pin.providerId}/${pin.modelId}`;
 }
 
 /** Distinct providers pinned across a definition list, capped for the same

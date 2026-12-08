@@ -1,0 +1,182 @@
+# Architecture entropy: task pool
+
+The programme's scope, one item per duplication family. Status values: `done`,
+`in progress`, `next`, `open`, `recorded`, `pending confirmation`.
+
+Item 15 is the field test that closes the programme; items 4–14 are not started
+in batches 1–3.
+
+| # | Item | Status |
+| --- | --- | --- |
+| G0 | Canonical-implementation guard, generated table, `lint` wiring, CI test | done (batch 1) |
+| D1 | Error-code readers → `rpcErrorCode` / `errorCodeOf` | done (batch 1) |
+| B1 | Bugs the error-code copies were hiding | done (batch 1) |
+| D2 | Learned-memory daily budget → one clamp in `packages/shared` | done (batch 2) |
+| B2 | Budget disagreement between Settings and the jobs | done (batch 2) |
+| D4 | Model key → `formatModelKey` / `parseModelKey` | done (batch 3) |
+| B3 | Embeddings key with an empty part reached a provider | done (batch 3) |
+| 4 | D3 Project path key + display name → shared project-path module | open |
+| 5 | S1 + S2 Size ratchet with per-file ceilings; `check-architecture.mjs` ENOBUFS | open |
+| 6 | D5 Rust host error constructors; spec-table drift (B7) | open, P1 decided |
+| 7 | D6 Rust RPC param readers ×3 (B5) | open |
+| 8 | D7 Byte formatting ×7 (B6) | open |
+| 9 | D8 Relative time ×3 in desktop | open |
+| 10 | D9 Rust `has_column` ×11 / `has_table` ×4 | open |
+| 11 | D10 `isRecord` ×38 | open |
+| 12 | S3 `any` ratchet | open |
+| 13 | D11 Dead `usageTokenTotal`; `positiveTokenCount` ×3 | open |
+| 14 | D12 Rust `now_ms` ×3 | open |
+| 15 | Final field test (three fresh plans) | open |
+
+## Item 5 sub-items
+
+- [ ] Bring the combined AGENTS bytes to ≤32,768 (currently 34,074, ratcheted).
+- [ ] Give every `allowlist.json` entry a `maxLoc` ceiling so a grandfathered file
+      cannot grow.
+- [x] Replace the stale §7 hotspot list with a pointer to `allowlist.json` (batch 1).
+- [ ] `check-architecture.mjs:61` runs `git ls-files -co` with no pathspec and no
+      `maxBuffer`, so a large untracked directory makes it die with `ENOBUFS`.
+
+## Bugs found
+
+### B1a — a routine Host teardown was logged as a stage-read failure
+
+- **Who is affected:** anyone whose Host restarts while a task delivery settles.
+  The sidebar's task rows are correct; the log fills with
+  "Task stages could not be read back after a delivery changed" for an
+  expected `HOST_UNAVAILABLE`, which is the noise that hides a genuinely stuck
+  sidebar.
+- **Repro:** `createTaskChangeAnnouncer` with `host.call("task.list")` rejecting
+  `Object.assign(new Error("x"), { errorCode: "HOST_UNAVAILABLE" })`. The old
+  `errorCode` helper in `services/task-changes.ts:41` read only a string `.code`,
+  so the transient set never matched and `log` was called.
+- **Fix:** the transient set is matched by `errorCodeOf`, which reads
+  `data.errorCode`, `errorCode`, and the string `code`.
+- **Test:** `apps/desktop/test/task-changes-transient-host.test.mjs` (3 of the 5
+  cases failed on the old code).
+
+### B1b — a numeric JSON-RPC slot reached the model and the MCP client as a code
+
+- **Who is affected:** the model, through a refused built-in session tool
+  (`SessionList` / `SessionSend` / `SessionCreate` / `SessionResult` reported
+  `-32000`), and any external agent using the local MCP control plane, which
+  reported `"-32000"`.
+- **Repro:** `createSessionListTool` with `invokeBuiltin` rejecting
+  `Object.assign(new Error("x"), { code: -32000 })`; and `McpControlServer`
+  invoking a channel that throws the same object.
+- **Fix:** both read the declared code (`data.errorCode`, `errorCode`, then the
+  string `code`); a failure with no declared code answers the documented
+  `FAILED` (session tools) or `INTERNAL` (MCP envelope). A numeric slot is never
+  cast to text.
+- **Tests:** `apps/desktop/test/session-messaging-tool-error-code.test.mjs`,
+  `apps/desktop/test/mcp-control-error-code.test.mjs`.
+- **Fallbacks authorized:** `FAILED` for the session tools (their documented
+  no-code answer) and `INTERNAL` for the MCP envelope (its documented no-code
+  answer).
+
+### B1c — a learned-memory conflict was never detected in the renderer
+
+- **Who is affected:** anyone whose learned-memory edit or curation undo lost a
+  race with another writer. The dialog showed a generic error instead of the
+  "someone moved this, here is the reloaded list" notice.
+- **Repro:** `editConflicted({ message, code: "MEMORY_REVISION_CONFLICT" })` and
+  `undoConflict({ message, code: "MEMORY_UNDO_CONFLICT" })` — the shape
+  `src/lib/api.ts:413` throws, because the IPC boundary replaces the
+  main-process error with one carrying only the string `code`. Both readers
+  looked for `errorCode` / `data.errorCode` and returned false.
+- **Fix:** both read `errorCodeOf`.
+- **Test:** `apps/desktop/test/learned-memory-renderer-conflict.test.mjs`
+  (2 of 3 cases failed on the old code).
+
+### B2 — Settings and the jobs disagreed about the same stored budget
+
+- **Who is affected:** a user whose `learnedMemory.dailyTokenBudget` is in
+  (0, 5000). The Settings field refuses that range, so the value arrives from a
+  configuration sync, an older build, or a hand edit. The Settings page showed
+  `200,000` and never said "paused"; the four background jobs spent the stored
+  value instead, so the feature paused at an amount the page never showed.
+- **Repro:** `dailyTokenBudget({ learnedMemory: { dailyTokenBudget: 4000 } })`
+  returned `200000` while every job's own clamp returned `4000`; a counter of
+  4,500 then read as "not exhausted" in Settings and as "exhausted" to the jobs.
+  Measured on the old code before the fix:
+  `renderer budget for stored 4000: 200000 / renderer paused at 4500 spent: false / job budget for stored 4000: 4000`.
+- **Fix:** one clamp, `learnedMemoryDailyTokenBudget`, used by all five places.
+  A value in (0, 5000) clamps up to 5,000, which is what the Settings page
+  already claimed to enforce.
+- **Tests:** `apps/desktop/test/learned-memory-budget.test.mjs` (the renderer and
+  the shared module agree on every stored value) and
+  `packages/shared/src/learned-memory-budget.test.ts` (the clamp table).
+
+### B3 — an embeddings key with an empty part reached the provider
+
+- **Who is affected:** a plugin calling `pi.embeddings.embed` with `/model` or
+  `provider/`. The upstream check was `modelKey.includes("/")`, so both passed;
+  the call then took everything after the first `/` and sent either an empty
+  `providerId` upstream or an empty `model` to the provider.
+- **Repro:** `normalizeEmbeddingsInput({ modelKey: "/bge-m3", texts: ["ok"] })`
+  and `{ modelKey: "router/" }` were accepted; with the old validator restored,
+  `test/plugin-embeddings.test.mjs` fails those two cases.
+- **Fix:** validation and the model-id read both use `parseModelKey`, which
+  refuses a key with an empty part. The refusal is the documented
+  `INVALID_ARGUMENT`.
+- **Test:** `apps/desktop/test/plugin-embeddings.test.mjs` (two new cases).
+
+## G0 hardening (follow-ups from the batch 1–3 review, not implemented)
+
+Recorded so the next batch does not rediscover them.
+
+1. **Allow entries are whole-file globs.** `rpc-error-code` has 18 allow entries
+   covering whole files, including the 7.4k-LOC `plugin-runtime.ts`; any new copy
+   *inside* an allowed file passes today. Plan: allow by symbol or line range with
+   a reason, and narrow the `as \{[^}]*errorCode` pattern so producers (which only
+   *build* the shape) need no allow at all.
+2. **The renderer's budget aliases fail the deletion test.**
+   `DEFAULT_DAILY_TOKEN_BUDGET` / `MIN_` / `MAX_` in
+   `src/lib/learned-memory-extraction.ts` re-export the shared names; `DEFAULT`
+   has only test consumers and `LearnedMemoryRows.tsx` can import the shared names
+   directly. Deleting the aliases would push no complexity onto callers.
+
+## Recorded, not doing
+
+- `redact` ×3 (cold, identical text): no drift, no caller.
+- The `instanceof Error ? .message : String()` idiom: no drift, and a shared
+  helper would only rename three tokens.
+- `console.log` probes in `bootstrap/window.ts`: they are the E2E stdout
+  protocol, not debug leftovers.
+- Turn total tokens vs context occupancy: different concepts by ADR.
+- RACP types: already shared (`packages/agent-runtime` and `apps/remote-web`
+  import `@minih-agent/racp`).
+- i18n parity: covered by `packages/i18n/test`.
+
+## Decided
+
+### P1 — Rust numeric wire codes contradicting the spec table (decided 2026-12-08)
+
+Correct the numeric slot to the one the spec table documents; the string
+`errorCode` never changes. `crates/host-core/src/rpc/mod.rs:4088` writes
+`1001` for `INVALID_ARGUMENT` (documented as `1002`), and
+`plugin_tasks_rpc.rs:296` writes `1003` for `PERMISSION_DENIED`; the documented
+slot is used instead. Undocumented pairs (`INVALID_ARGUMENT` on `1002`) are
+*added* to the spec table. This belongs to item 6, a later batch: it is a wire
+change and gets its own commit with the table test.
+
+### P2 — Project path key case sensitivity (decided 2026-12-08)
+
+No change. Project-path keys stay case-sensitive; only scope matching
+(`packages/shared/src/activation.ts`) stays case-insensitive. Item 4 keeps them
+as two separate functions with two separate tests, and the shared module will not
+fold them together.
+
+### P3 — `pluginCallErrorCode` output (decided 2026-12-08)
+
+Keep the current plugin-visible output, including the numeric passthrough. The
+Plugin SDK contract is backward-compatible by default, so a plugin that already
+branches on a slot keeps working. The characterization test
+(`apps/desktop/test/plugin-runtime-error-code.test.mjs`) and the documented
+allow entry in `docs/architecture/canonical-implementations.json` carry the
+reason "plugin-visible contract, frozen by decision 2026-12-08".
+
+## Pending confirmation
+
+None open. Any item that would remove a feature, migrate data, change external
+behaviour, or add a dependency is recorded here before it is started.

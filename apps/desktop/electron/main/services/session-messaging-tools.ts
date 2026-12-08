@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  errorCodeOf as declaredErrorCodeOf,
   type SessionCollaborationDelivery,
   type SessionCollaborationList,
   type SessionCollaborationMessage,
@@ -27,11 +28,6 @@ function failure(errorCode: string, message: string): LocalToolResult {
 
 function success(content: string): LocalToolResult {
   return { ok: true, content };
-}
-
-function errorCodeOf(error: unknown): string {
-  const value = error as { data?: { errorCode?: string }; errorCode?: string; code?: string } | null;
-  return value?.data?.errorCode ?? value?.errorCode ?? value?.code ?? "FAILED";
 }
 
 function errorMessageOf(error: unknown): string {
@@ -138,7 +134,7 @@ export function createSessionListTool(service: SessionCollaborationService): Loc
           : "";
       return success(`${heading}\n${shown.map(describeRow).join("\n")}${trailer}`);
     } catch (error) {
-      return failure(errorCodeOf(error), errorMessageOf(error));
+      return failure(declaredErrorCodeOf(error) ?? "FAILED", errorMessageOf(error));
     }
   };
 }
@@ -233,7 +229,7 @@ export function createSessionSendTool(service: SessionCollaborationService): Loc
         `Delivered ${kind === "message" ? "message" : "task"} ${delivered.messageId} to session ${delivered.sessionId} (${placement}).${notice}`,
       );
     } catch (error) {
-      return failure(errorCodeOf(error), errorMessageOf(error));
+      return failure(declaredErrorCodeOf(error) ?? "FAILED", errorMessageOf(error));
     }
   };
 }
@@ -276,7 +272,7 @@ export function createSessionCreateTool(service: SessionCollaborationService): L
         `Created Agent session ${created.sessionId} titled "${created.title}"${facts.length ? ` (${facts.join("; ")})` : ""}. It runs no turn until you deliver to it: call SessionSend with sessionId=${created.sessionId} and the task.`,
       );
     } catch (error) {
-      return failure(errorCodeOf(error), errorMessageOf(error));
+      return failure(declaredErrorCodeOf(error) ?? "FAILED", errorMessageOf(error));
     }
   };
 }
@@ -319,7 +315,7 @@ export function createSessionResultTool(service: SessionCollaborationService): L
       ];
       return success(lines.join("\n"));
     } catch (error) {
-      return failure(errorCodeOf(error), errorMessageOf(error));
+      return failure(declaredErrorCodeOf(error) ?? "FAILED", errorMessageOf(error));
     }
   };
 }

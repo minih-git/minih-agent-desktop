@@ -1,6 +1,6 @@
 import { expandMcpInvocation } from "../composer-mcp";
 import { registerSideNotesIpc } from "./side-notes-ipc";
-import { IPC, ErrorCodes, compactionRecordId, findSkillMentions, isGlobalPermissionMode, isRpcTimeoutError, type AgentEventEnvelope, type AgentPromptRequest, type AgentSteerRequest, type UiMessage, type AgentQueuePushRequest, type AgentStopRequest, type AgentStopSubagentsRequest, type AskToolResolution, type GlobalPermissionMode, type MessageUsage, type PendingInteractiveRequests, type PlanExecutionFinishStatus, type PlanResolutionResult, type PlanResolveRequest, type VoiceOrigin } from "@minih-agent/shared";
+import { IPC, ErrorCodes, compactionRecordId, findSkillMentions, rpcErrorCode, isGlobalPermissionMode, isRpcTimeoutError, type AgentEventEnvelope, type AgentPromptRequest, type AgentSteerRequest, type UiMessage, type AgentQueuePushRequest, type AgentStopRequest, type AgentStopSubagentsRequest, type AskToolResolution, type GlobalPermissionMode, type MessageUsage, type PendingInteractiveRequests, type PlanExecutionFinishStatus, type PlanResolutionResult, type PlanResolveRequest, type VoiceOrigin } from "@minih-agent/shared";
 import type { FinishTurn } from "../runtime/plans";
 import { markTurnInterrupted, settleInterruptedTurn } from "../runtime/turn-interrupt";
 import { expandSlashInvocation, visionFromModelConfig, type ComposerTemplate } from "@minih-agent/agent-runtime";
@@ -524,9 +524,7 @@ export function registerAgentIpc({
       await finishTurn(
         req.sessionId,
         "error",
-        (error as { data?: { errorCode?: string }; errorCode?: string })?.data
-          ?.errorCode ??
-          (error as { errorCode?: string })?.errorCode,
+        rpcErrorCode(error),
         { turnId: durableTurnId },
       );
       // A turn whose user message could not be appended must not be started:

@@ -11,7 +11,6 @@ const {
   initialManagerTab,
   managerRequest,
   formatIndexSize,
-  memoryErrorCode,
   showsEmptyState,
   sourceSessionOf,
   suggestionSummary,
@@ -45,8 +44,8 @@ test("a conflict is recognized by its stable code, not by a message", () => {
   assert.equal(editConflicted({ errorCode: "MEMORY_CREDENTIAL_DETECTED" }), false);
   assert.equal(editConflicted(new Error("memory changed since it was read")), false);
   assert.equal(editConflicted(null), false);
-  assert.equal(memoryErrorCode(undefined), "");
-  assert.equal(memoryErrorCode({ errorCode: 42 }), "");
+  // Neither shape declares a code; the canonical reader is the one that says so.
+  assert.equal(editConflicted({ errorCode: 42 }), false);
 });
 
 test("escape closes the manager only when nothing is in flight", () => {

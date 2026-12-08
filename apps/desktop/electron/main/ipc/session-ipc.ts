@@ -8,7 +8,9 @@ import {
   publicModelConfigCandidate,
   draftMatchesExisting,
   providerCreateInputFromDraft,
+  formatModelKey,
   isModelConfigImportSource,
+  rpcErrorCode,
   type ModelConfigImportDraft,
   type Mode,
   type SessionThinkingLevel,
@@ -327,7 +329,7 @@ export function registerSessionIpc({
             String(input.throughMessageId ?? "").trim() || undefined,
         });
       } catch (error: any) {
-        if (error?.data?.errorCode === ErrorCodes.CONFLICT) {
+        if (rpcErrorCode(error) === ErrorCodes.CONFLICT) {
           throw Object.assign(new Error("Cannot fork a running session"), {
             errorCode: ErrorCodes.AGENT_BUSY,
           });
@@ -553,7 +555,7 @@ export function registerSessionIpc({
       } catch (error: any) {
         // The durable running-turn guard can still reject a session whose turn
         // began between the check above and the host call.
-        if (error?.data?.errorCode === ErrorCodes.CONFLICT) {
+        if (rpcErrorCode(error) === ErrorCodes.CONFLICT) {
           throw Object.assign(new Error("Cannot move a running session"), {
             errorCode: ErrorCodes.AGENT_BUSY,
           });
@@ -762,7 +764,7 @@ export function registerSessionIpc({
       ) {
         const modelKey =
           session.providerId && session.modelId
-            ? `${session.providerId}/${session.modelId}`
+            ? formatModelKey({ providerId: session.providerId, modelId: session.modelId })
             : null;
         plugins.broadcastEvent("session:modelChanged", [
           {

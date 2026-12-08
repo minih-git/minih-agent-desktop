@@ -62,6 +62,8 @@ package `README.md`, and the tests. Scoped rules: `apps/desktop/src/AGENTS.md`
 other directories follow this file, the package README, tests, and current
 code patterns. Layout: `docs/spec/02-architecture/03-repo-structure.md`.
 
+Before writing a helper, see `docs/architecture/canonical-implementations.md`.
+
 Placement beyond § 4 / § 8: IPC surface = preload + `packages/shared/`
 contracts + main handlers; persistence, schema, and host tools =
 `crates/host-core/` domain modules; plugin API = `packages/plugin-sdk/` +
@@ -240,19 +242,10 @@ validation first when crossing packages, public contracts, or migrations.
 
 ## 7. Architecture Ratchet
 
-New work must not keep increasing architectural entropy. Known hotspots are
-**SHRINK OR STAY STABLE**:
-
-```text
-apps/desktop/electron/main/index.ts
-apps/desktop/src/stores/app-store.ts
-apps/desktop/src/components/ChatTranscript.tsx
-apps/desktop/src/components/Composer.tsx
-crates/host-core/src/plugins.rs
-crates/host-core/src/db.rs
-crates/host-core/src/providers.rs
-crates/host-core/src/plans.rs
-```
+New work must not keep increasing architectural entropy. The files at their size
+ceiling today, each with a reason, are in `docs/architecture/allowlist.json`:
+they are **SHRINK OR STAY STABLE**, and `node scripts/check-architecture.mjs`
+enforces the boundary.
 
 Never default new functionality into a historical God Module, or solve one
 by creating another. New logic belongs in the domain module that owns the
@@ -260,8 +253,7 @@ state or process boundary; facades stay for compatibility only. Split by
 real domain / responsibility / ownership / lifecycle, not line count: new
 TS / TSX modules normally < ~500 LOC (reconsider at ~800), new Rust modules
 < ~700 LOC (reconsider at ~1000); generated files, locales, changelogs,
-fixtures, and declarative data are exempt. Entry files stay thin
-(registration, routing, exports, wiring).
+fixtures, and declarative data are exempt. Entry files stay thin.
 
 ## 8. State, UI, and Host Responsibilities
 

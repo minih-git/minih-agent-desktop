@@ -13,11 +13,11 @@ import type { RacpModelSummary, RacpPermissionMode, RacpSession } from "@minih-a
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { formatModelKey } from "@minih-agent/shared";
 import {
   describeModel,
   effectiveThinkingLevel,
   isThinkingLevel,
-  modelKey,
   modelSwitchBlockedReason,
   orderedThinkingLevels,
   thinkingLevelOnModelSwitch,
@@ -200,7 +200,7 @@ export function SessionInfoSheet({
                   option(
                     model.label,
                     `${model.providerLabel}${model.supportsImages ? ` · ${t("model.readsImages")}` : ""}`,
-                    currentModel ? modelKey(model) === modelKey(currentModel) : false,
+                    currentModel ? formatModelKey(model) === formatModelKey(currentModel) : false,
                     locked !== null || pending,
                     () => {
                       // A level the new model still offers is kept by leaving the

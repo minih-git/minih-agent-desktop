@@ -19,7 +19,7 @@ import { join } from "node:path";
 import {
   mergeSubagentDefinitions,
   parseSubagentDefinition,
-  subagentModelKey,
+  formatModelKey,
   subagentPinnedProviders,
   OAUTH_AUTH_KIND,
   type SubagentDefinition,
@@ -379,8 +379,12 @@ export type SubagentProviderSource = {
   apiStyle?: string;
 };
 
-/** Loose spelling used when matching a pin against a provider name. */
-function providerAlias(value: string): string {
+/**
+ * Loose spelling used when matching a pin against a provider name, and by any
+ * caller that compares a provider id the model may have copied from the
+ * delegate catalog: stems only, so `Open AI` and `openai` are one provider.
+ */
+export function providerAlias(value: string): string {
   return value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "");
 }
 
@@ -429,7 +433,7 @@ export function subagentProviderLookupError(
 
 /**
  * Resolve every distinct model pin into a provider binding the sidecar can
- * use, keyed by `subagentModelKey`.
+ * use, keyed by `formatModelKey`.
  *
  * A pin that cannot be resolved is deliberately left out of the map instead of
  * falling back to the session provider: a definition that asks for a cheap
@@ -464,7 +468,7 @@ export async function resolveSubagentProviders(input: {
       .flatMap((pin) => pin ? [{ name: definition.name, pin }] : []),
   );
   for (const { name, pin } of pins) {
-    const key = subagentModelKey(pin);
+    const key = formatModelKey(pin);
     if (resolved[key]) continue;
     if (!allowed.includes(pin.providerId)) {
       diagnostics.push(

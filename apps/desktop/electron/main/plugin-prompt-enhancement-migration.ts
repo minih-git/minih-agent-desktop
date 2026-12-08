@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
+import { formatModelKey } from "@minih-agent/shared";
 
 export const PROMPT_ENHANCEMENT_PLUGIN_ID = "pi.prompt-enhancement";
 
@@ -58,7 +59,7 @@ export function migrateLegacyPromptEnhancementSettings(
     providerId &&
     modelId
   ) {
-    next.modelKey = `${providerId}/${modelId}`;
+    next.modelKey = formatModelKey({ providerId, modelId });
     migrated.push("modelKey");
   }
 

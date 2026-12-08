@@ -8,6 +8,8 @@
  * runtime only gains a delegate line and the log gets counts, never text.
  */
 
+import { parseModelKey } from "@minih-agent/shared";
+
 export const EMBEDDINGS_PERMISSION = "embeddings.run";
 
 /** Texts one call may carry. */
@@ -67,7 +69,7 @@ export function normalizeEmbeddingsInput(raw: unknown): NormalizedEmbeddingsInpu
   }
   const input = raw as Record<string, unknown>;
   const modelKey = typeof input.modelKey === "string" ? input.modelKey.trim() : "";
-  if (!modelKey || !modelKey.includes("/")) {
+  if (!parseModelKey(modelKey)) {
     throw embeddingsError("INVALID_ARGUMENT", "modelKey must be providerId/modelId");
   }
   if (!Array.isArray(input.texts)) {
@@ -203,7 +205,10 @@ export function buildEmbeddingsRequest(
   target: EmbeddingsProviderTarget,
   input: NormalizedEmbeddingsInput,
 ): EmbeddingsRequest {
-  const modelId = input.modelKey.slice(input.modelKey.indexOf("/") + 1);
+  // `normalizeEmbeddingsInput` already refused a key without both parts; this
+  // read repeats the rule so no caller can send an empty model id to a provider.
+  const modelId = parseModelKey(input.modelKey)?.modelId;
+  if (!modelId) throw embeddingsError("INVALID_ARGUMENT", "modelKey must be providerId/modelId");
   const body: Record<string, unknown> = {
     model: modelId,
     input: input.texts,

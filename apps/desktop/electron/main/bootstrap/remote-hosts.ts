@@ -2,6 +2,7 @@
  * projection and transport recovery live in their own domain modules. */
 import {
   IPC,
+  errorCodeOf,
   type RacpEventEnvelope, type RacpItemSummary, type RacpProjectSummary, type RacpSession,
   type RemoteHostBootstrapRequest, type RemoteHostBootstrapResult,
   type RemoteHostCapabilities, type RemoteHostCreateSessionRequest, type RemoteHostSummary,
@@ -130,17 +131,14 @@ function unavailable(): Error {
 }
 
 function requiresUserAction(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  const fields = error as { errorCode?: string; code?: string };
-  return ["HOST_AUTH_FAILED", "REMOTE_AUTH_FAILED", "HOST_VERSION_MISMATCH", "CAPABILITY_UNAVAILABLE"]
-    .includes(fields.errorCode ?? fields.code ?? "");
+  const code = errorCodeOf(error);
+  return code !== undefined &&
+    ["HOST_AUTH_FAILED", "REMOTE_AUTH_FAILED", "HOST_VERSION_MISMATCH", "CAPABILITY_UNAVAILABLE"].includes(code);
 }
 
 /** The one failure that a version realignment can fix (ADR 0327). */
 function isHostVersionMismatch(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  const fields = error as { errorCode?: string; code?: string };
-  return (fields.errorCode ?? fields.code ?? "") === "HOST_VERSION_MISMATCH";
+  return errorCodeOf(error) === "HOST_VERSION_MISMATCH";
 }
 
 /**

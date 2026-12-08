@@ -5,6 +5,7 @@ import {
   MAX_HOST_STDIN_LINE_BYTES,
   PROTOCOL_VERSION,
   readNdjsonLines,
+  rpcErrorCode,
   rpcTimeoutMs,
   stripProxyEnv,
 } from "@minih-agent/shared";
@@ -49,14 +50,7 @@ export type HostProcessOptions = {
 };
 
 function isHostOverloaded(error: unknown): boolean {
-  const candidate = error as {
-    errorCode?: unknown;
-    data?: { errorCode?: unknown };
-  } | null;
-  return (
-    candidate?.errorCode === ErrorCodes.HOST_OVERLOADED ||
-    candidate?.data?.errorCode === ErrorCodes.HOST_OVERLOADED
-  );
+  return rpcErrorCode(error) === ErrorCodes.HOST_OVERLOADED;
 }
 
 /**

@@ -1,4 +1,12 @@
-import { IPC, isRemoteProjectPath, type AgentEventEnvelope, type AppSettings, type UiMessage } from "@minih-agent/shared";
+import {
+  IPC,
+  formatModelKey,
+  parseModelKey,
+  isRemoteProjectPath,
+  type AgentEventEnvelope,
+  type AppSettings,
+  type UiMessage,
+} from "@minih-agent/shared";
 import {
   findSubagentProviderSource,
   modelConfigWithBinding,
@@ -541,7 +549,7 @@ export function createSidecarRuntime({
         plugins.broadcastEvent("session:modelChanged", [{
           sessionId,
           modelKey: result.session.providerId && result.session.modelId
-            ? `${result.session.providerId}/${result.session.modelId}`
+            ? formatModelKey({ providerId: result.session.providerId, modelId: result.session.modelId })
             : null,
           thinkingLevel: result.session.thinkingLevel,
         }]);
@@ -566,11 +574,10 @@ export function createSidecarRuntime({
     vendorOAuth.resolveAuth(providerId),
   );
   s.setSubagentModelResolver(async (key: string) => {
-    const slash = key.indexOf("/");
-    if (slash < 1) throw new Error("invalid model key");
-    const providerPart = key.slice(0, slash);
-    const modelId = key.slice(slash + 1);
-    if (!modelId) throw new Error("empty model id");
+    const parsed = parseModelKey(key);
+    if (!parsed) throw new Error("invalid model key");
+    const providerPart = parsed.providerId;
+    const modelId = parsed.modelId;
 
     const allProviders = await listRuntimeProviders(false);
     const provider = findSubagentProviderSource(providerPart, allProviders);

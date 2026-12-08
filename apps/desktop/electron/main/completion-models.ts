@@ -1,5 +1,5 @@
 /** Pure model/language helpers retained by composer suggestions after title policy moved to plugins. */
-import type { ThinkingLevel } from "@minih-agent/shared";
+import { formatModelKey, parseModelKey, type ThinkingLevel } from "@minih-agent/shared";
 import type { RuntimeModelOverrides } from "./runtime/model-resolution";
 
 export type CompletionModel = { key: string; thinkingLevels?: string[]; isDefault?: boolean };
@@ -56,9 +56,13 @@ export function completionModelsFromProviders(providers: Array<Record<string, un
   return models;
 }
 export function completionLaunchOverrides(request: CompletionRequest, session: { providerId?: string; modelId?: string } | null | undefined): RuntimeModelOverrides {
-  const sessionKey = session?.providerId && session?.modelId ? `${session.providerId}/${session.modelId}` : "";
-  const separator = request.modelKey.indexOf("/");
-  const parts = sessionKey !== request.modelKey && separator > 0 && separator < request.modelKey.length - 1
-    ? { providerId: request.modelKey.slice(0, separator), modelId: request.modelKey.slice(separator + 1) } : {};
+  const sessionKey =
+    session?.providerId && session?.modelId
+      ? formatModelKey({ providerId: session.providerId, modelId: session.modelId })
+      : "";
+  // A request that names the session's own model inherits it; only a real
+  // different key becomes an override.
+  const requested = sessionKey !== request.modelKey ? parseModelKey(request.modelKey) : null;
+  const parts = requested ?? {};
   return { ...parts, thinkingLevel: request.thinkingLevel };
 }

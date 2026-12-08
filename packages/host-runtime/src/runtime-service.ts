@@ -4,6 +4,7 @@ import type { RuntimePort, TurnStartRequest, TurnSteerRequest } from "@minih-age
 import {
   ErrorCodes,
   compactionRecordId,
+  errorCodeOf,
   isRpcTimeoutError,
   type AgentEventEnvelope,
   type AgentStatus,
@@ -91,13 +92,6 @@ export function durableUserMessageId(
 
 function typedError(message: string, errorCode: string): Error {
   return Object.assign(new Error(message), { errorCode });
-}
-
-function errorCodeOf(error: unknown): string | undefined {
-  const candidate = error as { data?: { errorCode?: unknown }; errorCode?: unknown } | null;
-  const nested = candidate?.data?.errorCode;
-  if (typeof nested === "string") return nested;
-  return typeof candidate?.errorCode === "string" ? candidate.errorCode : undefined;
 }
 
 /**

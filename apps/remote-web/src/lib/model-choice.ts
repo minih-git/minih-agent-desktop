@@ -8,7 +8,13 @@
  * Host's default — and nothing else, so there is no credential for this module
  * to leak even by accident.
  */
-import { nearestSupportedThinkingLevel, THINKING_LEVELS, type ThinkingLevel, type RacpModelSummary } from "@minih-agent/shared";
+import {
+  formatModelKey,
+  nearestSupportedThinkingLevel,
+  THINKING_LEVELS,
+  type ThinkingLevel,
+  type RacpModelSummary,
+} from "@minih-agent/shared";
 
 /** What the picker row shows when no choice has been made or none can be. */
 export type ModelChoice =
@@ -16,9 +22,6 @@ export type ModelChoice =
   | { kind: "model"; model: RacpModelSummary }
   | { kind: "unavailable"; reason: string };
 
-export function modelKey(model: Pick<RacpModelSummary, "providerId" | "modelId">): string {
-  return `${model.providerId}/${model.modelId}`;
-}
 
 /** "Claude Sonnet 5 · Anthropic", or the Host default's own wording. */
 export function describeModel(model: RacpModelSummary): string {
@@ -37,7 +40,7 @@ export function resolveNewSessionModel(
   chosenKey: string | null,
 ): ModelChoice {
   if (chosenKey) {
-    const chosen = models.find((model) => modelKey(model) === chosenKey);
+    const chosen = models.find((model) => formatModelKey(model) === chosenKey);
     if (chosen) return { kind: "model", model: chosen };
   }
   const fallback = models.find((model) => model.isDefault) ?? models[0];

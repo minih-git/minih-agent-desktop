@@ -57,7 +57,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Check agent policy (AGENTS.md anchors, CLAUDE.md link)
+      - name: Check agent policy (AGENTS.md anchors, byte ratchet, CLAUDE.md link)
         run: pnpm check:agent-policy
 
       - name: Check locale pairs and every documentation page

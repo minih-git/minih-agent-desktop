@@ -1,14 +1,8 @@
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { pluginViewTarget, type PluginUiActivation } from "@minih-agent/shared";
+import { errorCodeOf as errorCode, pluginViewTarget, type PluginUiActivation } from "@minih-agent/shared";
 import { api } from "../../lib/api";
 import { useAppStore } from "../../stores/app-store";
-
-function errorCode(error: unknown): string | undefined {
-  return error && typeof error === "object" && "code" in error
-    ? String((error as { code?: unknown }).code)
-    : undefined;
-}
 
 /**
  * Open what a plugin page asked the shell to open (`pi.ui.openSession` /
