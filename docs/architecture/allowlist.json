@@ -94,5 +94,13 @@
       "maxLoc": 1180,
       "reason": "The delivery side of one chain is one story: the green gate, the refused middle step, the whole-chain merge with its cleanup, and the refused fork all run against the same two-branch, two-worktree repository fixture; splitting the fork case out would duplicate that fixture."
     }
+  },
+  "typeEscapes": {
+    "apps/desktop": 145,
+    "apps/remote-gateway": 1,
+    "apps/remote-web": 3,
+    "packages/agent-runtime": 35,
+    "packages/host-runtime": 6,
+    "packages/voice-runtime": 4
   }
 }

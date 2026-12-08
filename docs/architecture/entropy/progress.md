@@ -1107,3 +1107,40 @@ casts, not record casts, and a guard that cries wolf is worse than none.
 and `apps/remote-gateway` typecheck clean; `pnpm build:js` builds every package;
 `biome lint` 431 files clean; `canonical` 11 concepts, no violations; `pnpm -r
 --no-bail test` green except the known `packages/racp` `hostlink-devices` flake.
+
+## Batch 12 — an `any` ratchet (2026-12-08)
+
+AGENTS § 11 asks new code to avoid `any`, and nothing measured whether it did. The
+repository holds 194 escapes in non-test sources, concentrated in two packages:
+
+| Package | Escapes |
+| --- | --- |
+| `apps/desktop` | 145 |
+| `packages/agent-runtime` | 35 |
+| `packages/host-runtime` | 6 |
+| `packages/voice-runtime` | 4 |
+| `apps/remote-web` | 3 |
+| `apps/remote-gateway` | 1 |
+
+`scripts/check-architecture.mjs` now counts `as any`, `: any`, `<any>` and `any[]`
+per package over the same file set it already scans for size, and fails when a
+package exceeds its recorded count. The baseline lives in
+`docs/architecture/allowlist.json` under `typeEscapes`, which is the one file this
+check already reads — no second script, no second data file.
+
+**Per package, not per file.** A per-file ceiling invites the cheapest possible
+evasion: move the cast to a neighbouring file in the same package. A package count
+cannot be satisfied that way, and it is the number a reader actually wants.
+
+**A package nobody recorded is held to zero**, so a new package cannot introduce
+the first escape without the baseline diff a reviewer sees. Removing an escape is
+always allowed and needs no baseline edit; the summary line prints every package's
+count, so the numbers are visible without opening a file.
+
+**Fixture tests** (`scripts/check-architecture.test.mjs`, 4 new cases) prove the
+failure direction on throwaway repositories: growth fails and prints the count, a
+removal passes, an unrecorded package fails at its first escape, and a test file's
+own cast is not counted.
+
+**Nothing was hunted.** The batch removed no `any` it did not already have to
+touch, because a drive-by cleanup of 194 casts is a separate, reviewable change.
