@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { projectDisplayName } from "../../../packages/shared/src/project-path.ts";
 import {
   DEFAULT_IMPORT_GROUP_BY,
   formatImportDate,
   groupImportCandidates,
-  projectNameOf,
 } from "../src/lib/import-groups.ts";
 
 const labels = {
@@ -81,9 +81,10 @@ test("groups candidates by source and orders groups by latest activity", () => {
 });
 
 test("extracts project names from POSIX and Windows paths", () => {
-  assert.equal(projectNameOf("/work/alpha/"), "alpha");
-  assert.equal(projectNameOf("C:\\work\\beta\\"), "beta");
-  assert.equal(projectNameOf(null), "");
+  // The label rule is shared; the import dialog supplies its own "no project".
+  assert.equal(projectDisplayName("/work/alpha/"), "alpha");
+  assert.equal(projectDisplayName("C:\\work\\beta\\"), "beta");
+  assert.equal(projectDisplayName(null), null);
 });
 
 test("formats import dates with the selected app locale", () => {

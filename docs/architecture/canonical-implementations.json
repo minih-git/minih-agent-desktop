@@ -196,6 +196,52 @@
           "reason": "Tests build the key literals a boundary must read; they are fixtures, not a second implementation."
         }
       ]
+    },
+    {
+      "id": "project-path",
+      "concept": "A project path key and the label a project is shown by",
+      "canonical": "packages/shared/src/project-path.ts",
+      "exports": [
+        "projectPathKey",
+        "projectDisplayName"
+      ],
+      "rule": "`projectPathKey` mirrors host-core's `normalize_project_path`: trim, backslashes to forward slashes, drop the `//?/X:/` drive prefix, drop trailing separators but keep a drive root, and answer `null` for a blank path. `projectDisplayName` prefers a trimmed saved name, then the last path segment, then the path. Keys stay case-sensitive; only the activation-scope comparison folds case, and it is a separate function.",
+      "patterns": [
+        {
+          "regex": "replace(All)?\\(/(\\\\\\\\|\\\\\\\\\\\\\\\\/)+/g, \"/\"\\).{0,40}replace(All)?\\(/\\\\/\\+\\$/",
+          "message": "Normalises a project path by hand (separators, then a trailing strip); call projectPathKey."
+        },
+        {
+          "regex": "replace\\(/\\(\\?<!\\[A-Za-z\\]:\\)\\\\/\\+\\$/, \"\"\\)",
+          "message": "Strips trailing separators with a drive-root guard of its own; call projectPathKey."
+        },
+        {
+          "regex": "\\bfunction (projectName|projectLabel|projectBasename|projectNameOf)\\s*\\(",
+          "message": "Declares a second project label; call projectDisplayName."
+        }
+      ],
+      "allow": [
+        {
+          "glob": "packages/shared/src/project-path.ts",
+          "reason": "The canonical module itself."
+        },
+        {
+          "glob": "packages/shared/src/project-path.test.ts",
+          "reason": "The fixture table the module is pinned by."
+        },
+        {
+          "glob": "**/*.test.*",
+          "reason": "Tests carry the old bodies and fixture paths they compare against; they are the baseline, not an implementation."
+        },
+        {
+          "glob": "apps/desktop/resources/plugins/pi.file-manager/main.js",
+          "reason": "A bundled plugin's own main.js normalises a panel-relative path inside the plugin sandbox; it cannot import the shared module."
+        },
+        {
+          "glob": "packages/agent-runtime/src/prompt-templates.ts",
+          "reason": "Normalises a template NAME inside a plugin package (never a project path); it only shares the two string operations."
+        }
+      ]
     }
   ]
 }

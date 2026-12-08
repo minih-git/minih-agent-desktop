@@ -1,5 +1,6 @@
 import { memo, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { projectDisplayName } from "@minih-agent/shared";
 import {
   messageHasTranscriptContent,
   vendorAccountOmitsSessionModel,
@@ -24,12 +25,6 @@ function i18nHasError(t: (key: string) => string, code: string) {
   return t(key) !== key;
 }
 
-function projectName(path?: string | null, name?: string | null) {
-  if (name) return name;
-  if (!path) return null;
-  const parts = path.split(/[/\\]/).filter(Boolean);
-  return parts[parts.length - 1] || path;
-}
 
 /**
  * Top-level chat page surface.
@@ -93,12 +88,12 @@ export const ChatSurface = memo(function ChatSurface({
   // workspace names the hero instead of falling back to the generic title.
   const heroProject = useMemo(() => {
     if (isRemoteSession(activeSession)) {
-      return projectName(activeSession?.remoteWorkspaceLabel) ?? activeSession?.remoteHostLabel ?? null;
+      return projectDisplayName(activeSession?.remoteWorkspaceLabel) ?? activeSession?.remoteHostLabel ?? null;
     }
     const path = activeSession
       ? activeSession.projectPath?.trim()
       : workspace?.path?.trim();
-    return path ? projectName(path, workspace?.name) : null;
+    return path ? projectDisplayName(path, workspace?.name) : null;
   }, [activeSession, workspace?.path, workspace?.name]);
   const isTemporarySession = Boolean(
     activeSessionId && activeSession && !isRemoteSession(activeSession) && !activeSession.projectPath?.trim(),

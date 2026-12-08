@@ -1,4 +1,4 @@
-import type { RemoteWorkspace } from "@minih-agent/shared";
+import { projectPathKey, type RemoteWorkspace } from "@minih-agent/shared";
 
 export type RecentProject = {
   remote?: RemoteWorkspace;
@@ -15,11 +15,13 @@ const MAX = 24;
 
 const COLORS = ["#6b6b6b", "#5d5d5d", "#4f4f4f", "#414141", "#383838", "#303030"];
 
-function normalizedProjectPath(path: string): string {
-  const normalized = path.trim().replace(/\\/g, "/").replace(/\/+$/, "");
-  return normalized || "/";
-}
-
+/**
+ * The colour a project is drawn in.
+ *
+ * The hash input is the caller's string, unchanged: a stored colour must not
+ * shift because the key rule was tidied. Callers that need one colour per folder
+ * pass `projectPathKey(path)` — see `apps/desktop/test/project-path-key.test.mjs`.
+ */
 export function projectColor(path: string): string {
   let h = 0;
   for (let i = 0; i < path.length; i++) h = (h * 31 + path.charCodeAt(i)) >>> 0;
@@ -46,8 +48,12 @@ export function rememberProject(input: {
   name: string;
   branch?: string | null;
 }): RecentProject[] {
-  const list = loadRecentProjects().filter((p) => p.path !== input.path);
-  const prev = loadRecentProjects().find((p) => p.path === input.path);
+  // One folder is one row: the key decides, the stored `path` keeps the spelling
+  // the window was opened with (it is what a project row displays).
+  const key = projectPathKey(input.path);
+  const existing = loadRecentProjects();
+  const prev = existing.find((p) => projectPathKey(p.path) === key);
+  const list = existing.filter((p) => projectPathKey(p.path) !== key);
   list.unshift({
     ...(input.remote ? { remote: input.remote } : {}),
     path: input.path,
@@ -63,16 +69,17 @@ export function rememberProject(input: {
 }
 
 export function setProjectPinned(path: string, pinned: boolean): RecentProject[] {
-  const next = loadRecentProjects().map((p) => (p.path === path ? { ...p, pinned } : p));
+  const key = projectPathKey(path);
+  const next = loadRecentProjects().map((p) => (projectPathKey(p.path) === key ? { ...p, pinned } : p));
   next.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.openedAt - a.openedAt);
   localStorage.setItem(KEY, JSON.stringify(next));
   return next;
 }
 
 export function renameRecentProject(path: string, name: string): RecentProject[] {
-  const key = normalizedProjectPath(path);
+  const key = projectPathKey(path);
   const next = loadRecentProjects().map((project) => {
-    const projectKey = normalizedProjectPath(project.path);
+    const projectKey = projectPathKey(project.path);
     return projectKey === key ? { ...project, name } : project;
   });
   localStorage.setItem(KEY, JSON.stringify(next));
@@ -80,9 +87,9 @@ export function renameRecentProject(path: string, name: string): RecentProject[]
 }
 
 export function removeRecentProject(path: string): RecentProject[] {
-  const key = normalizedProjectPath(path);
+  const key = projectPathKey(path);
   const next = loadRecentProjects().filter(
-    (project) => normalizedProjectPath(project.path) !== key,
+    (project) => projectPathKey(project.path) !== key,
   );
   localStorage.setItem(KEY, JSON.stringify(next));
   return next;

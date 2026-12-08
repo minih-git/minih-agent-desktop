@@ -12,6 +12,7 @@ import {
   MAX_SESSION_TITLE_LENGTH,
   isTaskInterrupted,
   keybindingDisplayParts,
+  projectDisplayName,
   resolveKeybinding,
   type ShortcutPlatform,
 } from "@minih-agent/shared";
@@ -39,12 +40,6 @@ import { TaskRestartButton } from "../features/bots/TaskRestartButton";
 import { TaskWorkspaceStatus } from "../features/bots/TaskWorkspaceStatus";
 import { TaskArchiveButton } from "../features/bots/TaskArchiveButton";
 
-function projectName(path?: string | null, name?: string | null) {
-  if (name) return name;
-  if (!path) return null;
-  const parts = path.split(/[/\\]/).filter(Boolean);
-  return parts[parts.length - 1] || path;
-}
 
 function isDefaultSessionTitle(title?: string | null) {
   const trimmed = (title || "").trim().toLowerCase();
@@ -245,10 +240,10 @@ export function ConversationTopbar({
   const project = remoteSession
     ? activeSession?.remoteWorkspaceLabel?.trim() || null
     : projectKey
-      ? projectMeta[projectKey]?.name?.trim() || projectName(sessionProjectPath)
+      ? projectMeta[projectKey]?.name?.trim() || projectDisplayName(sessionProjectPath)
       : activeSession
         ? null
-        : projectName(workspace?.path, workspace?.name);
+        : projectDisplayName(workspace?.path, workspace?.name);
   const breadcrumbTitle = project
     ? `${project} · ${fullTaskTitle}`
     : fullTaskTitle;

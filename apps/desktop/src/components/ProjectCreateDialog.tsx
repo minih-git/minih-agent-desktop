@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
+import { projectPathKey } from "@minih-agent/shared";
 import { useBlockingOverlay } from "../lib/blocking-overlay";
 import { MAX_PROJECT_NAME_CHARS } from "../lib/sidebar-preferences";
 import { api } from "../lib/api";
@@ -47,9 +48,13 @@ function folderParent(path: string) {
   return parts.length > 1 ? `…/${parts.slice(-2, -1)[0]}` : path;
 }
 
-function samePath(left: string, right: string) {
-  return left.trim().replace(/\\/g, "/").replace(/\/+$/, "") ===
-    right.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+/**
+ * Whether two dialog inputs name one folder. The key rule is shared
+ * (`projectPathKey`), so `C:\` and `C:/` are one folder here exactly as they are
+ * in the sidebar and in the Host's `projects` table.
+ */
+function samePath(left: string, right: string): boolean {
+  return projectPathKey(left) === projectPathKey(right);
 }
 
 // The create dialog mounts its content only while open: the blocking overlay

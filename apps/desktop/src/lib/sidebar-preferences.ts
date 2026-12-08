@@ -1,4 +1,4 @@
-import type { ProjectWorkspace, SessionSort } from "@minih-agent/shared";
+import { projectDisplayName, projectPathKey, type ProjectWorkspace, type SessionSort } from "@minih-agent/shared";
 import {
   normalizeOrigins,
   type SessionOrigin,
@@ -6,18 +6,13 @@ import {
 export type { SessionSort } from "@minih-agent/shared";
 export { sortSessions, sessionIsPinned, sessionIsArchived } from "@minih-agent/shared";
 
-/** Local copy keeps this pure module runnable in Node's TS test loader. */
+/**
+ * The sidebar's key for a project path: the shared rule, or `null` when the path
+ * is blank. Kept as a re-export rather than a copy so the sidebar, the session
+ * list, and the Host's `projects` table cannot disagree about one folder.
+ */
 export function normalizeProjectPath(projectPath?: string | null): string | null {
-  const value = projectPath?.trim();
-  if (!value) return null;
-  let normalized = value.replace(/\\/g, "/");
-  // Strip the Windows extended-length prefix (`//?/C:/...` → `C:/...`)
-  if (/^\/\/\?\/[A-Za-z]:\//.test(normalized)) {
-    normalized = normalized.slice(4);
-  }
-  // Remove trailing slashes but keep the one after a drive letter (e.g. `C:/`)
-  normalized = normalized.replace(/(?<![A-Za-z]:)\/+$/, "");
-  return normalized || "/";
+  return projectPathKey(projectPath);
 }
 
 export type ProjectSort = "recent" | "created" | "oldest" | "name" | "manual";

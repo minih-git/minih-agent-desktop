@@ -1,4 +1,4 @@
-import type { SessionSummary } from "@minih-agent/shared";
+import { projectDisplayName, projectPathKey, type SessionSummary } from "@minih-agent/shared";
 
 export type SessionProject = {
   path: string;
@@ -6,23 +6,11 @@ export type SessionProject = {
   updatedAt: number;
 };
 
-function projectName(path: string): string {
-  const parts = path.replace(/[\\/]+$/, "").split(/[\\/]/).filter(Boolean);
-  return parts[parts.length - 1] || path;
-}
-
-function normalizedProjectKey(projectPath?: string | null): string | null {
-  const value = projectPath?.trim();
-  if (!value) return null;
-  const normalized = value.replace(/\\/g, "/").replace(/\/+$/, "");
-  return normalized || "/";
-}
-
 export function collectSessionProjects(sessions: SessionSummary[]): SessionProject[] {
   const projects = new Map<string, SessionProject>();
 
   for (const session of sessions) {
-    const normalizedPath = normalizedProjectKey(session.projectPath);
+    const normalizedPath = projectPathKey(session.projectPath);
     if (!normalizedPath || !session.projectPath) continue;
 
     const updatedAt = Date.parse(session.updatedAt);
@@ -30,7 +18,7 @@ export function collectSessionProjects(sessions: SessionSummary[]): SessionProje
     if (!existing) {
       projects.set(normalizedPath, {
         path: session.projectPath,
-        name: projectName(session.projectPath),
+        name: projectDisplayName(session.projectPath, null) ?? session.projectPath,
         updatedAt: Number.isFinite(updatedAt) ? updatedAt : 0,
       });
       continue;

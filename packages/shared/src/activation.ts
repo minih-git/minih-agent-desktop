@@ -28,6 +28,8 @@ export type ActivationState = "off" | "projects" | "global";
 /** Default for anything installed before scopes existed, and for new installs. */
 export const GLOBAL_SCOPE: ActivationScope = { mode: "global", projects: [] };
 
+import { projectPathKey } from "./project-path.js";
+
 /** Anything carrying an activation decision: plugin, MCP server, user skill. */
 export type Activatable = {
   enabled: boolean;
@@ -35,19 +37,15 @@ export type Activatable = {
 };
 
 /**
- * Storage spelling of a project path: forward slashes, no trailing separator.
+ * Storage spelling of a project path, as this module's `""`-for-blank convention
+ * needs it: `projectPathKey` with the empty string standing in for "no path".
  *
- * Mirrors `normalize_project_path` in host-core's `db.rs` so a path chosen in
- * the scope picker compares equal to the one recorded in the `projects` table.
+ * The rule itself is shared (`project-path.ts`, mirroring host-core's
+ * `normalize_project_path`), so a path picked in the scope picker compares equal
+ * to the row the Host stored.
  */
 export function normalizeProjectPath(path: string | null | undefined): string {
-  const trimmed = (path ?? "").trim();
-  if (!trimmed) return "";
-  let normalized = trimmed.replace(/\\/g, "/");
-  while (normalized.length > 1 && normalized.endsWith("/") && !normalized.endsWith(":/")) {
-    normalized = normalized.slice(0, -1);
-  }
-  return normalized;
+  return projectPathKey(path) ?? "";
 }
 
 /**

@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import {
   activationState,
   normalizeProjectPath,
+  projectDisplayName,
   resolveScope,
   withProject,
   withoutProject,
@@ -65,12 +66,6 @@ const STATE_HINT_KEYS: Record<ActivationState, string> = {
   global: "extensions.scope.globalHint",
 };
 
-/** Trailing path segment, which is what the user recognizes a project by. */
-export function projectLabel(path: string): string {
-  const normalized = normalizeProjectPath(path);
-  const parts = normalized.split("/").filter(Boolean);
-  return parts[parts.length - 1] || normalized || path;
-}
 
 function StateIcon({ state }: { state: ActivationState }) {
   if (state === "off") return <IconPower size={13} />;
@@ -296,12 +291,12 @@ function ScopeProjectsSummary({
       seen.add(key);
       out.push({
         path: normalizeProjectPath(path),
-        name: name || projectLabel(path),
+        name: name || projectDisplayName(path),
         current: key === normalizeProjectPath(currentProjectPath ?? "").toLocaleLowerCase(),
       });
     };
-    if (currentProjectPath) push(currentProjectPath, projectLabel(currentProjectPath));
-    for (const entry of scope.projects) push(entry, projectLabel(entry));
+    if (currentProjectPath) push(currentProjectPath, projectDisplayName(currentProjectPath));
+    for (const entry of scope.projects) push(entry, projectDisplayName(entry));
     for (const project of projects) push(project.path, project.name);
     const needle = query.trim().toLocaleLowerCase();
     if (!needle) return out;
@@ -348,7 +343,7 @@ function ScopeProjectsSummary({
               {count === 0
                 ? t("extensions.scope.pickProjects")
                 : count === 1
-                  ? projectLabel(scope.projects[0])
+                  ? projectDisplayName(scope.projects[0])
                   : t("extensions.scope.projectCount", { count })}
             </button>
             {count === 0 ? (

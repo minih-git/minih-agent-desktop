@@ -1,0 +1,24 @@
+{
+  "_comment": "The project-path key rule, shared by packages/shared/src/project-path.test.ts and crates/host-core/src/db/tests.rs. Both implementations read this file, so the Rust authority and the TS mirror cannot drift.",
+  "keys": [
+    { "input": "/home/user/project", "key": "/home/user/project", "why": "a plain POSIX path is already its key" },
+    { "input": "  /home/user/project  ", "key": "/home/user/project", "why": "the input is trimmed" },
+    { "input": "/home/user/project/", "key": "/home/user/project", "why": "one trailing separator is dropped" },
+    { "input": "/home/user/project///", "key": "/home/user/project", "why": "every trailing separator is dropped" },
+    { "input": "C:\\Users\\mi\\project", "key": "C:/Users/mi/project", "why": "backslashes become forward slashes" },
+    { "input": "C:\\Users\\mi\\project\\", "key": "C:/Users/mi/project", "why": "backslashes first, then the trailing separator" },
+    { "input": "C:/Users/mi/project", "key": "C:/Users/mi/project", "why": "a forward-slash Windows path is unchanged" },
+    { "input": "C:\\", "key": "C:/", "why": "a drive root keeps its separator" },
+    { "input": "C:/", "key": "C:/", "why": "a forward-slash drive root is unchanged" },
+    { "input": "//?/C:/Users/mi/project", "key": "C:/Users/mi/project", "why": "the extended-length drive prefix is dropped" },
+    { "input": "//?/D:/work/app", "key": "D:/work/app", "why": "the prefix rule is not specific to C:" },
+    { "input": "//?/C:/", "key": "C:/", "why": "prefix dropped, drive root kept" },
+    { "input": "\\\\?\\C:\\Users\\mi\\project", "key": "C:/Users/mi/project", "why": "the backslash prefix becomes the same key" },
+    { "input": "//?/UNC/server/share", "key": "//?/UNC/server/share", "why": "a UNC path is not a drive prefix; it stays as it is" },
+    { "input": "//?/UNC/server/share/", "key": "//?/UNC/server/share", "why": "only the trailing separator goes" },
+    { "input": "/", "key": "/", "why": "the filesystem root is a key" },
+    { "input": "  ", "key": null, "why": "a blank path has no key" },
+    { "input": "", "key": null, "why": "an empty path has no key" },
+    { "input": null, "key": null, "why": "an absent path has no key" }
+  ]
+}

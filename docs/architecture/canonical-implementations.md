@@ -44,6 +44,26 @@ Allowed with a reason:
 - `packages/plugin-sdk/src/index.ts` — A doc comment that states the key's shape for plugin authors; those packages cannot import the desktop module and it builds nothing.
 - `**/*.test.*` — Tests build the key literals a boundary must read; they are fixtures, not a second implementation.
 
+## project-path: A project path key and the label a project is shown by
+
+- Canonical module: `packages/shared/src/project-path.ts`
+- Exports: `projectPathKey`, `projectDisplayName`
+- Rule: `projectPathKey` mirrors host-core's `normalize_project_path`: trim, backslashes to forward slashes, drop the `//?/X:/` drive prefix, drop trailing separators but keep a drive root, and answer `null` for a blank path. `projectDisplayName` prefers a trimmed saved name, then the last path segment, then the path. Keys stay case-sensitive; only the activation-scope comparison folds case, and it is a separate function.
+
+Forbidden outside the canonical module:
+
+- `replace(All)?\(/(\\\\|\\\\\\\\/)+/g, "/"\).{0,40}replace(All)?\(/\\/\+\$/` — Normalises a project path by hand (separators, then a trailing strip); call projectPathKey.
+- `replace\(/\(\?<!\[A-Za-z\]:\)\\/\+\$/, ""\)` — Strips trailing separators with a drive-root guard of its own; call projectPathKey.
+- `\bfunction (projectName|projectLabel|projectBasename|projectNameOf)\s*\(` — Declares a second project label; call projectDisplayName.
+
+Allowed with a reason:
+
+- `packages/shared/src/project-path.ts` — The canonical module itself.
+- `packages/shared/src/project-path.test.ts` — The fixture table the module is pinned by.
+- `**/*.test.*` — Tests carry the old bodies and fixture paths they compare against; they are the baseline, not an implementation.
+- `apps/desktop/resources/plugins/pi.file-manager/main.js` — A bundled plugin's own main.js normalises a panel-relative path inside the plugin sandbox; it cannot import the shared module.
+- `packages/agent-runtime/src/prompt-templates.ts` — Normalises a template NAME inside a plugin package (never a project path); it only shares the two string operations.
+
 ## rpc-error-code: Reading the application error code of a failed call
 
 - Canonical module: `packages/shared/src/rpc-error.ts`

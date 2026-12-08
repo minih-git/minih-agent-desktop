@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  projectDisplayName,
   type GlobalPermissionMode,
   type ProjectRecord,
   type ScheduledSessionMode,
@@ -19,11 +20,6 @@ export type ScheduledModelSelection = {
   thinkingLevel?: SessionThinkingLevel;
 };
 
-function projectLabel(path: string, name?: string): string {
-  if (name?.trim()) return name.trim();
-  const segments = path.replaceAll("\\", "/").split("/").filter(Boolean);
-  return segments.at(-1) || path;
-}
 
 export function ScheduledExecutionSettings({
   workspacePath,
@@ -63,7 +59,7 @@ export function ScheduledExecutionSettings({
       const key = value.replaceAll("\\", "/").toLocaleLowerCase();
       if (seen.has(key)) return;
       seen.add(key);
-      result.push({ id: value, label: projectLabel(value, name) });
+      result.push({ id: value, label: projectDisplayName(value, name) });
     };
     add(workspacePath);
     add(currentWorkspacePath);

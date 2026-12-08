@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useBlockingOverlay } from "../lib/blocking-overlay";
 import { portalToBody } from "../lib/portal-visibility";
 import { useTranslation } from "react-i18next";
-import type { ProjectGroupRecord, ProjectGroupRoot } from "@minih-agent/shared";
+import { projectPathKey, type ProjectGroupRecord, type ProjectGroupRoot } from "@minih-agent/shared";
 import { api } from "../lib/api";
 import { projectGroupWriteError } from "../lib/project-group-errors";
 import { MAX_PROJECT_NAME_CHARS } from "../lib/sidebar-preferences";
@@ -37,9 +37,13 @@ function folderParent(path: string) {
   return parts.length > 1 ? `…/${parts.slice(-2, -1)[0]}` : path;
 }
 
-function samePath(left: string, right: string) {
-  return left.trim().replace(/\\/g, "/").replace(/\/+$/, "") ===
-    right.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+/**
+ * Whether two dialog inputs name one folder. The key rule is shared
+ * (`projectPathKey`), so `C:\` and `C:/` are one folder here exactly as they are
+ * in the sidebar and in the Host's `projects` table.
+ */
+function samePath(left: string, right: string): boolean {
+  return projectPathKey(left) === projectPathKey(right);
 }
 
 export function ProjectEditDialog({

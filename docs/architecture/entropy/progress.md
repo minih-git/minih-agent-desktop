@@ -444,3 +444,78 @@ ADR 0343 still said the wire shape was untouched.
 
 **Gates.** `vitest run src/rpc-error.test.ts` → 32 passed; `docs` package tests →
 13 passed; `pnpm lint` → pass (canonical guard 3 concepts / 0 violations).
+
+## Batch 4 — the project path key and the project label (2026-12-08)
+
+Branch `refactor/entropy-governance-2` from `e285c6ccc`; new worktree
+`.worktree/entropy-governance-2`.
+
+**Concept before → after.** "Which project is this path, and what is it called"
+was seven key copies and seven label copies:
+
+- keys: `src/lib/sidebar-preferences.ts`, `src/lib/sidebar-session-groups.ts`
+  (byte-identical), `packages/shared/src/activation.ts` (answered `""`, never
+  stripped `//?/`), `src/lib/recent-projects.ts` and `src/lib/session-projects.ts`
+  (`/\/+$/` turned `C:/` into `C:`), and `samePath` in both project dialogs;
+- labels: `ChatSurface.tsx`, `ConversationTopbar.tsx` (no trim, so a
+  whitespace-only name won), `Sidebar.tsx`, `extensions/ScopeControl.tsx`,
+  `settings/AgentCapabilityLayout.tsx`, `scheduled/ScheduledExecutionSettings.tsx`,
+  `lib/session-projects.ts`, plus `folderNameFromPath`, `projectNameOf` and
+  `projectBasename` under other names.
+
+After: `projectPathKey` and `projectDisplayName` in
+`packages/shared/src/project-path.ts`. The key mirrors host-core's
+`normalize_project_path`; both implementations read
+`packages/shared/fixtures/project-path.fixture.json`, so the authority and the
+mirror cannot drift.
+
+**Bugs found and fixed.** B3 and B4 (below), each with a failing test first.
+
+**Guard.** The `project-path` concept: a hand-rolled
+"separators then trailing strip", the drive-root-guard regex, and a second
+`projectName`/`projectLabel`/`projectBasename`/`projectNameOf` declaration fail
+`pnpm lint`. The first two patterns were narrowed after the first run: an earlier
+version flagged 66 sites, because stripping a trailing slash from a *URL* is not
+this concept. Two `replace`-pair sites that survived the narrowing are allowed
+with reasons (`pi.file-manager`'s plugin `main.js`, and
+`agent-runtime/prompt-templates.ts`, which normalises a template name).
+`normalizeWorkPanelFilePath`, `fs-policy`, `workspace-files`, `session-media`,
+`theme-css` and `project-instructions` were checked and are different concepts;
+they need no allow after the narrowing.
+
+- Manual violation: appending `probeProjectPath` (trim → separators → trailing
+  strip) to `src/lib/session-projects.ts` reported
+  `session-projects.ts:37: project-path: Normalises a project path by hand…` and
+  exit 1; restored, then `4 concepts, no violations`.
+
+**Not merged, deliberately.** `host-core`'s `project_display_name` (which answers
+`workspace` when a path has no segment) stays Rust-side and separate from
+`projectDisplayName`: one names a stored row, the other labels a renderer row.
+
+**Colour input unchanged.** `projectColor` still hashes exactly the string it is
+given. The recent list now dedupes and keys by `projectPathKey`, but the colour
+argument at every call site is what it was, so no existing project changes
+colour. A legacy-comparison test (`test/project-path-key.test.mjs`, palette and
+hash copied from `origin/main`) pins that.
+
+**Checks run.**
+
+| Check | Result |
+| --- | --- |
+| `vitest run src/project-path.test.ts` (shared) | 25 passed (19 fixture rows + 6 rules) |
+| `cargo test -p host-core normalize_project_path` (rustc 1.95.0) | 2 passed — incl. `normalize_project_path_matches_the_shared_fixture_table` |
+| `node --test test/project-path-key.test.mjs` | 5 passed (2 failed before the fix) |
+| `node --test test/project-display-name.test.mjs` | 4 passed (baseline body compared inline) |
+| `node --test test/*.test.mjs` (apps/desktop) | 5777 tests, 5773 passed, 0 failed, 4 skipped |
+| `vitest run` (shared, agent-runtime, host-runtime, agent-host, racp, plugin-sdk, i18n, voice-runtime, plugin-devkit, remote-web, remote-gateway, agent-host-cli) | 2136 / 1924 / 238 / 103 / 214 / 466 / 33 / 52 / 52 / 1093 / 243 / 82 passed, 0 failed, 1 skipped |
+| `pnpm --filter @minih-agent/docs test` | 13 passed |
+| `pnpm … build:js`, `--filter @minih-agent/desktop build`, `typecheck` | pass |
+| `pnpm … lint` | pass (canonical guard: 4 concepts, 0 violations) |
+| `node scripts/check-architecture.mjs` | pass |
+| `pnpm … check:agent-policy` | pass (34,025 bytes) |
+
+Notes on the environment: `cargo` on this host is 1.90 by default and the pinned
+`easytier` needs 1.95, so the Rust check ran under `rustup run 1.95.0 cargo`;
+`--config.verify-deps-before-run=false` was used for every `pnpm` command, and
+`apps/desktop/test/import-groups.test.mjs` was updated to assert
+`projectDisplayName` (its `projectNameOf` wrapper was deleted).
