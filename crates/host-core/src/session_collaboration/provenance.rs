@@ -40,10 +40,10 @@ pub fn prepare_append(
             if let Some(carried) = repository::get(db, claimed_id)? {
                 if carried.target_session_id == session_id
                     && carried.content == message.content
-                    && message
+                    && !message
                         .attachments
                         .as_ref()
-                        .is_none_or(|items| items.is_empty())
+                        .is_some_and(|items| !items.is_empty())
                     && (carried.status == "queued" || carried.host_turn_id.as_deref() == Some(turn))
                 {
                     message.session_message = Some(repository::origin(&carried));
