@@ -235,6 +235,7 @@ pub(super) async fn restore(
             resources: candidate.resources.clone(),
             devices: current_head.devices.clone(),
         });
+        capture_cache::note_skipped(&st, &outcome.skipped);
         if held_keys.is_empty() {
             clear_pending(&st)?;
         } else {
