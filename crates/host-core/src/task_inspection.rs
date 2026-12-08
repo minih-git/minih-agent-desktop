@@ -192,16 +192,17 @@ pub fn inspect(db: &Database, now: i64) -> Result<Value> {
                     }
                 }
             }
-            "person/accept"
+            "person/accept" => {
                 // Accepted work is not waiting on the person any more: the merge
                 // is a later, deliberate step (0.5 slice 4b).
-                if candidate.accepted_at.is_none() => {
+                if candidate.accepted_at.is_none() {
                     if let Some(age) = stage_age {
                         if age >= ACCEPT_WAIT_MS {
                             push("accept-wait", age)?;
                         }
                     }
                 }
+            }
             "blocked" | "failed" => {
                 if let Some(age) = stage_age {
                     if age >= STUCK_MS {
