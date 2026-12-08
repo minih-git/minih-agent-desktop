@@ -346,12 +346,12 @@ input validation, all covered by the suites above.
 Review verdict was CHANGES REQUESTED. The three batch commits are unamended; this
 entry records what the review found and what changed.
 
-**B1 (blocker): the docs gate failed.** `docs/scripts/check-docs.test.mjs`
+**Review item B1 (blocker): the docs gate failed.** `docs/scripts/check-docs.test.mjs`
 requires every ADR file to have an index row. ADR 0343 had none, because the
 `docs` package's tests were never run. Fixed: a `0343` row in
 `docs/adr/README.md`, and `pnpm -r test` now includes the docs package.
 
-**B2 (blocker): P3 was violated, and the characterization test was written from
+**Review item B2 (blocker): P3 was violated, and the characterization test was written from
 the new code, not the old.** On `origin/main`, `pluginCallErrorCode` returned the
 raw value:
 
@@ -367,7 +367,7 @@ carries `legacyPluginCallErrorCode` (the origin/main body, verbatim) and asserts
 comparison bites: putting the batch-1 implementation back fails 6 of the 14.
 ADR 0343 item P3's claim was corrected and the mistake recorded in the entry.
 
-**B3 (blocker): an unrecorded change on a frozen surface.** `packages/racp/src/jsonrpc.ts`
+**Review item B3 (blocker): an unrecorded change on a frozen surface.** `packages/racp/src/jsonrpc.ts`
 (`errorObjectFrom`) had started preferring `data.errorCode` and skipping empty
 strings; `client.ts` (`toRacpError`) and `operations.ts` (the pairing catch) had
 started reading `data.errorCode` too. RACP wire codes are frozen, so all three
@@ -382,7 +382,7 @@ and a `RacpError`. Proof: re-applying `errorCodeOf` fails 2 of the 7 with
 `expected 'INVALID_PARAMS' to be ''`. The three files carry a reasoned allow entry
 in the canonical registry.
 
-**B4 (also required): empty-string audit, and one real tightening.** Measuring
+**Review item B4 (also required): empty-string audit, and one real tightening.** Measuring
 every old/new reader pair on nine empty-string shapes showed the empty nested code
 was being treated as a code, which let it shadow a real flat one. `rpcErrorCode`
 now counts only a **non-empty** string on either layer; `errorCodeOf` already did.
@@ -393,7 +393,7 @@ reader shape and the consequence; the two authorized fallback changes
 the only ones that alter a reported value, and `plugin-credential-slots`'s
 `hostErrorCode` has no difference at all.
 
-**B5 (also required): the AGENTS bytes went up.** The combined total was 34,074,
+**Review item B5 (also required): the AGENTS bytes went up.** The combined total was 34,074,
 28 above the pre-batch 34,046, though the brief required a net decrease. The two
 added pointers are now one sentence each; the total is **34,025**, below the
 pre-batch value, and `AGENTS_BYTE_BUDGET` is lowered to 34,025. Proof the ratchet
@@ -469,7 +469,7 @@ After: `projectPathKey` and `projectDisplayName` in
 `packages/shared/fixtures/project-path.fixture.json`, so the authority and the
 mirror cannot drift.
 
-**Bugs found and fixed.** B3 and B4 (below), each with a failing test first.
+**Bugs found and fixed.** B4 and B5 (below), each with a failing test first.
 
 **Guard.** The `project-path` concept: a hand-rolled
 "separators then trailing strip", the drive-root-guard regex, and a second
@@ -722,7 +722,7 @@ and `optional_i64`; `rpc/task_rpc.rs` had `param` and `rpc/worktree_rpc.rs` had
 `str_param`, both byte-identical to each other. After: `rpc/params.rs` is the one
 reader, and the guard's `rpc-param-reader` concept fails a sixth.
 
-**The copies disagreed, and one disagreement was a live bug (B5).**
+**The copies disagreed, and one disagreement was a live bug (B6).**
 
 | Copy | `required_str` | What it did to a caller |
 | --- | --- | --- |
@@ -869,7 +869,7 @@ implementations, and they disagreed on two things:
 After: `packages/shared/src/byte-size.ts` exports `formatByteSize`, and six of
 the seven call the one implementation.
 
-**Bug B6, reproduced before it was fixed.** A 2 GiB value printed
+**Bug B9, reproduced before it was fixed.** A 2 GiB value printed
 `2048.00 MB`, `2048.0 MB` and `2097152 KB` on the three surfaces with no GB
 branch. Every copy now steps up, and `byte-size.test.ts` pins
 `1024 ** 3 → "1.00 GB"`, `2 * 1024 ** 3 → "2.00 GB"` and `1024 ** 4 → "1.00 TB"`.
@@ -1234,3 +1234,10 @@ deadness; an unmarked entry can never be excused by existing alone.
 14 tests pass; the dead-allow audit across every concept reports no remaining
 whole-file exemption outside the marked kinds; a probe appended to
 `lib/tool-presentation.ts` still reports one violation at line 836 and exits 1.
+
+## Field test (item 15)
+
+Three plan-only sessions on `main`, each given a recent-style requirement that named
+no canonical module, all found the right modules and passed. The outcome, the
+before/after table, the bug list with IDs B1a–B11, and what the programme
+deliberately left undone are in [report.md](report.md).

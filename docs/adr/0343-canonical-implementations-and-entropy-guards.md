@@ -575,6 +575,16 @@ keeps a line-scoped entry. What protects all three is not an allow entry but
 against the frozen wire vocabulary case by case; the ADR records that division so a
 later reader does not mistake the absent entry for an oversight.
 
+## Outcome (2026-12-09)
+
+The programme is complete: batches 1–13 landed as PRs #321–#325, and a field test of
+three fresh plan-only sessions found the canonical module for every requirement
+without being told which one to use. Per-concept before/after, the bug list with
+IDs, the machine check behind each concept, and the follow-ups this programme
+deliberately did not take are recorded in
+[the final report](../architecture/entropy/report.md); this decision record does not
+restate them.
+
 ## Consequences
 
 - A new helper that duplicates a registered concept fails `pnpm lint`, with the
