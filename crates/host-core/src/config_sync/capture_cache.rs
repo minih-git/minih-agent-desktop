@@ -69,15 +69,9 @@ pub(crate) fn note_skipped(st: &AppState, skipped: &[super::domains::SkippedEnti
     if let Ok(mut slot) = st.config_sync_last_capture.lock() {
         if let Some(capture) = slot.as_mut() {
             for entity in skipped {
-                if !capture
-                    .snapshot
-                    .skipped_entities
-                    .iter()
-                    .any(|existing| {
-                        existing.domain == entity.domain
-                            && existing.entity_id == entity.entity_id
-                    })
-                {
+                if !capture.snapshot.skipped_entities.iter().any(|existing| {
+                    existing.domain == entity.domain && existing.entity_id == entity.entity_id
+                }) {
                     capture.snapshot.skipped_entities.push(entity.clone());
                 }
             }
@@ -99,7 +93,9 @@ fn newest_mtime(root: &Path, depth: u8, visited: &mut usize) -> Option<SystemTim
     if *visited > 20_000 || depth > 6 {
         return None;
     }
-    let mut newest = fs::metadata(root).ok().and_then(|meta| meta.modified().ok());
+    let mut newest = fs::metadata(root)
+        .ok()
+        .and_then(|meta| meta.modified().ok());
     let Ok(entries) = fs::read_dir(root) else {
         return newest;
     };
@@ -165,7 +161,12 @@ pub(crate) fn fingerprint(st: &AppState) -> String {
             .unwrap_or_default(),
     ] {
         let newest = newest_mtime(&root, 0, &mut visited).map_or_else(
-            || format!("{root:?}=unreadable:{}", SystemTime::now().elapsed().is_ok()),
+            || {
+                format!(
+                    "{root:?}=unreadable:{}",
+                    SystemTime::now().elapsed().is_ok()
+                )
+            },
             |time| format!("{root:?}={}", mtime_millis(time)),
         );
         parts.push(newest);
@@ -187,7 +188,8 @@ pub(crate) fn unchanged_since_last_tick(st: &AppState, now: Instant) -> Option<b
     let mut slot = st.config_sync_fingerprint.lock().ok()?;
     match slot.as_ref() {
         Some((previous, taken_at))
-            if previous == &current && now.saturating_duration_since(*taken_at) < FINGERPRINT_TTL =>
+            if previous == &current
+                && now.saturating_duration_since(*taken_at) < FINGERPRINT_TTL =>
         {
             Some(true)
         }
@@ -228,7 +230,15 @@ mod tests {
 
         let first = unchanged_since_last_tick(&state, Instant::now());
         let second = unchanged_since_last_tick(&state, Instant::now());
-        assert_eq!(first, Some(false), "the first observation sets the baseline");
-        assert_eq!(second, Some(true), "an unchanged input is reported unchanged");
+        assert_eq!(
+            first,
+            Some(false),
+            "the first observation sets the baseline"
+        );
+        assert_eq!(
+            second,
+            Some(true),
+            "an unchanged input is reported unchanged"
+        );
     }
 }

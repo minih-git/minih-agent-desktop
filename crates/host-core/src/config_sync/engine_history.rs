@@ -164,7 +164,13 @@ pub(super) async fn restore(
         read_remote_revision(&transport, &config, &key, revision_id, &NoSyncProgress).await?;
     {
         let st = state.lock().await;
-        create_recovery_point(&st, &mut config, &key, base.as_ref().map(|b| b.shared.clone()), local.clone())?;
+        create_recovery_point(
+            &st,
+            &mut config,
+            &key,
+            base.as_ref().map(|b| b.shared.clone()),
+            local.clone(),
+        )?;
         save_config(&st, &config)?;
     }
     let candidate = LocalSnapshot {
@@ -186,14 +192,21 @@ pub(super) async fn restore(
         let mut clock = clock_for_config(&config);
         let mut restored = candidate.manifest.clone();
         for entity in &mut restored.entities {
-            entity.clock = Some(clock::EntityClock::from_parts(clock.stamp(), &config.device_id));
+            entity.clock = Some(clock::EntityClock::from_parts(
+                clock.stamp(),
+                &config.device_id,
+            ));
         }
         let approvals = candidate
             .manifest
             .entities
             .iter()
             .filter_map(|entity| {
-                approval_reason(entity, manifest_map(base.as_ref().map(|b| &b.shared)).get(&entity_key(entity))).map(|reason| {
+                approval_reason(
+                    entity,
+                    manifest_map(base.as_ref().map(|b| &b.shared)).get(&entity_key(entity)),
+                )
+                .map(|reason| {
                     let mut kept = BTreeMap::new();
                     for id in &entity.resource_ids {
                         if let Some(bytes) = candidate.resources.get(id) {

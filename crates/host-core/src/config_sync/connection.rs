@@ -225,7 +225,9 @@ pub(super) fn config_from_input(
     // knows what the user asked for; it has no effect once a baseline exists.
     let join_strategy = match input.get("joinStrategy") {
         Some(value) => JoinStrategy::parse(Some(value))?,
-        None => existing.map(|value| value.join_strategy).unwrap_or_default(),
+        None => existing
+            .map(|value| value.join_strategy)
+            .unwrap_or_default(),
     };
     Ok(StoredConfig {
         format: FORMAT.into(),
@@ -290,8 +292,8 @@ pub(super) fn config_from_input(
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use crate::providers::ProviderCreateInput;
     use super::*;
+    use crate::providers::ProviderCreateInput;
 
     #[test]
     fn control_root_strips_the_data_plane_suffix() {

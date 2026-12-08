@@ -42,7 +42,8 @@ pub fn prepare_append(
                     && carried.content == message.content
                     && message
                         .attachments
-                        .as_ref().is_none_or(|items| items.is_empty())
+                        .as_ref()
+                        .is_none_or(|items| items.is_empty())
                     && (carried.status == "queued" || carried.host_turn_id.as_deref() == Some(turn))
                 {
                     message.session_message = Some(repository::origin(&carried));

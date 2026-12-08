@@ -119,7 +119,10 @@ async fn handle(mut stream: TcpStream, state: Arc<Mutex<FixtureState>>) {
                 None,
             )
         } else if state.has_listing && path.starts_with("/api/client-backup/list") {
-            let query = path.split_once('?').map(|(_, query)| query).unwrap_or_default();
+            let query = path
+                .split_once('?')
+                .map(|(_, query)| query)
+                .unwrap_or_default();
             let mut prefix = String::new();
             let mut after = String::new();
             let mut limit = 200usize;
@@ -430,9 +433,11 @@ async fn listing_pages_through_a_namespace_and_omits_the_last_cursor() -> Result
         let name = format!("vault/v1/objects/object-{index}");
         assert!(transport.put_if_none(&name, vec![b'x'; index + 1]).await?);
     }
-    assert!(transport
-        .put_if_none("vault/other/objects/foreign", b"y".to_vec())
-        .await?);
+    assert!(
+        transport
+            .put_if_none("vault/other/objects/foreign", b"y".to_vec())
+            .await?
+    );
     let (first, next) = transport
         .list_objects("vault/v1/", None, 2)
         .await?
@@ -451,7 +456,9 @@ async fn listing_pages_through_a_namespace_and_omits_the_last_cursor() -> Result
         "the last page omits the cursor field entirely"
     );
     assert!(
-        second.iter().all(|object| object.name.starts_with("vault/v1/")),
+        second
+            .iter()
+            .all(|object| object.name.starts_with("vault/v1/")),
         "a listing never reports another namespace"
     );
     Ok(())
@@ -461,7 +468,11 @@ async fn listing_pages_through_a_namespace_and_omits_the_last_cursor() -> Result
 async fn delete_reports_gone_as_false_and_a_missing_endpoint_as_none() -> Result<()> {
     let fixture = fixture_with_listing().await;
     let transport = RouterTransport::new(&config(&fixture.endpoint))?;
-    assert!(transport.put_if_none("vault/v1/objects/doomed", b"x".to_vec()).await?);
+    assert!(
+        transport
+            .put_if_none("vault/v1/objects/doomed", b"x".to_vec())
+            .await?
+    );
     assert_eq!(
         transport.delete("vault/v1/objects/doomed").await?,
         Some(true)

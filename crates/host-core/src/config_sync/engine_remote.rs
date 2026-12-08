@@ -141,7 +141,9 @@ pub(super) async fn read_remote_head(
         bail!("CONFIG_SYNC_UNSUPPORTED: remote head format is not supported");
     }
     if head.version > FORMAT_VERSION {
-        bail!("CONFIG_SYNC_VERSION_SKEW: the vault was written by a newer build; upgrade this device");
+        bail!(
+            "CONFIG_SYNC_VERSION_SKEW: the vault was written by a newer build; upgrade this device"
+        );
     }
     if head.version == 0 {
         bail!("CONFIG_SYNC_UNSUPPORTED: remote head format is not supported");

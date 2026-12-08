@@ -4,11 +4,11 @@
 //! header, real encrypted revisions, real conditional writes. The unit-level
 //! merge rules live in `merge_v2`, `clock`, `migrate_v2`, `gc` and `resolutions`;
 //! what is asserted here is what a device ends up doing.
+use super::clock::EntityClock;
 use super::engine_test_support::{
     app_setting, approve_all, configure_test_device, configure_test_device_mode, entity_of,
     pending_approvals, published_manifest, run_in_isolated_process, skipped_reasons, RouterFixture,
 };
-use super::clock::EntityClock;
 use super::*;
 use crate::config_sync::domains::{
     refresh_digest, DOMAIN_APPLICATION, DOMAIN_INSTRUCTIONS, DOMAIN_MCP, DOMAIN_SKILLS,
@@ -43,17 +43,19 @@ async fn publish_revision(
     };
     let account = configured_account(device, &config).await?;
     let transport = account_transport(&account).await?;
-    let (head, etag) = read_remote_head(&transport, &config, &key).await?.unwrap_or((
-        RemoteHead {
-            format: FORMAT.into(),
-            version: FORMAT_VERSION,
-            revision_id: String::new(),
-            history: Vec::new(),
-            devices: Vec::new(),
-            retired_devices: Vec::new(),
-        },
-        None,
-    ));
+    let (head, etag) = read_remote_head(&transport, &config, &key)
+        .await?
+        .unwrap_or((
+            RemoteHead {
+                format: FORMAT.into(),
+                version: FORMAT_VERSION,
+                revision_id: String::new(),
+                history: Vec::new(),
+                devices: Vec::new(),
+                retired_devices: Vec::new(),
+            },
+            None,
+        ));
     let revision_id = Uuid::new_v4().to_string();
     let manifest = RevisionManifest {
         format: REVISION_FORMAT.into(),
@@ -95,16 +97,7 @@ async fn publish_revision(
 }
 
 fn portable(domain: &str, id: &str, payload: Value, hlc: &str, deleted: bool) -> PortableEntity {
-    let mut entity = domains::entity(
-        domain,
-        id,
-        id,
-        payload,
-        false,
-        false,
-        false,
-        Vec::new(),
-    );
+    let mut entity = domains::entity(domain, id, id, payload, false, false, false, Vec::new());
     entity.deleted = deleted;
     entity.clock = Some(EntityClock {
         hlc: hlc.into(),
@@ -137,15 +130,17 @@ async fn an_unresolved_divergence_on_the_peer_never_deletes_local_entities() -> 
             enabled: Some(true),
             ..McpServerInput::default()
         })?;
-        state.user_skills.create(crate::user_skills::UserSkillInput {
-            id: Some("kept-skill".into()),
-            name: Some("Kept skill".into()),
-            level: Some("global".into()),
-            body: Some("Keep this body.".into()),
-            enabled: Some(true),
-            shape: Some("dir".into()),
-            ..crate::user_skills::UserSkillInput::default()
-        })?;
+        state
+            .user_skills
+            .create(crate::user_skills::UserSkillInput {
+                id: Some("kept-skill".into()),
+                name: Some("Kept skill".into()),
+                level: Some("global".into()),
+                body: Some("Keep this body.".into()),
+                enabled: Some(true),
+                shape: Some("dir".into()),
+                ..crate::user_skills::UserSkillInput::default()
+            })?;
         state
             .user_subagents
             .create(crate::user_subagents::UserSubagentInput {
@@ -242,7 +237,9 @@ async fn an_unresolved_divergence_on_the_peer_never_deletes_local_entities() -> 
     assert!(after.entities.iter().all(|entity| !entity.deleted));
     let resolutions = list_resolutions(device.clone()).await?;
     assert!(
-        resolutions.as_array().is_some_and(|items| !items.is_empty()),
+        resolutions
+            .as_array()
+            .is_some_and(|items| !items.is_empty()),
         "the folded side is recorded so it can be brought back"
     );
     Ok(())
@@ -293,14 +290,20 @@ async fn different_application_fields_both_apply_and_the_same_field_records_the_
         pending_approvals(&merged).is_empty(),
         "application preferences never need an approval"
     );
-    assert_eq!(app_setting(&*device_b.lock().await, "theme"), Some(json!("light")));
+    assert_eq!(
+        app_setting(&*device_b.lock().await, "theme"),
+        Some(json!("light"))
+    );
     assert_eq!(
         app_setting(&*device_b.lock().await, "language"),
         Some(json!("zh-CN"))
     );
     let resolutions = list_resolutions(device_b.clone()).await?;
     assert_eq!(
-        resolutions.as_array().map(|items| items.len()).unwrap_or_default(),
+        resolutions
+            .as_array()
+            .map(|items| items.len())
+            .unwrap_or_default(),
         before_count,
         "disjoint fields converge without a new loser: {resolutions}"
     );
@@ -321,7 +324,11 @@ async fn different_application_fields_both_apply_and_the_same_field_records_the_
     sync_now(device_b.clone(), tx.clone()).await?;
     let resolutions = list_resolutions(device_b.clone()).await?;
     let items = resolutions.as_array().expect("resolution list");
-    assert_eq!(items.len(), 1, "one losing version is recorded: {resolutions}");
+    assert_eq!(
+        items.len(),
+        1,
+        "one losing version is recorded: {resolutions}"
+    );
     assert_eq!(items[0]["domain"], DOMAIN_APPLICATION);
     // Restore the newest version that actually carries preferences.
     let ids = items
@@ -331,12 +338,8 @@ async fn different_application_fields_both_apply_and_the_same_field_records_the_
     let before_restore = app_setting(&*device_b.lock().await, "theme");
     let mut restored = json!(null);
     for candidate in &ids {
-        let attempt = restore_resolution(
-            device_b.clone(),
-            json!({"id": candidate}),
-            tx.clone(),
-        )
-        .await;
+        let attempt =
+            restore_resolution(device_b.clone(), json!({"id": candidate}), tx.clone()).await;
         match attempt {
             Ok(value) => {
                 restored = value;
@@ -434,7 +437,9 @@ async fn instruction_edits_merge_by_line_and_an_overlap_keeps_one_version() -> R
     );
     let resolutions = list_resolutions(device_b.clone()).await?;
     assert!(
-        resolutions.as_array().is_some_and(|items| !items.is_empty()),
+        resolutions
+            .as_array()
+            .is_some_and(|items| !items.is_empty()),
         "the losing version stays restorable: {resolutions}"
     );
     Ok(())
@@ -489,7 +494,9 @@ async fn a_new_device_joins_without_a_conflict_under_each_strategy() -> Result<(
         if strategy != "preferLocal" {
             let resolutions = list_resolutions(device_b.clone()).await?;
             assert!(
-                resolutions.as_array().is_some_and(|items| !items.is_empty()),
+                resolutions
+                    .as_array()
+                    .is_some_and(|items| !items.is_empty()),
                 "{strategy}: the local version stays restorable"
             );
         }
@@ -547,15 +554,17 @@ async fn a_linked_skill_is_reported_and_never_deleted() -> Result<()> {
     let device = configure_test_device(directory.path(), router.endpoint()).await?;
     {
         let mut state = device.lock().await;
-        state.user_skills.create(crate::user_skills::UserSkillInput {
-            id: Some("linked-skill".into()),
-            name: Some("Linked skill".into()),
-            level: Some("global".into()),
-            body: Some("Installed elsewhere.".into()),
-            enabled: Some(true),
-            shape: Some("dir".into()),
-            ..crate::user_skills::UserSkillInput::default()
-        })?;
+        state
+            .user_skills
+            .create(crate::user_skills::UserSkillInput {
+                id: Some("linked-skill".into()),
+                name: Some("Linked skill".into()),
+                level: Some("global".into()),
+                body: Some("Installed elsewhere.".into()),
+                enabled: Some(true),
+                shape: Some("dir".into()),
+                ..crate::user_skills::UserSkillInput::default()
+            })?;
     }
     let (tx, _rx) = mpsc::unbounded_channel();
     sync_now(device.clone(), tx.clone()).await?;
@@ -586,9 +595,7 @@ async fn a_linked_skill_is_reported_and_never_deleted() -> Result<()> {
     let skipped = skipped_reasons(&state);
     #[cfg(unix)]
     assert!(
-        skipped
-            .iter()
-            .any(|(_, reason)| reason == "symlinkRoot"),
+        skipped.iter().any(|(_, reason)| reason == "symlinkRoot"),
         "a linked package is reported, not fatal: {skipped:?}"
     );
     let after = published_manifest(&device).await?;
@@ -639,15 +646,17 @@ async fn capabilities_apply_automatically_and_only_execution_surfaces_wait() -> 
             enabled: Some(true),
             ..McpServerInput::default()
         })?;
-        state.user_skills.create(crate::user_skills::UserSkillInput {
-            id: Some("auto-skill".into()),
-            name: Some("Auto skill".into()),
-            level: Some("global".into()),
-            body: Some("Applies without asking.".into()),
-            enabled: Some(true),
-            shape: Some("dir".into()),
-            ..crate::user_skills::UserSkillInput::default()
-        })?;
+        state
+            .user_skills
+            .create(crate::user_skills::UserSkillInput {
+                id: Some("auto-skill".into()),
+                name: Some("Auto skill".into()),
+                level: Some("global".into()),
+                body: Some("Applies without asking.".into()),
+                enabled: Some(true),
+                shape: Some("dir".into()),
+                ..crate::user_skills::UserSkillInput::default()
+            })?;
         state
             .user_subagents
             .create(crate::user_subagents::UserSubagentInput {
@@ -824,7 +833,9 @@ async fn a_v1_vault_is_folded_and_a_v1_build_refuses_the_new_head() -> Result<()
     assert_eq!(raw["version"], json!(FORMAT_VERSION));
     // The folded side is restorable, so the pair was not merely dropped.
     let resolutions = list_resolutions(device.clone()).await?;
-    assert!(resolutions.as_array().is_some_and(|items| !items.is_empty()));
+    assert!(resolutions
+        .as_array()
+        .is_some_and(|items| !items.is_empty()));
     Ok(())
 }
 
@@ -967,9 +978,9 @@ async fn public_state_never_captures_and_reports_a_failure_as_data() -> Result<(
         "a sync leaves a capture the page can read: {after}"
     );
     assert!(
-        after.get("devices").is_some_and(|devices| devices
-            .as_array()
-            .is_some_and(|items| items.len() == 1)),
+        after
+            .get("devices")
+            .is_some_and(|devices| devices.as_array().is_some_and(|items| items.len() == 1)),
         "the vault reports this device: {after}"
     );
     // A state read that cannot decrypt its pending bundle still answers, and
@@ -997,5 +1008,100 @@ async fn public_state_never_captures_and_reports_a_failure_as_data() -> Result<(
         assert_eq!(value["configured"], true);
         clear_pending(&state)?;
     }
+    Ok(())
+}
+
+/// A device that does not sync credentials still owns the env **keys** of an MCP
+/// server. Adding one has to reach the vault and has to ask on the peer, because
+/// that is the execution surface an approval exists for.
+#[tokio::test]
+async fn an_env_key_added_without_credentials_publishes_and_asks_the_peer() -> Result<()> {
+    if run_in_isolated_process(
+        "config_sync::engine::v2_tests::an_env_key_added_without_credentials_publishes_and_asks_the_peer",
+    )? {
+        return Ok(());
+    }
+    let router = RouterFixture::start().await;
+    let directory_a = tempfile::tempdir()?;
+    let directory_b = tempfile::tempdir()?;
+    let device_a = configure_test_device_mode(
+        directory_a.path(),
+        router.endpoint(),
+        "sync",
+        json!({ "includeSecrets": false, "categories": { "credentials": false } }),
+    )
+    .await?;
+    let device_b = configure_test_device_mode(
+        directory_b.path(),
+        router.endpoint(),
+        "sync",
+        json!({ "includeSecrets": false, "categories": { "credentials": false } }),
+    )
+    .await?;
+    let (tx, _rx) = mpsc::unbounded_channel();
+    {
+        let mut state = device_a.lock().await;
+        state.mcp_servers.upsert(McpServerInput {
+            id: "keyed-server".into(),
+            label: Some("Keyed MCP".into()),
+            level: Some("global".into()),
+            transport: Some("stdio".into()),
+            command: Some("keyed-mcp".into()),
+            env: Some(BTreeMap::from([("FIRST".to_string(), "one".to_string())])),
+            enabled: Some(true),
+            ..McpServerInput::default()
+        })?;
+    }
+    sync_now(device_a.clone(), tx.clone()).await?;
+    sync_now(device_b.clone(), tx.clone()).await?;
+    approve_all(&device_b, &tx).await?;
+    let published = published_manifest(&device_a).await?;
+    let entity = published
+        .entities
+        .iter()
+        .find(|entity| entity.domain == DOMAIN_MCP)
+        .expect("mcp entity");
+    assert_eq!(
+        entity.payload["envKeys"],
+        json!(["FIRST"]),
+        "the peer learns the key set without the values"
+    );
+
+    // One more env entry, still without syncing any value.
+    {
+        let mut state = device_a.lock().await;
+        state.mcp_servers.upsert(McpServerInput {
+            id: "keyed-server".into(),
+            label: Some("Keyed MCP".into()),
+            level: Some("global".into()),
+            transport: Some("stdio".into()),
+            command: Some("keyed-mcp".into()),
+            env: Some(BTreeMap::from([
+                ("FIRST".to_string(), "one".to_string()),
+                ("SECOND".to_string(), "two".to_string()),
+            ])),
+            enabled: Some(true),
+            ..McpServerInput::default()
+        })?;
+    }
+    sync_now(device_a.clone(), tx.clone()).await?;
+    let published = published_manifest(&device_a).await?;
+    let entity = published
+        .entities
+        .iter()
+        .find(|entity| entity.domain == DOMAIN_MCP)
+        .expect("mcp entity");
+    assert_eq!(
+        entity.payload["envKeys"],
+        json!(["FIRST", "SECOND"]),
+        "a key added on a device without credentials must still be published"
+    );
+    let received = sync_now(device_b.clone(), tx.clone()).await?;
+    assert!(
+        pending_approvals(&received)
+            .iter()
+            .any(|(_, _, domain)| domain == DOMAIN_MCP),
+        "a new env key is an execution-surface change: {received}"
+    );
     Ok(())
 }
