@@ -16,7 +16,7 @@
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { PluginManifest } from "@minih-agent/plugin-sdk";
-import type { PluginRendererDescriptor } from "@minih-agent/shared";
+import { errorCodeOf, type PluginRendererDescriptor } from "@minih-agent/shared";
 
 export const RENDERER_EXTENSION_PERMISSION = "renderer.extension";
 
@@ -142,11 +142,6 @@ function jsonText(value: unknown): string | undefined {
   } catch {
     return undefined;
   }
-}
-
-function errorCodeOf(error: unknown): string | undefined {
-  const code = (error as { code?: unknown } | null)?.code;
-  return typeof code === "string" && code ? code : undefined;
 }
 
 /**

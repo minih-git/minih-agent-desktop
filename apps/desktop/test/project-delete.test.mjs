@@ -357,7 +357,7 @@ test("the delete dialog reports success once and localizes the busy refusal", ()
   assert.equal((confirmBlock.match(/onError\(/g) ?? []).length, 2);
   // The host refuses with CONFLICT while a task runs; the dialog must show the
   // same localized explanation the menu guard uses instead of the raw message.
-  assert.match(confirmBlock, /errorCode === ErrorCodes\.CONFLICT/);
+  assert.match(confirmBlock, /errorCodeOf\(error\) === ErrorCodes\.CONFLICT/);
   assert.match(
     confirmBlock,
     /onError\(new Error\(t\("project\.deleteRunningBlocked"\)\)\)/,

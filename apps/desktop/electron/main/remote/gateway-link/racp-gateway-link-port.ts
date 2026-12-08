@@ -13,13 +13,12 @@ import type { GatewayLinkPort } from "./gateway-link-port.js";
  */
 
 /**
- * RACP reports enrollment failures as `HostLinkError.code`, but the desktop IPC
- * layer surfaces `errorCode` (see `ipc/register.ts`), so an unconverted error
- * reaches the settings page as `INTERNAL` and loses its reason. Keep the code,
- * the message, and the original error as `cause`; everything else passes
+ * RACP reports enrollment failures as `HostLinkError.code`; promote it so the
+ * failure carries the declared `errorCode` shape the rest of the app reads.
+ * Keep the message and the original error as `cause`; everything else passes
  * through untouched.
  */
-function withErrorCode(error: unknown): unknown {
+function promoteHostLinkFailure(error: unknown): unknown {
   if (!(error instanceof HostLinkError)) return error;
   return Object.assign(new Error(error.message, { cause: error }), { errorCode: error.code });
 }
@@ -29,7 +28,7 @@ export const racpGatewayLinkPort = {
     try {
       return await enrollHostLink(input);
     } catch (error) {
-      throw withErrorCode(error);
+      throw promoteHostLinkFailure(error);
     }
   },
   start(options) {
@@ -38,7 +37,7 @@ export const racpGatewayLinkPort = {
     } catch (error) {
       // A rejected Gateway URL throws synchronously; the service reports the
       // reason through the same status path as an asynchronous failure.
-      throw withErrorCode(error);
+      throw promoteHostLinkFailure(error);
     }
   },
 } satisfies GatewayLinkPort;

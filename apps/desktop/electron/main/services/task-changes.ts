@@ -1,4 +1,4 @@
-import { IPC, type TaskList, type TaskView, type TasksChangedEvent } from "@minih-agent/shared";
+import { errorCodeOf, IPC, type TaskList, type TaskView, type TasksChangedEvent } from "@minih-agent/shared";
 
 /**
  * The one place a task change reaches the renderer.
@@ -38,9 +38,14 @@ type Host = { call<T>(method: string, params?: Record<string, unknown>): Promise
  */
 const TRANSIENT_HOST_FAILURES = new Set(["HOST_UNAVAILABLE"]);
 
-function errorCode(error: unknown): string | undefined {
-  const code = (error as { code?: unknown } | null)?.code;
-  return typeof code === "string" ? code : undefined;
+/**
+ * The transient set is matched against the code the failure declares, which is
+ * `errorCode` (or `data.errorCode` past a Host boundary) — the renderer-shaped
+ * string `code` is read too, because the same refusal reaches both layers.
+ */
+function transientHostFailure(error: unknown): string | undefined {
+  const code = errorCodeOf(error);
+  return code !== undefined && TRANSIENT_HOST_FAILURES.has(code) ? code : undefined;
 }
 
 export function createTaskChangeAnnouncer({
@@ -106,8 +111,8 @@ export function createTaskChangeAnnouncer({
     try {
       tasks = ((await host.call("task.list", {})) as TaskList).tasks ?? [];
     } catch (error) {
-      const code = errorCode(error);
-      if (code !== undefined && TRANSIENT_HOST_FAILURES.has(code)) return;
+      if (transientHostFailure(error) !== undefined) return;
+      const code = errorCodeOf(error);
       log("Task stages could not be read back after a delivery changed", {
         error: error instanceof Error ? error.message : String(error),
         ...(code ? { code } : {}),

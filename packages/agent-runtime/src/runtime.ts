@@ -103,6 +103,7 @@ import {
 import {
   DEFAULT_COMMAND_TIMEOUT_MS,
   OAUTH_AUTH_KIND,
+  rpcErrorCode,
   type TrustedExtensionCommand,
   type TrustedExtensionDiagnostic,
   type TrustedExtensionSpec,
@@ -6991,9 +6992,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         } catch (error) {
           const recovery = planWorkspaceRequiredResult(error);
           if (recovery) return recovery;
-          const errorCode =
-            (error as { data?: { errorCode?: string } })?.data?.errorCode ??
-            "PLAN_SUBMIT_FAILED";
+          const errorCode = rpcErrorCode(error) ?? "PLAN_SUBMIT_FAILED";
           return {
             content: [
               {

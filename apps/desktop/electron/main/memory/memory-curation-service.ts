@@ -16,7 +16,7 @@
  */
 
 import { completeOneShot as completeOneShotImpl, type RuntimeProviderConfig } from "@minih-agent/agent-runtime";
-import type { AppSettings, LearnedMemoryCurationInput } from "@minih-agent/shared";
+import { errorCodeOf, type AppSettings, type LearnedMemoryCurationInput } from "@minih-agent/shared";
 import type { Context } from "@earendil-works/pi-ai";
 import type { Logger } from "../logger";
 import type { RuntimeModelResolver } from "../runtime/model-resolution";
@@ -280,10 +280,7 @@ export function createMemoryCurationService(deps: MemoryCurationDeps): MemoryCur
         text = completion.text;
         usageTokens = Number(completion.usage?.totalTokens ?? 0);
       } catch (error) {
-        const code =
-          (error as { errorCode?: string })?.errorCode ??
-          (error as { data?: { errorCode?: string } })?.data?.errorCode ??
-          "MODEL_CALL_FAILED";
+        const code = errorCodeOf(error) ?? "MODEL_CALL_FAILED";
         const failed = (await host.call("memory.curation.fail", {
           ...scopeParams(target),
           owner: CURATION_LEASE_OWNER,

@@ -36,8 +36,8 @@ import {
   PREPARE_DEADLINE_MS,
   RESERVATION_TIMEOUT_MS,
   TOTAL_CONNECT_TIMEOUT_MS,
-  errorCode,
   fingerprint,
+  liveErrorOutcome,
   liveError,
   liveVoiceFromSettings,
   ownerKey,
@@ -709,7 +709,7 @@ export class LiveCallService {
     // Only the first failure is the cause; later failures are consequences of
     // the same teardown and would bury it.
     if (!slot.error) {
-      slot.error = { ...errorCode(error), stage };
+      slot.error = { ...liveErrorOutcome(error), stage };
       this.deps.log?.("warn", "live voice call failed", {
         callId: slot.callId,
         adapterId: slot.binding?.adapterId ?? "unknown",

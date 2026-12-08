@@ -1,7 +1,8 @@
-import type {
-  RemoteGatewayAccountComputers,
-  RemoteGatewayLinkState,
-  RemoteGatewayStatus,
+import {
+  errorCodeOf,
+  type RemoteGatewayAccountComputers,
+  type RemoteGatewayLinkState,
+  type RemoteGatewayStatus,
 } from "@minih-agent/shared";
 
 /**
@@ -35,13 +36,6 @@ export function remoteGatewayStateKey(state: RemoteGatewayLinkState): string {
     case "error":
       return "settings.remoteGateway.stateError";
   }
-}
-
-function errorCodeOf(error: unknown): string | undefined {
-  if (!error || typeof error !== "object") return undefined;
-  if ("errorCode" in error && typeof error.errorCode === "string") return error.errorCode;
-  if ("code" in error && typeof error.code === "string") return error.code;
-  return undefined;
 }
 
 /**

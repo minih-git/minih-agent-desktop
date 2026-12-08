@@ -17,7 +17,7 @@
  */
 
 import { completeOneShot as completeOneShotImpl, type RuntimeProviderConfig } from "@minih-agent/agent-runtime";
-import type { AppSettings } from "@minih-agent/shared";
+import { errorCodeOf, type AppSettings } from "@minih-agent/shared";
 import type { Context } from "@earendil-works/pi-ai";
 import type { Logger } from "../logger";
 import type { RuntimeModelResolver } from "../runtime/model-resolution";
@@ -225,10 +225,7 @@ export function createTaskExperienceService(
         text = completion.text;
         usageTokens = Number(completion.usage?.totalTokens ?? 0);
       } catch (error) {
-        const code =
-          (error as { errorCode?: string })?.errorCode ??
-          (error as { data?: { errorCode?: string } })?.data?.errorCode ??
-          "MODEL_CALL_FAILED";
+        const code = errorCodeOf(error) ?? "MODEL_CALL_FAILED";
         await host.call("task.experience.fail", { taskId: id, code: String(code).slice(0, 64) });
         // The spend happened even though the answer did not arrive.
         await host.call("memory.extraction.budget", { day, tokens: usageTokens });

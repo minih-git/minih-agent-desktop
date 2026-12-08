@@ -7,6 +7,7 @@ import { realpath, stat } from "node:fs/promises";
 import {
   IPC,
   ErrorCodes,
+  rpcErrorCode,
   type ActivationScope,
   type AppSettings,
   type AppNotification,
@@ -137,8 +138,7 @@ export function createPluginServices({
 }: PluginServicesDependencies) {
   // A plugin request can lose its race with host shutdown or restart.
   const isHostUnavailable = (error: unknown): boolean =>
-    (error as { errorCode?: string } | null | undefined)?.errorCode ===
-    ErrorCodes.HOST_UNAVAILABLE;
+    rpcErrorCode(error) === ErrorCodes.HOST_UNAVAILABLE;
   const pluginPanels = new PluginPanelHost(
     async (pluginId, channel, payload, context) =>
       plugins.invokePanelBridge(pluginId, channel, payload, context),

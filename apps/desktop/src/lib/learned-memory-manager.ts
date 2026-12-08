@@ -1,3 +1,4 @@
+import { errorCodeOf } from "@minih-agent/shared";
 import type {
   LearnedMemoryEntry,
   LearnedMemoryKind,
@@ -33,20 +34,13 @@ export function managerRequest(options: {
   };
 }
 
-/** The stable error code a refused call carries, whichever layer reported it. */
-export function memoryErrorCode(error: unknown): string {
-  const withCode = error as { errorCode?: unknown; data?: { errorCode?: unknown } } | null;
-  const code = withCode?.errorCode ?? withCode?.data?.errorCode;
-  return typeof code === "string" ? code : "";
-}
-
 /**
  * An edit carries the revision it read. When another writer moved past it the
  * host refuses with `MEMORY_REVISION_CONFLICT`, and the manager says so and
  * reloads instead of overwriting what that writer stored.
  */
 export function editConflicted(error: unknown): boolean {
-  return memoryErrorCode(error) === "MEMORY_REVISION_CONFLICT";
+  return errorCodeOf(error) === "MEMORY_REVISION_CONFLICT";
 }
 
 /** Escape closes the manager unless a request is in flight. */

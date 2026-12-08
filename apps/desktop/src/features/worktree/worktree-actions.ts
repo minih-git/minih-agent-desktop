@@ -1,4 +1,4 @@
-import { WorktreeErrorCodes, type WorktreeProbeResult } from "@minih-agent/shared";
+import { WorktreeErrorCodes, errorCodeOf, type WorktreeProbeResult } from "@minih-agent/shared";
 import type { TFunction } from "i18next";
 import { api } from "../../lib/api";
 import { useAppStore } from "../../stores/app-store";
@@ -29,14 +29,6 @@ const ERROR_KEYS: Record<string, string> = {
   [WorktreeErrorCodes.REMOTE_UNSUPPORTED]: "worktree.errors.remoteUnsupported",
 };
 
-/** The `WORKTREE_*` code of an API error; `invoke` stores it as `code`. */
-export function worktreeErrorCode(error: unknown): string | undefined {
-  if (!error || typeof error !== "object") return undefined;
-  const value = error as { code?: unknown; errorCode?: unknown };
-  const code = typeof value.code === "string" ? value.code : value.errorCode;
-  return typeof code === "string" ? code : undefined;
-}
-
 /** Conflicting files reported with `WORKTREE_CONFLICT`. */
 export function worktreeConflictFiles(error: unknown): string[] {
   const details = (error as { details?: { files?: unknown } } | null)?.details;
@@ -47,7 +39,7 @@ export function worktreeConflictFiles(error: unknown): string[] {
 
 /** A localized sentence for a worktree error, or the host's own message. */
 export function worktreeErrorMessage(error: unknown, t: TFunction): string {
-  const key = ERROR_KEYS[worktreeErrorCode(error) ?? ""];
+  const key = ERROR_KEYS[errorCodeOf(error) ?? ""];
   if (key) return t(key);
   if (error instanceof Error) return error.message;
   const message = (error as { message?: unknown } | null)?.message;
@@ -85,7 +77,7 @@ export type MergeFailureState =
  * after the preview is previewed again; anything else is a plain error.
  */
 export function mergeFailureState(error: unknown, t: TFunction): MergeFailureState {
-  const code = worktreeErrorCode(error);
+  const code = errorCodeOf(error);
   if (code === WorktreeErrorCodes.CONFLICT) {
     return { phase: "conflict", files: worktreeConflictFiles(error) };
   }
@@ -111,7 +103,7 @@ export async function syncIsolatedSession(sessionId: string, t: TFunction): Prom
     }
   } catch (error) {
     const files =
-      worktreeErrorCode(error) === WorktreeErrorCodes.CONFLICT ? worktreeConflictFiles(error) : [];
+      errorCodeOf(error) === WorktreeErrorCodes.CONFLICT ? worktreeConflictFiles(error) : [];
     showToast(
       files.length > 0
         ? t("worktree.sync.conflict", { files: files.join(", ") })

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { LearnedMemoryKind, LearnedMemoryScopeKind, UiMessage } from "@minih-agent/shared";
+import { errorCodeOf, type LearnedMemoryKind, type LearnedMemoryScopeKind, type UiMessage } from "@minih-agent/shared";
 import { api } from "../../../lib/api";
 import { toolResultPayload } from "../../../lib/tool-presentation";
 import { Button, Textarea } from "../../../components/ui";
@@ -122,8 +122,8 @@ export function MemoryRememberReceipt({ message }: { message: UiMessage }) {
       }
       if (result.entry) setRestoredId(result.entry.id);
     } catch (error) {
-      const code = (error as { errorCode?: unknown })?.errorCode;
-      setRestoreFailed(typeof code === "string" ? `memory.reason.${code}` : "memory.reason.INTERNAL");
+      const code = errorCodeOf(error);
+      setRestoreFailed(code ? `memory.reason.${code}` : "memory.reason.INTERNAL");
     } finally {
       setRestoring(false);
     }
@@ -207,8 +207,8 @@ export function MemoryRememberReceipt({ message }: { message: UiMessage }) {
       });
       setDraft(null);
     } catch (error) {
-      const code = (error as { errorCode?: unknown })?.errorCode;
-      setFailed(typeof code === "string" ? `memory.reason.${code}` : "memory.reason.INTERNAL");
+      const code = errorCodeOf(error);
+      setFailed(code ? `memory.reason.${code}` : "memory.reason.INTERNAL");
     } finally {
       setBusy(false);
     }

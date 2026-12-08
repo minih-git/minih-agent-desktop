@@ -89,6 +89,11 @@ jobs:
       - name: Check text contrast floors
         run: node scripts/check-text-contrast.mjs && node --test scripts/check-text-contrast.test.mjs
 
+      - name: Check canonical implementations
+        # The guard's own fixture test runs here too: a guard whose failure
+        # direction is not proven is indistinguishable from no guard.
+        run: node scripts/check-canonical-implementations.mjs && node --test scripts/check-canonical-implementations.test.mjs
+
       # `xvfb-run` gives the Electron interaction tests their DISPLAY; every other
       # package's tests ignore it. `MINIH_E2E_TIMEOUT_SCALE` widens their kill and
       # `node:test` budgets for a two-core runner without a GPU — timeouts only,

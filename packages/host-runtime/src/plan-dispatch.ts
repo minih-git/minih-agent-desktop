@@ -1,4 +1,4 @@
-import { ErrorCodes, type PlanExecution, type PlanExecutionFinishStatus } from "@minih-agent/shared";
+import { ErrorCodes, rpcErrorCode, type PlanExecution, type PlanExecutionFinishStatus } from "@minih-agent/shared";
 
 import type { HostRpc } from "./host-ports.js";
 import type { LaunchResolver } from "./launch-resolver.js";
@@ -154,10 +154,7 @@ export class PlanExecutionDispatcher {
           turnId,
         });
       } catch (error) {
-        const errorCode =
-          (error as { data?: { errorCode?: string } })?.data?.errorCode ||
-          (error as { errorCode?: string })?.errorCode ||
-          "PLAN_EXECUTION_INTERRUPTED";
+        const errorCode = rpcErrorCode(error) || "PLAN_EXECUTION_INTERRUPTED";
         if (turnId) await this.options.runtime.finishTurn(initial.sessionId, "error", errorCode, { turnId });
         if (claimed) await this.finishApprovedExecution(initial.id, "interrupted", errorCode);
         this.options.log("warn", "approved plan execution failed to start", {

@@ -98,7 +98,7 @@
     "docs:build": "pnpm --filter @minih-agent/docs build",
     "docs:preview": "pnpm --filter @minih-agent/docs preview",
     "docs:check": "pnpm --filter @minih-agent/docs check:locales && pnpm --filter @minih-agent/docs check:docs",
-    "lint": "pnpm lint:biome && pnpm -r --if-present lint",
+    "lint": "pnpm lint:biome && pnpm -r --if-present lint && node scripts/check-canonical-implementations.mjs",
     "host:dev": "cargo run -p host-core",
     "clean": "pnpm -r --if-present clean && cargo clean",
     "lint:biome": "biome lint",

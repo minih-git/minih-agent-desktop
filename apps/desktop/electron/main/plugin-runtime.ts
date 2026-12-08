@@ -120,6 +120,7 @@ import {
   type KeepWarmResult,
   type ModelKind,
   BUILTIN_SPEECH_PROTOCOL_IDS,
+  rpcErrorCode,
 } from "@minih-agent/shared";
 import {
   previewFile,
@@ -998,18 +999,21 @@ function apiError(code: string, message: string): PluginApiError {
  * can branch on the same documented code the app uses instead of reading every
  * service failure as a generic one. Every other host boundary reads the same
  * precedence — `data.errorCode`, then `errorCode`, then `code`.
+ *
+ * Exported because it is the plugin-visible contract, pinned by
+ * `test/plugin-runtime-error-code.test.mjs`.
  */
-function pluginCallErrorCode(error: unknown): string {
-  const candidate = error as
-    | { code?: string; errorCode?: string; data?: { errorCode?: string } }
-    | null
-    | undefined;
-  return (
-    candidate?.data?.errorCode ??
-    candidate?.errorCode ??
-    candidate?.code ??
-    "PLUGIN_API_FAILED"
-  );
+export function pluginCallErrorCode(error: unknown): string {
+  const declared = rpcErrorCode(error);
+  if (declared) return declared;
+  // A numeric `code` is a JSON-RPC slot rather than a code. It is still passed
+  // through, because the plugin-visible output is frozen by decision
+  // 2026-12-08 (see docs/adr/0343-canonical-implementations-and-entropy-guards.md
+  // and the characterization test in plugin-runtime-error-code.test.mjs).
+  const code = (error as { code?: unknown } | null | undefined)?.code;
+  if (typeof code === "string" && code) return code;
+  if (typeof code === "number") return String(code);
+  return "PLUGIN_API_FAILED";
 }
 
 function pluginActionEnum(schema: unknown): readonly string[] | null {

@@ -22,6 +22,7 @@ import {
   type BotProfile,
   normalizeBotProfile,
   normalizeMode,
+  rpcErrorCode,
   type Risk,
   type SessionThinkingLevel,
   ErrorCodes as SharedErrorCodes,
@@ -140,8 +141,7 @@ export function createSessionLaunchRuntime({
     runtimeState, vendorOAuth, modelsDevCatalog, bindingForModel, normalizeThinkingLevel,
   });
   const isHostUnavailable = (error: unknown): boolean =>
-    (error as { errorCode?: string } | null | undefined)?.errorCode ===
-    ErrorCodes.HOST_UNAVAILABLE;
+    rpcErrorCode(error) === ErrorCodes.HOST_UNAVAILABLE;
   async function refreshUserMcp(
     projectPath: string | null | undefined = getWorkspacePath(),
   ): Promise<McpServerRecord[]> {
@@ -503,8 +503,7 @@ export function createSessionLaunchRuntime({
       } catch (error) {
         // Only the stable error code is logged: a memory read never puts entry
         // text or host internals into the log.
-        const code = (error as { data?: { errorCode?: string }; errorCode?: string } | null)
-          ?.data?.errorCode ?? (error as { errorCode?: string } | null)?.errorCode;
+        const code = rpcErrorCode(error);
         logger.app("session", "warn", "learned memory index unavailable", {
           sessionId,
           data: typeof code === "string" && code ? code : "UNAVAILABLE",

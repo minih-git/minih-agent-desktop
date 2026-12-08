@@ -1,4 +1,4 @@
-import { ErrorCodes, type MessageUsage, type UiMessage } from "@minih-agent/shared";
+import { ErrorCodes, rpcErrorCode, type MessageUsage, type UiMessage } from "@minih-agent/shared";
 
 import type { HostRpc } from "./host-ports.js";
 
@@ -21,7 +21,7 @@ type HostAvailability = HostRpc & { isAvailable?(): boolean };
 const RETRY_DELAYS_MS = [100, 250, 500, 1_000, 2_000, 4_000, 8_000] as const;
 
 function isHostUnavailable(error: unknown): boolean {
-  return (error as { errorCode?: string } | null)?.errorCode === ErrorCodes.HOST_UNAVAILABLE;
+  return rpcErrorCode(error) === ErrorCodes.HOST_UNAVAILABLE;
 }
 
 function isDuplicateMessageIdError(error: unknown): boolean {

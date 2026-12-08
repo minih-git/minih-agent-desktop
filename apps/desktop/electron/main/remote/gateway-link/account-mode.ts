@@ -2,7 +2,7 @@ import os from "node:os";
 
 import type { EasyTierStatus, RemoteGatewayAccountMode } from "@minih-agent/shared";
 
-import { isMinihRouterVendorKey } from "@minih-agent/shared";
+import { errorCodeOf, isMinihRouterVendorKey } from "@minih-agent/shared";
 
 import type { GatewayCredentialStore } from "./gateway-credential-store.js";
 import type { GatewayLinkPort, HostLinkCredentials } from "./gateway-link-port.js";
@@ -335,7 +335,7 @@ export function createAccountEnroller(options: AccountEnrollerOptions): AccountE
     } catch (error) {
       failedFor = fingerprint;
       // The reason is a Gateway error code; the key is never part of it.
-      const code = (error as { errorCode?: string } | null)?.errorCode;
+      const code = errorCodeOf(error);
       log("warn", "account mode enrollment failed", {
         code: code ?? "UNKNOWN",
         message: error instanceof Error ? error.message : String(error),

@@ -1,5 +1,5 @@
 import { RacpError } from "@minih-agent/agent-host";
-import type { RacpRemoteError } from "@minih-agent/shared";
+import { errorCodeOf, type RacpRemoteError } from "@minih-agent/shared";
 
 /**
  * JSON-RPC 2.0 framing for `RACP-WS` (spec §4.1): one UTF-8 message per text
@@ -96,13 +96,8 @@ export function errorObjectFrom(error: unknown, traceId: string): JsonRpcErrorOb
   if (error instanceof RacpError) {
     return { code: numericCodeFor(error.code), message: error.message, data: error.toRemoteError(traceId) };
   }
-  const candidate = error as { errorCode?: unknown; code?: unknown; message?: unknown; retriable?: unknown } | null;
-  const code =
-    typeof candidate?.errorCode === "string"
-      ? candidate.errorCode
-      : typeof candidate?.code === "string"
-        ? candidate.code
-        : "INTERNAL";
+  const candidate = error as { message?: unknown; retriable?: unknown } | null;
+  const code = errorCodeOf(error) ?? "INTERNAL";
   const message = error instanceof Error ? error.message : String(error);
   return {
     code: numericCodeFor(code),

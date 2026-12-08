@@ -1,4 +1,4 @@
-import type { McpOAuthLoginErrorCode } from "@minih-agent/shared";
+import { errorCodeOf, type McpOAuthLoginErrorCode } from "@minih-agent/shared";
 
 type McpOAuthErrorTranslationKey = "extensions.mcp.authDcrUnavailable";
 
@@ -23,7 +23,7 @@ export function mcpOAuthErrorTranslationKey(
  * after start reports the code on the pushed event instead.
  */
 export function mcpOAuthErrorCodeOf(error: unknown): McpOAuthLoginErrorCode | undefined {
-  const code = (error as { errorCode?: unknown } | null | undefined)?.errorCode;
+  const code = errorCodeOf(error);
   if (code === "MCP_OAUTH_DCR_UNAVAILABLE") return code;
   return undefined;
 }

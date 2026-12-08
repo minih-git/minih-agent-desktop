@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { rpcErrorFromWire, rpcErrorToWire } from "./rpc-error.js";
+import { errorCodeOf, rpcErrorCode, rpcErrorFromWire, rpcErrorToWire } from "./rpc-error.js";
 
 it("retains stable codes and existing metadata without copying private properties", () => {
   const wire = rpcErrorToWire(Object.assign(new Error("Denied"), {
@@ -20,4 +20,94 @@ it("keeps an existing nested code authoritative and preserves legacy data", () =
     expect(rpcErrorFromWire(wire).errorCode).toBe("IMAGE_FAILED");
   }
   expect(rpcErrorToWire(new Error("ordinary"))).toEqual({ code: -32000, message: "ordinary", data: undefined });
+});
+
+/**
+ * The precedence table both readers are defined by. A failure can carry a
+ * nested declared code, a flat one, a renderer string `code` and a numeric
+ * slot at once; the order below is what every boundary in the app reads.
+ */
+const PRECEDENCE = [
+  {
+    label: "nested data.errorCode wins over the flat one",
+    error: { data: { errorCode: "CONFLICT" }, errorCode: "NOT_FOUND" },
+    rpc: "CONFLICT",
+    any: "CONFLICT",
+  },
+  {
+    label: "flat errorCode is read when there is no nested one",
+    error: { errorCode: "HOST_UNAVAILABLE" },
+    rpc: "HOST_UNAVAILABLE",
+    any: "HOST_UNAVAILABLE",
+  },
+  {
+    label: "nested wins over a renderer string code",
+    error: { data: { errorCode: "CONFLICT" }, code: "AGENT_BUSY" },
+    rpc: "CONFLICT",
+    any: "CONFLICT",
+  },
+  {
+    label: "a renderer string code is a code",
+    error: { message: "moved", code: "MEMORY_REVISION_CONFLICT" },
+    rpc: undefined,
+    any: "MEMORY_REVISION_CONFLICT",
+  },
+  {
+    label: "a numeric slot is never a code",
+    error: Object.assign(new Error("failed"), { code: -32000 }),
+    rpc: undefined,
+    any: undefined,
+  },
+  {
+    label: "an errno is a string but not a declared code",
+    error: Object.assign(new Error("missing"), { code: "ENOENT" }),
+    rpc: undefined,
+    any: "ENOENT",
+  },
+  {
+    label: "a flat code wins over a numeric slot",
+    error: { code: -32000, errorCode: "IMAGE_FAILED" },
+    rpc: "IMAGE_FAILED",
+    any: "IMAGE_FAILED",
+  },
+  {
+    label: "an empty string is not a code",
+    error: { data: { errorCode: "" }, errorCode: "", code: "" },
+    rpc: "",
+    any: undefined,
+  },
+  {
+    label: "a non-string declared code is ignored",
+    error: { data: { errorCode: 500 }, errorCode: 42, code: "INVALID_PARAMS" },
+    rpc: undefined,
+    any: "INVALID_PARAMS",
+  },
+  {
+    label: "scalar and array payloads carry no code",
+    error: "boom",
+    rpc: undefined,
+    any: undefined,
+  },
+  {
+    label: "null and undefined carry no code",
+    error: null,
+    rpc: undefined,
+    any: undefined,
+  },
+];
+
+for (const row of PRECEDENCE) {
+  it(`rpcErrorCode: ${row.label}`, () => {
+    expect(rpcErrorCode(row.error)).toBe(row.rpc);
+  });
+  it(`errorCodeOf: ${row.label}`, () => {
+    expect(errorCodeOf(row.error)).toBe(row.any);
+  });
+}
+
+it("errorCodeOf never returns an empty string even when a declared code is empty", () => {
+  for (const error of [{ data: { errorCode: "" }, code: "CONFLICT" }, { errorCode: "", code: -32000 }]) {
+    const code = errorCodeOf(error);
+    expect(code === undefined || code.length > 0).toBe(true);
+  }
 });

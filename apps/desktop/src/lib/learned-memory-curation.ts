@@ -1,3 +1,4 @@
+import { errorCodeOf } from "@minih-agent/shared";
 import type { LearnedMemoryCurationOp, LearnedMemoryRevision } from "@minih-agent/shared";
 
 /**
@@ -8,19 +9,15 @@ import type { LearnedMemoryCurationOp, LearnedMemoryRevision } from "@minih-agen
  * refused because the note moved.
  */
 
-/** The error code a refused call carries, whichever layer reported it. */
-function errorCode(error: unknown): string {
-  const withCode = error as { errorCode?: unknown; data?: { errorCode?: unknown } } | null;
-  const code = withCode?.errorCode ?? withCode?.data?.errorCode;
-  return typeof code === "string" ? code : "";
-}
-
 /**
  * A note that changed after the pass: the undo changed nothing, and the user
  * has to be told why rather than have the note quietly rewritten.
+ *
+ * The refusal reaches the renderer as the string `code` the IPC boundary sets,
+ * so only a reader that also accepts that shape can see it.
  */
 export function undoConflict(error: unknown): boolean {
-  return errorCode(error) === "MEMORY_UNDO_CONFLICT";
+  return errorCodeOf(error) === "MEMORY_UNDO_CONFLICT";
 }
 
 /** The window the block summarizes, in days. */

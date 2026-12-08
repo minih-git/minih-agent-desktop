@@ -4,11 +4,12 @@ import {
   codexWorkFeedbackMessage,
   isPlaybackSignalActive,
 } from "@minih-agent/voice-runtime/live";
-import type {
-  LiveCallView,
-  LiveControlEvent,
-  LiveStatus,
-  LiveTranscriptSegment,
+import {
+  errorCodeOf,
+  type LiveCallView,
+  type LiveControlEvent,
+  type LiveStatus,
+  type LiveTranscriptSegment,
 } from "@minih-agent/shared";
 import { api } from "../../../lib/api";
 import { useAppStore } from "../../../stores/app-store";
@@ -111,7 +112,7 @@ export class LiveCallController {
       const status = await liveVoiceApi.status();
       this.patch({ status });
     } catch (error) {
-      this.patch({ errorCode: errorCode(error) });
+      this.patch({ errorCode: liveErrorCode(error) });
     }
   }
 
@@ -225,7 +226,7 @@ export class LiveCallController {
           resources.mainTerminationSettled = true;
         }
       } catch (endError) {
-        this.patch({ errorCode: errorCode(endError) });
+        this.patch({ errorCode: liveErrorCode(endError) });
       }
       await this.releaseResources(resources, Boolean(resources.callId));
       const currentCall = this.snapshot.call;
@@ -236,7 +237,7 @@ export class LiveCallController {
         starting: false,
         ...(preserveCall ? {} : { call: null }),
         ...(!cancelled
-          ? { errorCode: resources.releaseFailed ? "LIVE_MEDIA_RELEASE_UNCONFIRMED" : currentCall?.error?.code ?? errorCode(error) }
+          ? { errorCode: resources.releaseFailed ? "LIVE_MEDIA_RELEASE_UNCONFIRMED" : currentCall?.error?.code ?? liveErrorCode(error) }
           : resources.releaseFailed ? { errorCode: "LIVE_MEDIA_RELEASE_UNCONFIRMED" } : {}),
       });
       this.completeResourceLifecycle(resources);
@@ -260,7 +261,7 @@ export class LiveCallController {
         resource.releaseAckSettled = true;
       }
     } catch (error) {
-      this.patch({ errorCode: errorCode(error) });
+      this.patch({ errorCode: liveErrorCode(error) });
     }
     await this.releaseResources(resource, Boolean(resource.callId));
     this.completeResourceLifecycle(resource);
@@ -282,7 +283,7 @@ export class LiveCallController {
     } catch (error) {
       for (const track of resources.stream?.getAudioTracks() ?? []) track.enabled = false;
       resources.pcm?.applyGate(true, captureEpoch + 1);
-      this.patch({ call: { ...call, muted: true }, errorCode: errorCode(error) });
+      this.patch({ call: { ...call, muted: true }, errorCode: liveErrorCode(error) });
       await this.failActive(call.callId, error);
     }
   }
@@ -301,7 +302,7 @@ export class LiveCallController {
         this.patch({ errorCode: undefined });
       }
     } catch (error) {
-      this.patch({ errorCode: errorCode(error) });
+      this.patch({ errorCode: liveErrorCode(error) });
     }
   }
 
@@ -325,7 +326,7 @@ export class LiveCallController {
       const awaitingRelease = resources
         ? !resources.localReleaseSettled || !resources.mainTerminationSettled || Boolean(resources.callId && !resources.releaseAckSettled)
         : latest?.callId === call.callId && latest.phase === "closing";
-      this.patch({ errorCode: errorCode(error), stopping: awaitingRelease });
+      this.patch({ errorCode: liveErrorCode(error), stopping: awaitingRelease });
     }
   }
 
@@ -633,7 +634,7 @@ export class LiveCallController {
       while (completed.size > 256) completed.delete(completed.values().next().value as string);
       void liveVoiceApi.reportControlApplied({ callId, actionId, applied: true });
     } catch (error) {
-      void liveVoiceApi.reportControlApplied({ callId, actionId, applied: false, errorCode: errorCode(error) });
+      void liveVoiceApi.reportControlApplied({ callId, actionId, applied: false, errorCode: liveErrorCode(error) });
     }
   }
 
@@ -657,7 +658,7 @@ export class LiveCallController {
       while (completed.size > 256) completed.delete(completed.values().next().value as string);
       void liveVoiceApi.reportControlApplied({ callId, actionId, applied: true });
     } catch (error) {
-      void liveVoiceApi.reportControlApplied({ callId, actionId, applied: false, errorCode: errorCode(error) });
+      void liveVoiceApi.reportControlApplied({ callId, actionId, applied: false, errorCode: liveErrorCode(error) });
     }
   }
 
@@ -675,7 +676,7 @@ export class LiveCallController {
   private async failActive(callId: string, error: unknown): Promise<void> {
     const resources = this.resources.get(callId);
     if (!resources) return;
-    this.patch({ errorCode: errorCode(error) });
+    this.patch({ errorCode: liveErrorCode(error) });
     await liveVoiceApi.end({ callId, reason: "network-error" }).catch(() => undefined);
   }
 
@@ -833,16 +834,21 @@ function isLive(phase?: LiveCallView["phase"]): boolean {
   return phase !== undefined && !["idle", "ended", "failed"].includes(phase);
 }
 
-function errorCode(error: unknown): string {
-  if (error && typeof error === "object" && "name" in error && error.name === "NotAllowedError") return "LIVE_MICROPHONE_DENIED";
-  if (error && typeof error === "object" && "name" in error && ["NotFoundError", "NotReadableError", "OverconstrainedError"].includes(String(error.name))) {
-    return "LIVE_MICROPHONE_UNAVAILABLE";
+/**
+ * The live code a failed step reports.
+ *
+ * A refused microphone arrives as a `DOMException`, whose `name` names the
+ * cause; that mapping is this controller's own rule. Everything else is the
+ * canonical reader, or `LIVE_NETWORK_ERROR` when no layer declared a code.
+ */
+function liveErrorCode(error: unknown): string {
+  if (error && typeof error === "object" && "name" in error) {
+    if (error.name === "NotAllowedError") return "LIVE_MICROPHONE_DENIED";
+    if (["NotFoundError", "NotReadableError", "OverconstrainedError"].includes(String(error.name))) {
+      return "LIVE_MICROPHONE_UNAVAILABLE";
+    }
   }
-  return error && typeof error === "object" && "code" in error && typeof error.code === "string"
-    ? error.code
-    : error && typeof error === "object" && "errorCode" in error && typeof error.errorCode === "string"
-      ? error.errorCode
-      : "LIVE_NETWORK_ERROR";
+  return errorCodeOf(error) ?? "LIVE_NETWORK_ERROR";
 }
 
 async function waitForIceGathering(peer: RTCPeerConnection, signal: AbortSignal): Promise<void> {

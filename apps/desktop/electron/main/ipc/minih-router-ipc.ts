@@ -133,9 +133,11 @@ export function createMinihRouterHandlers({
     return host;
   };
   const report = (operation: string, providerId: string, error: unknown) => {
-    const data = (error as { data?: { errorCode?: string; status?: number } }).data;
+    // The Router answers with its own JSON body; `errorCode` there is a field of
+    // that response, not a code on a thrown failure.
+    const body = (error as { data?: { errorCode?: string; status?: number } }).data;
     logger.app("provider", "warn", `Minih Router ${operation} failed`, {
-      data: { providerId, errorCode: data?.errorCode, status: data?.status },
+      data: { providerId, errorCode: body?.errorCode, status: body?.status },
     });
   };
   return {

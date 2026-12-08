@@ -16,7 +16,7 @@
  */
 
 import { completeOneShot as completeOneShotImpl, type RuntimeProviderConfig } from "@minih-agent/agent-runtime";
-import type { AppSettings } from "@minih-agent/shared";
+import { errorCodeOf, type AppSettings } from "@minih-agent/shared";
 import type { Context } from "@earendil-works/pi-ai";
 import type { Logger } from "../logger";
 import {
@@ -317,10 +317,7 @@ export function createConversationSummaryService(
         text = completion.text;
         usageTokens = Number(completion.usage?.totalTokens ?? 0);
       } catch (error) {
-        const code =
-          (error as { errorCode?: string })?.errorCode ??
-          (error as { data?: { errorCode?: string } })?.data?.errorCode ??
-          "MODEL_CALL_FAILED";
+        const code = errorCodeOf(error) ?? "MODEL_CALL_FAILED";
         await host.call("conversation.summary.fail", {
           sessionId: id,
           owner: SUMMARY_LEASE_OWNER,

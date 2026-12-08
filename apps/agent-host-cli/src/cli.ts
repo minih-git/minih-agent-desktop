@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { readFile } from "node:fs/promises";
+import { rpcErrorCode } from "@minih-agent/shared";
 
 import { parseArgs, resolveConfig } from "./config.js";
 import { readAccountKey, readStdin } from "./enroll-credentials.js";
@@ -249,7 +250,7 @@ export async function runDevices(argv: string[]): Promise<number> {
 }
 
 main().catch((error) => {
-  const code = (error as { errorCode?: string })?.errorCode ?? "INTERNAL";
+  const code = rpcErrorCode(error) ?? "INTERNAL";
   process.stderr.write(`${JSON.stringify({ ts: new Date().toISOString(), level: "error", channel: "agent-host-cli", message: "agent-host-cli failed to start", data: { code, error: error instanceof Error ? error.message : String(error) } })}\n`);
   process.stdout.write(`AGENT_HOST_CLI_FAILED ${JSON.stringify({ code })}\n`);
   process.exit(1);

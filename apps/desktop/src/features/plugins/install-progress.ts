@@ -9,7 +9,7 @@
  * — is pure transformation, so it lives here rather than in the page hook that
  * owns the subscription.
  */
-import type { PluginInstallMirror, PluginInstallProgress } from "@minih-agent/shared";
+import { errorCodeOf, type PluginInstallMirror, type PluginInstallProgress } from "@minih-agent/shared";
 
 /** What the dialog asks the host for, and what a retry asks for again. */
 export type PluginInstallRequest = {
@@ -85,8 +85,7 @@ const HOST_TOO_OLD_MARKER = "PLUGIN_HOST_TOO_OLD";
  */
 export function hostTooOldRequired(error: unknown): { required?: string } | null {
   const message = error instanceof Error ? error.message : String(error);
-  const code = (error as { code?: unknown; data?: { errorCode?: unknown } } | null)?.data?.errorCode;
-  const coded = code === HOST_TOO_OLD_MARKER || (error as { code?: unknown } | null)?.code === HOST_TOO_OLD_MARKER;
+  const coded = errorCodeOf(error) === HOST_TOO_OLD_MARKER;
   if (!coded && !message.includes(HOST_TOO_OLD_MARKER)) return null;
   // The host phrases it as "... requires Minih-Agent-Desktop <version> or newer".
   const required = /requires Minih-Agent-Desktop\s+(\S+)/i.exec(message)?.[1];

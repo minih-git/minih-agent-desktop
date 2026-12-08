@@ -1,6 +1,7 @@
 import {
   ErrorCodes,
   IPC,
+  errorCodeOf,
   type AgentEventEnvelope,
   type PlanExecutionFinishStatus,
   type Risk,
@@ -211,9 +212,7 @@ export function createHostRuntime({
               executionId: q.executionId,
               ok: false,
               errorCode:
-                (e as { code?: string; errorCode?: string })?.code === "TOOL_ABORTED"
-                  ? "TOOL_ABORTED"
-                  : (e as { errorCode?: string })?.errorCode ?? "TOOL_FAILED",
+                errorCodeOf(e) === "TOOL_ABORTED" ? "TOOL_ABORTED" : errorCodeOf(e) ?? "TOOL_FAILED",
               content: { error: e instanceof Error ? e.message : String(e) },
             };
           }

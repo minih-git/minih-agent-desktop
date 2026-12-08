@@ -8,6 +8,7 @@ import {
   isCommandShellCatalog,
   normalizeMode,
   resolveBindingLimits,
+  rpcErrorCode,
   trustedExtensionAgentKeyFromProviderId,
   type CommandShellCatalog,
   type ModelBinding,
@@ -109,7 +110,7 @@ function launchError(message: string, errorCode: string): Error {
 }
 
 function isHostUnavailable(error: unknown): boolean {
-  return (error as { errorCode?: string } | null)?.errorCode === ErrorCodes.HOST_UNAVAILABLE;
+  return rpcErrorCode(error) === ErrorCodes.HOST_UNAVAILABLE;
 }
 
 /**

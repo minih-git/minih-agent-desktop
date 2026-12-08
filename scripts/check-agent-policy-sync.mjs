@@ -88,10 +88,11 @@ const REQUIRED_ANCHORS = [
     ],
   },
   {
-    id: "architecture-ratchet-hotspots",
+    // The per-file hotspot list lives in docs/architecture/allowlist.json; the
+    // policy only has to say the ratchet exists and where its boundary is.
+    id: "architecture-ratchet",
     anyOf: [
-      "apps/desktop/src/stores/app-store.ts",
-      "crates/host-core/src/db.rs",
+      "docs/architecture/allowlist.json",
     ],
   },
   {
@@ -179,6 +180,33 @@ if (agentsRaw) {
       );
     }
   }
+}
+
+/*
+ * Byte ratchet. The policy files are prompt budget: every agent reads them at
+ * the start of every task, so the combined size can only go down until the
+ * target is met. A rule that is not worth its bytes is not worth keeping.
+ *
+ * The cap is the size this repository had when the ratchet was introduced. When
+ * a change makes the files smaller, lower the cap in the same commit; never
+ * raise it.
+ */
+const AGENTS_BYTE_BUDGET = 34074;
+const AGENTS_BYTE_TARGET = 32768;
+const POLICY_FILES = ["AGENTS.md", "apps/desktop/src/AGENTS.md", "docs/plugin-plan/AGENTS.md"];
+const agentsBytes = POLICY_FILES.reduce((total, relPath) => {
+  try {
+    return total + Buffer.byteLength(readFileSync(path.join(root, relPath)));
+  } catch {
+    failures.push(`${relPath}: file is missing`);
+    return total;
+  }
+}, 0);
+if (agentsBytes > AGENTS_BYTE_BUDGET) {
+  failures.push(
+    `policy budget: the AGENTS files total ${agentsBytes} bytes, above the ${AGENTS_BYTE_BUDGET}-byte ratchet ` +
+      `(target ${AGENTS_BYTE_TARGET}). Move rules into a spec, a skill, or a mechanical check instead of growing the prompt.`,
+  );
 }
 
 if (failures.length > 0) {

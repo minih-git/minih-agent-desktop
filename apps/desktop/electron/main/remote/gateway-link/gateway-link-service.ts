@@ -1,6 +1,7 @@
 import type { AgentHost } from "@minih-agent/agent-host";
 import type { HostRpc } from "@minih-agent/host-runtime";
 import { DeviceTokenAuthenticator, RacpServer, type HostNotifier } from "@minih-agent/racp";
+import { errorCodeOf } from "@minih-agent/shared";
 import type {
   RemoteGatewayAccountMode,
   RemoteGatewayDeviceNotice,
@@ -171,7 +172,7 @@ function mapTransportState(state: HostLinkStatus["state"], enabled: boolean): Tr
 
 function failureOf(error: unknown, code: string): RemoteGatewayFailure {
   const message = error instanceof Error ? error.message : String(error);
-  const reported = (error as { errorCode?: string } | null)?.errorCode;
+  const reported = errorCodeOf(error);
   return { code: reported ?? code, message };
 }
 

@@ -1,4 +1,4 @@
-import { ErrorCodes } from "@minih-agent/shared";
+import { ErrorCodes, rpcErrorCode } from "@minih-agent/shared";
 
 /**
  * The code a failed IPC call reports to the renderer.
@@ -12,24 +12,17 @@ import { ErrorCodes } from "@minih-agent/shared";
  * (path outside the browsable root, Host unreachable, Host too old to browse)
  * was lost on the way through.
  *
- * Only a registered application code is adopted. A Node system error carries
- * `code` too (`ENOENT`, `ECONNREFUSED`), and an errno is not an application
- * code: those keep reporting `INTERNAL`.
+ * The declared part is `rpcErrorCode` (`data.errorCode`, then `errorCode`).
+ * What stays here is this boundary's own rule: only a registered application
+ * code is adopted from `code`. A Node system error carries `code` too
+ * (`ENOENT`, `ECONNREFUSED`), and an errno is not an application code: those
+ * keep reporting `INTERNAL`.
  */
 export function ipcErrorCode(error: unknown): string {
   if (!error || typeof error !== "object") return ErrorCodes.INTERNAL;
-  const fields = error as {
-    data?: { errorCode?: unknown };
-    errorCode?: unknown;
-    code?: unknown;
-  };
-  const declared = typeof fields.data?.errorCode === "string"
-    ? fields.data.errorCode
-    : typeof fields.errorCode === "string"
-      ? fields.errorCode
-      : undefined;
+  const declared = rpcErrorCode(error);
   if (declared) return declared;
-  const code = fields.code;
+  const code = (error as { code?: unknown }).code;
   if (typeof code === "string" && Object.hasOwn(ErrorCodes, code)) return code;
   return ErrorCodes.INTERNAL;
 }

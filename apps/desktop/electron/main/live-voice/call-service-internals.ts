@@ -14,7 +14,7 @@ import type {
   LiveWorkCancelQueuedOperationResult,
   LiveWorkStopOperationResult,
 } from "@minih-agent/shared";
-import { validateLiveVoiceSettings } from "@minih-agent/shared";
+import { errorCodeOf, validateLiveVoiceSettings } from "@minih-agent/shared";
 import type { LiveWorkFeedbackScheduler } from "@minih-agent/host-runtime";
 import type { LivePcmBridge } from "./audio-port";
 import type { LiveAdapter, LiveAdapterContext, LiveReceiptDelivery } from "./types";
@@ -199,8 +199,17 @@ export function transition(slot: Slot, next: LivePhase): void {
   slot.phase = next;
 }
 
-export function errorCode(error: unknown, fallback = "LIVE_NETWORK_ERROR"): { code: string; retriable: boolean } {
-  const value = error && typeof error === "object" ? error as { errorCode?: unknown; retriable?: unknown } : null;
+/**
+ * The live-call outcome of a failed step: the declared code, kept only when it
+ * is one of the live codes this service may report, and whether it can be
+ * retried. The allow-list is this boundary's own rule; the extraction is the
+ * canonical reader.
+ */
+export function liveErrorOutcome(
+  error: unknown,
+  fallback = "LIVE_NETWORK_ERROR",
+): { code: string; retriable: boolean } {
+  const retriable = (error as { retriable?: unknown } | null)?.retriable;
   const allowed = new Set<string>([
     "LIVE_DISABLED", "LIVE_NOT_CONFIGURED", "LIVE_PROVIDER_NOT_FOUND", "LIVE_AUTH_KIND_UNSUPPORTED", "LIVE_AUTH_REQUIRED",
     "LIVE_ACCOUNT_ID_MISSING", "LIVE_ACCESS_DENIED", "LIVE_RATE_LIMITED", "LIVE_PROTOCOL_UNSUPPORTED", "LIVE_PROTOCOL_ERROR",
@@ -214,6 +223,12 @@ export function errorCode(error: unknown, fallback = "LIVE_NETWORK_ERROR"): { co
     "LIVE_WORK_ADMISSION_UNKNOWN", "LIVE_WORK_PERMISSION_REQUIRED", "LIVE_WORK_SELECTION_EXPIRED",
     "LIVE_WORK_REBIND_REQUIRES_RECONNECT", "LIVE_WORK_FEEDBACK_UNDELIVERED",
   ]);
-  const code = typeof value?.errorCode === "string" && allowed.has(value.errorCode) ? value.errorCode : fallback;
-  return { code, retriable: typeof value?.retriable === "boolean" ? value.retriable : ["LIVE_TIMEOUT", "LIVE_NETWORK_ERROR", "LIVE_RATE_LIMITED"].includes(code) };
+  const reported = errorCodeOf(error);
+  const code = reported !== undefined && allowed.has(reported) ? reported : fallback;
+  return {
+    code,
+    retriable: typeof retriable === "boolean"
+      ? retriable
+      : ["LIVE_TIMEOUT", "LIVE_NETWORK_ERROR", "LIVE_RATE_LIMITED"].includes(code),
+  };
 }

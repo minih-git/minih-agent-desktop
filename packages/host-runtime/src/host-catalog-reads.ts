@@ -1,7 +1,7 @@
 import { basename } from "node:path";
 
 import { RacpError, type SessionSummary } from "@minih-agent/agent-host";
-import type { ModelBinding, RacpModelSummary, RacpProjectSummary } from "@minih-agent/shared";
+import { rpcErrorCode, type ModelBinding, type RacpModelSummary, type RacpProjectSummary } from "@minih-agent/shared";
 
 import { toSessionSummary, type HostRpc, type HostSessionRecord } from "./host-ports.js";
 
@@ -37,9 +37,7 @@ export type HostProjectRow = {
  * opaque `INTERNAL`.
  */
 export function toRacpHostError(error: unknown): never {
-  const code =
-    (error as { errorCode?: string; data?: { errorCode?: string } })?.data?.errorCode ??
-    (error as { errorCode?: string })?.errorCode;
+  const code = rpcErrorCode(error);
   const message = error instanceof Error ? error.message : String(error);
   if (code === "NOT_FOUND" || code === "SESSION_NOT_FOUND") throw new RacpError("NOT_FOUND", message);
   if (code === "CONFLICT" || (code && code.startsWith("PLAN_"))) {

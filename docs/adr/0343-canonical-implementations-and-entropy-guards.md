@@ -1,0 +1,161 @@
+# ADR 0343: Canonical implementations and entropy guards
+
+- Status: Accepted
+- Date: 2026-12-08
+- Deciders: Minih-Agent-Desktop core
+- Related: `AGENTS.md` §6, §7, §12, `docs/architecture/README.md`,
+  `docs/architecture/canonical-implementations.md`,
+  `docs/architecture/entropy/progress.md`,
+  `docs/architecture/entropy/task-pool.md`
+
+## Context
+
+A business concept that appears in five places drifts into five behaviours, and
+the drift is invisible until a user meets it. Three examples found in this
+repository's current code:
+
+- "the error code of a failed call" was re-implemented in about thirty places,
+  in four different precedence orders. The renderer's shape (a string `code`)
+  was read by two renderers and no main-process caller; two renderers missed it.
+- The learned-memory daily budget was clamped in five places, and one of them
+  clamped up while another fell back to the default, so the Settings page and
+  the background job disagreed about the same stored number.
+- The `providerId/modelId` key was formatted in fourteen places and parsed in
+  eleven, each with its own rule about the separator and empty parts.
+
+`AGENTS.md` already said "look a helper up before writing one", and
+`docs/architecture/canonical-implementations.md` did not exist to look in. The
+policy was memory, and memory is what this repository's own constitution
+(`AGENTS.md` §19) forbids as the mechanism for a repeated mistake.
+
+## Decision
+
+1. **One concept, one canonical implementation, one entry in a registry.**
+   `docs/architecture/canonical-implementations.json` records, per concept: the
+   canonical module, its exports, the rule it implements, the source patterns
+   that mean "a second copy was written here", and the paths allowed to carry
+   those patterns together with the reason. `docs/architecture/canonical-implementations.md`
+   is generated from it and is what a person or an agent reads before writing a
+   helper.
+
+2. **Machines enforce it.** `scripts/check-canonical-implementations.mjs` scans
+   the tracked sources under `apps/` and `packages/` and fails on any violation
+   the registry does not allow. It runs as the last step of the root `lint`
+   script, which CI (`.github/workflows/ci.yml`) and the release workflow both
+   run, and its own fixture test runs beside it. A stale generated table also
+   fails, so the two views cannot drift.
+
+3. **The policy files have a byte ratchet.** Combined bytes of
+   `AGENTS.md`, `apps/desktop/src/AGENTS.md`, and `docs/plugin-plan/AGENTS.md`
+   may not exceed the value committed in `scripts/check-agent-policy-sync.mjs`,
+   which is the size at the moment the ratchet was introduced. A change that
+   shrinks the files lowers the constant; no change raises it. The target is
+   32,768 bytes.
+
+4. **Copying is not merging.** Two copies with no behavioural drift are recorded
+   in the registry (or in the task pool's "Recorded, not doing"), not merged.
+   Semantically different concepts get a rename, not a shared helper. An
+   abstraction that would push no complexity onto callers when deleted is not
+   created.
+
+5. **A hotspot without tests gets tests before it is touched.**
+
+## Impact
+
+### Batch 1 (2026-12-08)
+
+**Concept changed.** "The error code of a failed call": ~27 extraction sites and
+four precedence orders → `rpcErrorCode` and `errorCodeOf` in
+`packages/shared/src/rpc-error.ts`.
+
+**Visible behaviour changes, each a fixed bug or a recorded consequence:**
+
+1. `services/task-changes.ts` no longer logs "Task stages could not be read back"
+   for a routine `HOST_UNAVAILABLE` (the code arrives on `errorCode`, and the
+   reader only looked at the string `code`). Item B1a.
+2. A refused built-in session tool reports its declared code instead of `-32000`,
+   the numeric JSON-RPC slot; a slot-only failure reports `FAILED`. Item B1b.
+3. The local MCP control plane's failure envelope reports the declared code
+   instead of `"-32000"`. Item B1b.
+4. A learned-memory edit or curation undo that another writer invalidated now
+   reaches the dialog as `MEMORY_REVISION_CONFLICT` / `MEMORY_UNDO_CONFLICT` — the
+   conflict notice plus the reload — instead of the generic error path. Item B1c.
+5. Precedence differences that disappeared, listed because each could be
+   observed:
+   - `live-call-controller` used to read `.code` before `errorCode`; it now reads
+     `data.errorCode`, then `errorCode`, then the string `code`.
+   - `learned-memory-manager` and `learned-memory-curation` used to read
+     `errorCode` before `data.errorCode`; the nested code now wins.
+   - `live-work/coordinator` and `src/lib/remote-gateway-state` used to ignore
+     `data.errorCode`; they now see it (pinned for the coordinator's family by
+     `apps/desktop/test/live-voice-outcome.test.mjs` for the live boundary).
+   - `live-voice/call-service-internals` used to read only `errorCode`; it now
+     also sees `data.errorCode`, still filtered by its own live-code allow-list.
+6. `pluginCallErrorCode` output is unchanged, including the numeric passthrough.
+   That is a decision, not an oversight: the Plugin SDK contract is
+   backward-compatible by default (decision 2026-12-08, item P3), and
+   `apps/desktop/test/plugin-runtime-error-code.test.mjs` pins it.
+7. `ipcErrorCode` keeps its own rule: the declared code, then only a `code` that
+   is registered in `ErrorCodes`, then `INTERNAL`. It delegates the declared
+   part.
+8. `apps/desktop/electron/main/ipc/minih-router-ipc.ts` is untouched: its
+   `errorCode` is a field of the Minih Router HTTP response body, a different
+   concept, and it is allowed with that reason.
+
+**Deleted because they only delegated:** `memoryErrorCode`,
+`projectGroupErrorCode`, `worktreeErrorCode`, the `errorCode` helper in
+`services/session-collaboration.ts`, and the local `errorCodeOf` in
+`services/session-messaging-tools.ts` (inlined as
+`errorCodeOf(error) ?? "FAILED"`).
+
+**Renamed to say what they are:** `errorCode` → `liveErrorOutcome` in
+`live-voice/call-service-internals.ts`; `errorCode` → `liveErrorCode` in
+`live-call-controller.ts`; `withErrorCode` → `promoteHostLinkFailure` in
+`racp-gateway-link-port.ts` (it promotes a `HostLinkError.code` into the declared
+shape; it reads nothing).
+
+**Not changed:** the `rpcErrorToWire` / `rpcErrorFromWire` wire shape, every
+string `errorCode` value, IPC shapes, moved persisted data, the process model.
+
+## Alternatives considered
+
+- **Split `pluginCallErrorCode` into the canonical reader and let the plugin see
+  `INTERNAL` instead of `-32000`.** Rejected: it changes plugin-visible output
+  for no operator benefit, and the Plugin SDK is backward-compatible by
+  default.
+- **Merge the live-voice readers with the IPC boundary's.** Rejected: the live
+  boundary owns a live-code allow-list and a `DOMException` mapping; the IPC
+  boundary owns a registry filter. Sharing the extraction is the whole overlap.
+- **A one-line rule in `AGENTS.md` instead of a guard.** Rejected for exactly
+  the reason the drift happened: a rule nobody can execute is a rule nobody
+  follows.
+- **Prune `AGENTS.md` down to 32 KB in this batch.** Deferred: the hotspot list
+  removal is the only stale block, and cutting further would have rewritten
+  policy unrelated to this change. The ratchet prevents growth in the meantime,
+  and the target stays an open item.
+
+## Consequences
+
+- A new helper that duplicates a registered concept fails `pnpm lint`, with the
+  file, the line, and the canonical alternative in the message.
+- A concept's behaviour changes in one place or not at all.
+- The registry is a reviewable artifact: adding a concept is a small JSON diff
+  plus its canonical module and test.
+- The guard's precision is a function of its patterns. A pattern that is too
+  broad forces allow entries that will look arbitrary later; the fixture test
+  and the allow reasons are what keep that honest.
+
+## Decisions recorded for later batches (2026-12-08)
+
+Recorded so a later batch does not have to re-ask.
+
+- **P1 — Rust numeric wire codes.** Where a Rust host RPC writes a numeric slot
+  that contradicts `docs/spec/03-runtime/06-host-rpc-protocol.md`, the slot is
+  corrected to the documented one and the string `errorCode` never changes;
+  undocumented-but-real pairs are added to the spec table. Item 6, later batch.
+- **P2 — Project-path key case sensitivity.** No change: keys stay
+  case-sensitive and only scope matching stays case-insensitive. Item 4 keeps
+  them as two functions.
+- **P3 — `pluginCallErrorCode`.** Its plugin-visible output, including the
+  numeric passthrough, is frozen by this decision. Batch 1 keeps it and pins it
+  with a characterization test instead of normalizing it.

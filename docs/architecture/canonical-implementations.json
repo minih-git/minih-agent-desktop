@@ -1,0 +1,106 @@
+{
+  "concepts": [
+    {
+      "id": "rpc-error-code",
+      "concept": "Reading the application error code of a failed call",
+      "canonical": "packages/shared/src/rpc-error.ts",
+      "exports": [
+        "rpcErrorCode",
+        "errorCodeOf"
+      ],
+      "rule": "A failure declares its code as a string. A Host boundary nests it under `data.errorCode`; a main-process failure carries `errorCode`; a renderer failure carries the string `code` the IPC boundary sets. A numeric `code` is a JSON-RPC slot or a Node errno, never a code, so no caller parses one out by hand.",
+      "patterns": [
+        {
+          "regex": "data\\?\\.errorCode",
+          "message": "Reads a declared code by hand; call rpcErrorCode or errorCodeOf from @minih-agent/shared."
+        },
+        {
+          "regex": "\\bfunction \\w*[Ee]rrorCode(Of)?\\s*\\(",
+          "message": "Declares a second error-code reader; extend or call the canonical one instead."
+        },
+        {
+          "regex": "as \\{[^}]*errorCode",
+          "message": "Asserts an error-code shape; use the canonical reader's `unknown` parameter instead."
+        }
+      ],
+      "allow": [
+        {
+          "glob": "packages/shared/src/rpc-error.ts",
+          "reason": "The canonical reader itself."
+        },
+        {
+          "glob": "packages/shared/src/rpc-error.test.ts",
+          "reason": "The precedent table the reader is defined by."
+        },
+        {
+          "glob": "apps/desktop/electron/main/ipc/error-code.ts",
+          "reason": "The IPC boundary keeps its own rule (a registry-filtered `.code`, `INTERNAL` fallback) on top of the declared part."
+        },
+        {
+          "glob": "apps/desktop/electron/main/plugin-runtime.ts",
+          "reason": "plugin-visible contract, frozen by decision 2026-12-08: the numeric passthrough stays, pinned by test/plugin-runtime-error-code.test.mjs."
+        },
+        {
+          "glob": "apps/desktop/electron/main/ipc/minih-router-ipc.ts",
+          "reason": "`errorCode` is a field of the Minih Router HTTP response body, a different concept from a thrown failure's code."
+        },
+        {
+          "glob": "apps/desktop/electron/main/live-voice/websocket-endpoint.ts",
+          "reason": "Names a live-voice refusal the service raises, not a reader of another failure."
+        },
+        {
+          "glob": "apps/desktop/electron/main/live-voice/codex-sdp.ts",
+          "reason": "Names a live-voice protocol refusal the service raises."
+        },
+        {
+          "glob": "apps/desktop/electron/main/live-voice/call-service-internals.ts",
+          "reason": "The live allow-list boundary: extraction delegates to the canonical reader, the allow-list and the fallback are its own rule."
+        },
+        {
+          "glob": "apps/desktop/src/features/voice/live/live-call-controller.ts",
+          "reason": "Adds the DOMException microphone mapping a browser failure needs; extraction delegates to the canonical reader."
+        },
+        {
+          "glob": "apps/desktop/electron/main/mcp-oauth.ts",
+          "reason": "An error class that carries its own typed `errorCode` field; it is a producer, not a reader."
+        },
+        {
+          "glob": "apps/desktop/electron/main/plugin-credential-slots.ts",
+          "reason": "The plugin credential boundary answers with a documented `UNAVAILABLE` when no code is declared; it delegates extraction."
+        },
+        {
+          "glob": "apps/desktop/src/lib/mcp-oauth-error.ts",
+          "reason": "Narrows the code to the `McpOAuthLoginErrorCode` union so a translation key can be chosen; it delegates extraction."
+        },
+        {
+          "glob": "packages/agent-runtime/src/agent-errors.ts",
+          "reason": "Classifies a provider failure into the runtime's own error taxonomy; it reads message and status, not a call's declared code."
+        },
+        {
+          "glob": "packages/agent-runtime/src/sidecar-crash.ts",
+          "reason": "Maps a crash kind to its code; a producer, not a reader."
+        },
+        {
+          "glob": "packages/racp/src/hostlink-client.ts",
+          "reason": "Maps a transport failure to a `HostLinkErrorCode`; it owns the transport taxonomy."
+        },
+        {
+          "glob": "packages/shared/src/racp.ts",
+          "reason": "Maps a local code onto the wire vocabulary; a different transformation."
+        },
+        {
+          "glob": "apps/desktop/src/features/chat/transcript/MemoryRememberReceipt.tsx",
+          "reason": "Passes the code on as a bare `errorCode` shape to the reader; it does not extract one."
+        },
+        {
+          "glob": "apps/desktop/electron/main/remote/gateway-link/racp-gateway-link-port.ts",
+          "reason": "Promotes a `HostLinkError.code` into the declared `errorCode` shape so the IPC boundary reports it; it produces the shape rather than reading one."
+        },
+        {
+          "glob": "**/*.test.*",
+          "reason": "Tests build the failing shapes a boundary must read; they are the fixtures, not a second implementation."
+        }
+      ]
+    }
+  ]
+}

@@ -14,6 +14,7 @@
  * injected from the response, and the request audit records no field the peer
  * controls.
  */
+import { errorCodeOf } from "@minih-agent/shared";
 import {
   MAX_CREDENTIAL_INSTANCES,
   PLUGIN_MAIL_PROTOCOLS,
@@ -198,16 +199,13 @@ function refusal(code: string, message: string): Error & { code: string } {
   return Object.assign(new Error(message), { code });
 }
 
-/** The code a host or runtime failure carries, in the boundary's precedence. */
+/**
+ * The code a host or runtime failure carries, in the boundary's precedence:
+ * the declared `data.errorCode` / `errorCode` first, then this runtime's own
+ * string `code`. An undefined code is the empty string here.
+ */
 export function hostErrorCode(error: unknown): string {
-  const candidate = error as
-    | { code?: unknown; errorCode?: unknown; data?: { errorCode?: unknown } }
-    | null
-    | undefined;
-  for (const value of [candidate?.data?.errorCode, candidate?.errorCode, candidate?.code]) {
-    if (typeof value === "string" && value) return value;
-  }
-  return "";
+  return errorCodeOf(error) ?? "";
 }
 
 /** Request-path refusals, with the code kept and the text replaced. */

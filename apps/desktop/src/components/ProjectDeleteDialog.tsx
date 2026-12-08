@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useBlockingOverlay } from "../lib/blocking-overlay";
 import { portalToBody } from "../lib/portal-visibility";
 import { useTranslation } from "react-i18next";
-import { ErrorCodes } from "@minih-agent/shared";
+import { ErrorCodes, errorCodeOf } from "@minih-agent/shared";
 import { useAppStore } from "../stores/app-store";
 import { OverlayBackdrop, Button, TooltipButton } from "./ui";
 import { IconCircleAlert, IconClose, IconStop, IconTrash } from "./icons";
@@ -95,7 +95,7 @@ export function ProjectDeleteDialog({
     } catch (error) {
       // The host refuses the delete while a task of this project is running;
       // show the same localized explanation the menu guard used to show.
-      if ((error as { errorCode?: unknown } | null)?.errorCode === ErrorCodes.CONFLICT) {
+      if (errorCodeOf(error) === ErrorCodes.CONFLICT) {
         onError(new Error(t("project.deleteRunningBlocked")));
         return;
       }
