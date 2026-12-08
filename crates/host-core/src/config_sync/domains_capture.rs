@@ -458,6 +458,7 @@ fn capture_subagents(
 /// A linked file is reported, not silently ignored: an ignored file looks
 /// exactly like a deleted one, and a deletion would propagate.
 fn capture_instructions(
+    st: &AppState,
     scope: CaptureScope<'_>,
     skipped: &mut Skipped,
 ) -> Result<Vec<PortableEntity>> {
@@ -465,7 +466,7 @@ fn capture_instructions(
     if !scope.wants(DOMAIN_INSTRUCTIONS, "instructions:global") {
         return Ok(result);
     }
-    let Some(path) = global_instruction_path() else {
+    let Some(path) = global_instruction_path(st) else {
         return Ok(result);
     };
     match read_instruction_file(&path) {
@@ -498,8 +499,8 @@ fn capture_instructions(
     Ok(result)
 }
 
-fn global_instruction_path() -> Option<PathBuf> {
-    dirs::home_dir().map(|home| home.join(".pi").join("agent").join("AGENTS.md"))
+fn global_instruction_path(st: &AppState) -> Option<PathBuf> {
+    Some(st.pi_agent_dir.join("AGENTS.md"))
 }
 
 /// The global instruction file, or `None` when it is absent, empty or a link.
@@ -522,8 +523,8 @@ fn read_instruction_file(path: &Path) -> Result<Option<String>> {
     Ok(Some(content))
 }
 
-pub(crate) fn global_instruction_path_for_sync() -> Result<PathBuf> {
-    global_instruction_path()
+pub(crate) fn global_instruction_path_for_sync(st: &AppState) -> Result<PathBuf> {
+    global_instruction_path(st)
         .ok_or_else(|| anyhow::anyhow!("CONFIG_SYNC_INVALID: home directory is unavailable"))
 }
 
@@ -777,7 +778,7 @@ fn capture_with_scope(
         snapshot
             .manifest
             .entities
-            .extend(capture_instructions(scope, &mut skipped)?);
+            .extend(capture_instructions(st, scope, &mut skipped)?);
     }
     if selection.is_selected(DOMAIN_PLUGINS) {
         snapshot

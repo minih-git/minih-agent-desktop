@@ -261,6 +261,27 @@ impl CapabilityState {
 /// impossible. An empty value falls back to the home directory.
 pub const AGENTS_DIR_ENV: &str = "MINIH_AGENT_AGENTS_DIR";
 
+/// Repoints the user-owned `~/.pi/agent` directory, the way
+/// [`AGENTS_DIR_ENV`] repoints the global capability root.
+///
+/// The global instruction file lives there, so a test (or an isolated install)
+/// that could not repoint it would read and write the real one.
+pub const PI_AGENT_DIR_ENV: &str = "MINIH_AGENT_PI_AGENT_DIR";
+
+/// The `~/.pi/agent` directory this process uses.
+pub fn pi_agent_dir() -> PathBuf {
+    if let Ok(configured) = std::env::var(PI_AGENT_DIR_ENV) {
+        let trimmed = configured.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed);
+        }
+    }
+    dirs::home_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".pi")
+        .join("agent")
+}
+
 pub fn global_agents_dir() -> PathBuf {
     if let Ok(configured) = std::env::var(AGENTS_DIR_ENV) {
         let trimmed = configured.trim();

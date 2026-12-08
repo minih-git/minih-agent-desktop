@@ -68,6 +68,11 @@ pub(crate) async fn configure_test_device_mode(
     extra: Value,
 ) -> Result<Arc<Mutex<AppState>>> {
     let state = Arc::new(Mutex::new(AppState::open(data_dir)?));
+    // Two devices in one process must not share a global instruction file.
+    {
+        let mut guard = state.lock().await;
+        guard.pi_agent_dir = data_dir.join("pi-agent");
+    }
     connection::tests::create_router_provider(
         &*state.lock().await,
         &format!("{endpoint}/v1"),
@@ -131,6 +136,10 @@ pub(crate) fn run_in_isolated_process(test_name: &str) -> Result<bool> {
         .args(["--exact", test_name, "--nocapture"])
         .env(ISOLATED_PROCESS, test_name)
         .env(crate::agent_capabilities::AGENTS_DIR_ENV, agents_dir.path())
+        .env(
+            crate::agent_capabilities::PI_AGENT_DIR_ENV,
+            agents_dir.path().join("pi-agent"),
+        )
         .env("HOME", agents_dir.path())
         .env("USERPROFILE", agents_dir.path())
         .output()?;
