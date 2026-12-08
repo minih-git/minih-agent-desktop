@@ -274,6 +274,36 @@ declaration. `normalizeWorkPanelFilePath`, `fs-policy`, `workspace-files`,
 `session-media`, `theme-css` and `project-instructions` are different concepts
 and needed no allow once the patterns were narrowed from a 66-site first draft.
 
+### Batch 5 (2026-12-08)
+
+**Concept changed.** The size ratchet was a list of reasons: an allowlisted file
+could grow freely, so "SHRINK OR STAY STABLE" was a comment rather than a limit.
+`docs/architecture/allowlist.json` entries now carry `maxLoc`, recorded from each
+file as it stands, and `scripts/check-architecture.mjs` fails when a file grows
+past it. An entry without `maxLoc` fails too, so the free pass cannot be
+recreated by adding one.
+
+**New ceilings.** Four historical God modules that predate the new-file rule are
+now listed with a ceiling and the reason "historical God module; shrink or stay
+stable": `packages/agent-runtime/src/runtime.ts`,
+`apps/desktop/electron/main/plugin-runtime.ts`,
+`apps/desktop/src/components/Sidebar.tsx`, `apps/desktop/src/lib/api.ts`.
+
+**Unchanged behaviour.** No file was split or moved in this batch, so no ceiling
+is above the current LOC of any file; the check passes at `0 over`.
+
+**S2 fixed.** `git ls-files -co --exclude-standard` now runs with the measured
+roots as pathspecs and a 64 MiB buffer. The failure mode is pinned, not narrated:
+the fixture test asserts the old invocation raises `ENOBUFS` on a repo with a
+large untracked directory and that the fixed invocation passes.
+
+**Policy budget reached.** The three AGENTS files total 34,025 → 31,797 bytes,
+inside the 32,768 target, and the ratchet constant is lowered to match. The
+removed text and the reason each removal is not a policy loss are listed in
+`docs/architecture/entropy/progress.md`; two candidate cuts were reverted after
+checking that nothing else states them (the §16.1 E2E record template and the
+§17 commit body/column rule).
+
 ## Consequences
 
 - A new helper that duplicates a registered concept fails `pnpm lint`, with the

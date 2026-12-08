@@ -16,7 +16,7 @@ in batches 1–3.
 | D4 | Model key → `formatModelKey` / `parseModelKey` | done (batch 3) |
 | B3 | Embeddings key with an empty part reached a provider | done (batch 3) |
 | 4 | D3 Project path key + display name → shared project-path module | done (batch 4) |
-| 5 | S1 + S2 Size ratchet with per-file ceilings; `check-architecture.mjs` ENOBUFS | open |
+| 5 | S1 + S2 Size ratchet with per-file ceilings; `check-architecture.mjs` ENOBUFS | done (batch 5) |
 | 6 | D5 Rust host error constructors; spec-table drift (B7) | open, P1 decided |
 | 7 | D6 Rust RPC param readers ×3 (B5) | open |
 | 8 | D7 Byte formatting ×7 (B6) | open |
@@ -30,12 +30,13 @@ in batches 1–3.
 
 ## Item 5 sub-items
 
-- [ ] Bring the combined AGENTS bytes to ≤32,768 (currently 34,074, ratcheted).
-- [ ] Give every `allowlist.json` entry a `maxLoc` ceiling so a grandfathered file
-      cannot grow.
+- [x] Bring the combined AGENTS bytes to ≤32,768 (batch 5: 34,025 → **31,797**).
+- [x] Give every `allowlist.json` entry a `maxLoc` ceiling so a grandfathered file
+      cannot grow (batch 5).
 - [x] Replace the stale §7 hotspot list with a pointer to `allowlist.json` (batch 1).
-- [ ] `check-architecture.mjs:61` runs `git ls-files -co` with no pathspec and no
-      `maxBuffer`, so a large untracked directory makes it die with `ENOBUFS`.
+- [x] `check-architecture.mjs` runs `git ls-files -co` with no pathspec and no
+      `maxBuffer`, so a large untracked directory made it die with `ENOBUFS`
+      (batch 5: pathspecs + a 64 MiB buffer, proven on a fixture repo).
 
 ## Bugs found
 

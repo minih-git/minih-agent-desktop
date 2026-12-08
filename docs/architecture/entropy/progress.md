@@ -519,3 +519,58 @@ Notes on the environment: `cargo` on this host is 1.90 by default and the pinned
 `--config.verify-deps-before-run=false` was used for every `pnpm` command, and
 `apps/desktop/test/import-groups.test.mjs` was updated to assert
 `projectDisplayName` (its `projectNameOf` wrapper was deleted).
+
+## Batch 5 — size ratchet, ENOBUFS, AGENTS budget (2026-12-08)
+
+**Concept before → after.** `docs/architecture/allowlist.json` was a list of
+*reason strings*: an allowlisted file could double in size and the check still
+passed, so the "grandfathered, shrink or stay stable" claim was a comment. After:
+every entry carries `maxLoc`, and `scripts/check-architecture.mjs` fails when the
+file grows past it.
+
+- `allowlist.json` migrates all 23 entries to `{ maxLoc, reason }`, with `maxLoc`
+  recorded from the file as it is today.
+- Four unlisted giants now have a ceiling and a reason ("historical God module;
+  shrink or stay stable"): `packages/agent-runtime/src/runtime.ts` (10,733),
+  `apps/desktop/electron/main/plugin-runtime.ts` (7,383),
+  `apps/desktop/src/components/Sidebar.tsx` (3,060),
+  `apps/desktop/src/lib/api.ts` (2,401). They predate the new-file rule, so
+  nothing had ever looked at them.
+- An entry without a ceiling now fails too, so a future "just add it to the
+  allowlist" cannot recreate the free pass. The summary line reports
+  `Allowlist ceilings: 23 files, N over`.
+
+**S2 (ENOBUFS).** `trackedSourceFiles()` ran `git ls-files -co --exclude-standard`
+with no pathspec and no `maxBuffer`. The fixture proves both halves: a throwaway
+repo with 6,000 long untracked paths makes the old invocation fail with
+`ENOBUFS` (asserted in the test, not narrated) and the fixed one pass.
+
+**AGENTS budget: 34,025 → 31,797 bytes, under the 32,768 target.** The ratchet
+constant is lowered to 31,797. What was removed, and why it is not a policy loss:
+
+| Removed | Bytes | Why it is safe to remove |
+| --- | --- | --- |
+| §12 "Surface / Typical checks" table | 350 | Every command in it is executed by `scripts/pre-push-gate.mjs` and `.github/workflows/ci.yml`, which the section now names as the authority. |
+| §2 "Placement beyond § 4 / § 8" paragraph | 231 | Restated § 4's ownership table and `docs/spec/02-architecture/03-repo-structure.md`, which §2 already links. Replaced by two lines pointing at them. |
+| §15 PR-intake body (root-cause bullets, retain rules, landing blockers, two validation stages) | 1,606 | `docs/spec/06-delivery/03-ai-development-workflow.md` R6/R6.1 is the authoritative text for the same bar; AGENTS keeps the decision-shaped summary (verify the root cause, preserve the contributor's work, do not merge a draft) and names R6. |
+| §17 message-format detail | trimmed to cite §4.1 | The Conventional Commits type table lives in `06-delivery/03-ai-development-workflow.md` §4.1; the subject/blank-line/body rule and the 72-column wrap stay here because nothing else states them. |
+| §16.1 record template | **kept** | Checked: no spec file specifies this record shape, so removing it would lose the only statement of it. |
+| §17 "single-line commits are rejected" | **kept** | Checked: not stated anywhere else, and no commit-msg hook enforces it. |
+
+Two candidate cuts were reverted after checking them: the §16.1 record template and
+the §17 body/column rule have no second source, and the brief says not to drop a
+policy that is not enforced elsewhere.
+
+**Checks run.**
+
+| Check | Result |
+| --- | --- |
+| `node --test scripts/check-architecture.test.mjs` | 5 passed — growth fails, a ceiling-less entry fails, a rust ceiling fails, the old invocation is shown to raise ENOBUFS, the fixed one passes |
+| `node scripts/check-architecture.mjs` | pass (`Allowlist ceilings: 23 files, 0 over`) |
+| `pnpm … check:agent-policy` | pass at 31,797; appending one line fails with `31804 bytes, above the 31797-byte ratchet` |
+| `pnpm … lint` | pass (canonical guard: 4 concepts, 0 violations) |
+| `pnpm … -r test`, docs package, desktop suite | unchanged from batch 4's run plus the new script test — full re-run recorded in the report |
+
+**Environment notes.** Rust needs `rustup run 1.95.0` on this host (the default
+1.90 cannot build the pinned `easytier`); every `pnpm` command used
+`--config.verify-deps-before-run=false`.
