@@ -916,14 +916,18 @@ fn status(
     if syncing {
         return "syncing".into();
     }
-    if pending.is_some_and(|value| !value.approvals.is_empty()) {
-        return "awaitingActivation".into();
-    }
+    // A vault this build cannot read is not "waiting for you to approve": the
+    // upgrade is the only thing that unblocks it, so it is reported first.
     match config.last_error_code.as_deref() {
         Some("VERSION_SKEW") => return "versionSkew".into(),
         Some("UNSUPPORTED_SERVER") => return "unsupportedServer".into(),
-        Some("OFFLINE") => return "offline".into(),
         _ => {}
+    }
+    if pending.is_some_and(|value| !value.approvals.is_empty()) {
+        return "awaitingActivation".into();
+    }
+    if config.last_error_code.as_deref() == Some("OFFLINE") {
+        return "offline".into();
     }
     if config.last_error.is_some() {
         return "error".into();
