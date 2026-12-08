@@ -31,6 +31,7 @@ import type { RacpProjectSummary, RacpSession } from "@minih-agent/shared";
 
 import type { RegistryStorage } from "./host-registry.js";
 import type { TimelineItem } from "./timeline-types.js";
+import { isRecord } from "@minih-agent/shared";
 
 /** Namespace of every key this module writes. */
 export const HOST_CACHE_PREFIX = "minih.remote-web.cache.v1";
@@ -133,10 +134,6 @@ function catalogKey(scope: CacheScope): string {
 
 function timelineKey(scope: CacheScope, sessionId: string): string {
   return `${HOST_CACHE_PREFIX}.timeline.${encodeURIComponent(scope.deviceId)}.${encodeURIComponent(scope.hostId)}.${encodeURIComponent(sessionId)}`;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function isSession(value: unknown): value is RacpSession {

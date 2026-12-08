@@ -12,6 +12,7 @@ import { lstat, readFile, readdir, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parse } from "yaml";
+import { isRecord } from "@minih-agent/shared";
 
 export type ComposerTemplateSource = "project" | "user";
 
@@ -71,10 +72,6 @@ export function composerTemplateDirs(
     ...(workspaceRoot ? { project: join(workspaceRoot, ".pi", "prompts") } : {}),
     user: join(homedir(), ".pi", "agent", "prompts"),
   };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function parsePrompt(raw: string): ParsedPrompt {

@@ -1063,3 +1063,47 @@ isolation); `biome lint` 431 files clean; `check-canonical-implementations`
 its test 5 passed; `check:agent-policy` passes; `docs` tests 13 passed;
 `apps/desktop` and `apps/remote-web` typecheck clean; `pnpm -r --no-bail test`
 green except the known `packages/racp` `hostlink-devices` flake (3/3 in isolation).
+
+## Batch 11 — one reading of "an object with named fields" (2026-12-08)
+
+**Concept before → after.** Thirty-two modules spelled the same predicate:
+
+| Spelling | Copies | Same answer? |
+| --- | --- | --- |
+| `typeof value === "object" && value !== null && !Array.isArray(value)` | 22 | yes |
+| `!!value && ...` | 2 | yes |
+| `Boolean(value) && ...` | 1 | yes |
+| `value !== null && typeof value === "object" && ...` | 1 | yes |
+| `value !== null && typeof value === "object"` (no array test) | 2 | **no** — accepts an array |
+
+After: `packages/shared/src/record.ts` exports `isRecord` and `asRecord`. Thirty-five
+copies are gone; every call site imports the shared pair.
+
+**The two array-accepting predicates are a different question, and now say so.**
+`packages/agent-runtime/src/tool-call-dedupe.ts` and
+`apps/desktop/electron/main/remote/remote-event-bridge.ts` both read named fields
+off a value without deciding it is a record — a tool-call block and a RACP event
+payload are objects, and the protocol allows an array payload. Both are renamed
+`isObjectLike` and both are pinned by a test that asserts
+`isRecord([]) === false` while the caller still walks the array.
+
+**`asRecord` came in three shapes and only one is canonical.** Nine copies answered
+`Record<string, unknown> | null`; `apps/remote-web/src/lib/timeline-items.ts`
+answers `| undefined` because its callers destructure the result, so it keeps its
+own with a recorded reason.
+
+**One narrowing is not this predicate.** `agent-messages.ts`'s `isJsonObject`
+narrows a `JsonValue` to a `JsonObject`; the input type is the contract, so it
+stays, with an allow entry saying so.
+
+**Guard.** `record-guard` fails a `isRecord`/`asRecord`/`isPlainObject`/
+`isJsonObject` declaration outside the canonical module. Proved on a real probe
+appended to `lib/project-archive.ts`: one violation at line 410, exit 1; restoring
+the file returned `11 concepts, no violations`, exit 0. A second pattern that
+flagged `Array.isArray(x) ? (x as T) : []` was dropped — it matched six array
+casts, not record casts, and a guard that cries wolf is worse than none.
+
+**Checks run.** `packages/shared`, `agent-runtime`, `host-runtime`, `apps/remote-web`
+and `apps/remote-gateway` typecheck clean; `pnpm build:js` builds every package;
+`biome lint` 431 files clean; `canonical` 11 concepts, no violations; `pnpm -r
+--no-bail test` green except the known `packages/racp` `hostlink-devices` flake.

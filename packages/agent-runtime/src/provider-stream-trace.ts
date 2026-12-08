@@ -18,6 +18,7 @@
  * `MINIH_AGENT_TRACE_PROVIDER_STREAM` is set, so the default request path pays
  * nothing for it.
  */
+import { isRecord } from "@minih-agent/shared";
 
 export const PROVIDER_STREAM_TRACE_ENV = "MINIH_AGENT_TRACE_PROVIDER_STREAM";
 
@@ -63,10 +64,6 @@ export type ProviderStreamTraceLine = {
   textChars: number;
   summary: ProviderStreamTraceSummary;
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function stringField(value: unknown, key: string): string | undefined {
   if (!isRecord(value)) return undefined;

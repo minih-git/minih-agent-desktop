@@ -8,6 +8,7 @@
  */
 import type { McpServerInput } from "./types.js";
 import { isPublicHttpsUrl } from "./public-network.js";
+import { isRecord } from "./record.js";
 
 export type McpCatalogCategory = "devtools" | "web" | "docs" | "data" | "productivity";
 
@@ -68,10 +69,6 @@ const HEADER_PLACEHOLDER = /\$?\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
 const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
 const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const CATALOG_CATEGORIES = new Set<McpCatalogCategory>(["devtools", "web", "docs", "data", "productivity"]);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === "object" && !Array.isArray(value);
-}
 
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");

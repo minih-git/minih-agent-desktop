@@ -10,13 +10,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 import { PI_VENDOR_ALIASES, relayFamilyPublisher, settingsOperationMetadata } from "./pi-model-metadata.ts";
-import {
-  MODEL_VENDOR_PREFIXES,
-  NAMED_ENDPOINT_PRESETS,
-  catalogModelIdsMatch,
-  stripReleaseSuffix,
-  stripVariantSuffix,
-} from "@minih-agent/shared";
+import { MODEL_VENDOR_PREFIXES, NAMED_ENDPOINT_PRESETS, catalogModelIdsMatch, stripReleaseSuffix, stripVariantSuffix, asRecord } from "@minih-agent/shared";
 import type {
   ModelCost,
   ModelCostTier,
@@ -153,12 +147,6 @@ type CatalogTarget = {
   apiStyle?: string;
   modelId: string;
 };
-
-function asRecord(value: unknown): JsonRecord | null {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as JsonRecord)
-    : null;
-}
 
 function nonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;

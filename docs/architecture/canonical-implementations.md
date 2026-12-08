@@ -113,6 +113,25 @@ Allowed with a reason:
 - `apps/desktop/resources/plugins/pi.file-manager/main.js` — A bundled plugin's own main.js normalises a panel-relative path inside the plugin sandbox; it cannot import the shared module.
 - `packages/agent-runtime/src/prompt-templates.ts` — Normalises a template NAME inside a plugin package (never a project path); it only shares the two string operations.
 
+## record-guard: Asking whether a value is an object with named fields
+
+- Canonical module: `packages/shared/src/record.ts`
+- Exports: `isRecord`, `asRecord`
+- Rule: One answer per question. A record is a non-null object that is not an array; a predicate that accepts an array answers a different question and is named isObjectLike. Thirty-two modules spelled this predicate themselves and drifted into four forms, one of which accepted an array while the others did not.
+
+Forbidden outside the canonical module:
+
+- `function (isRecord|asRecord|isPlainObject|isJsonObject)\s*\(` — Declares a second record predicate; call isRecord or asRecord from @minih-agent/shared.
+
+Allowed with a reason:
+
+- `packages/shared/src/record.ts` — The canonical predicate itself.
+- `packages/shared/src/record.test.ts` — The behaviour table the predicate is defined by.
+- `packages/agent-runtime/src/tool-call-dedupe.ts` — Keeps `isObjectLike`, which accepts an array: the scan reads `type` and `id` off whatever block it is handed, and pinning the array case shows the two predicates are not the same question.
+- `apps/desktop/electron/main/remote/remote-event-bridge.ts` — Keeps `isObjectLike`, which accepts an array: a RACP event payload may be an array, and the bridge reads named fields off it without deciding it is a record.
+- `apps/remote-web/src/lib/timeline-items.ts` — Exports `asRecord` answering `undefined` rather than `null`, which is the shape its timeline callers destructure; a null answer would change every call site for no shared gain.
+- `packages/agent-runtime/src/agent-messages.ts` — Keeps `isJsonObject`, which narrows a `JsonValue` to a `JsonObject` rather than an `unknown` to a record: the input type is the contract, and the JSON walk needs the narrower answer.
+
 ## relative-moment: Phrasing how long ago or how far ahead a moment is
 
 - Canonical module: `apps/desktop/src/lib/relative-moment.ts`

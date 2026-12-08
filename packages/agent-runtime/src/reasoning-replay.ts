@@ -15,6 +15,7 @@
 
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
+import { isRecord } from "@minih-agent/shared";
 
 /** Cap how many pre-compaction thinking turns ride inside the checkpoint. */
 export const MAX_RETAINED_REASONING_TURNS = 3;
@@ -58,10 +59,6 @@ export type RetainedReasoningTurn = {
   provider?: string;
   model?: string;
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function truncateField(value: string): string {
   if (value.length <= MAX_RETAINED_REASONING_FIELD_CHARS) return value;

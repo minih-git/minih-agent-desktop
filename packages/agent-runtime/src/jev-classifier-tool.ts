@@ -9,6 +9,7 @@ import type {
 } from "@earendil-works/pi-ai";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
+import { isRecord } from "@minih-agent/shared";
 
 const MAX_CONTEXT_BYTES = 24 * 1024;
 const MAX_JSON_DEPTH = 8;
@@ -48,10 +49,6 @@ const boolQuestionSchema = Type.Object(
   },
   { additionalProperties: false },
 );
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function isJsonValue(value: unknown, depth = 0): value is JsonValue {
   if (depth > MAX_JSON_DEPTH) return false;

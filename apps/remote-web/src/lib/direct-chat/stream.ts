@@ -25,6 +25,7 @@ import type { MinihRouterModel } from "@minih-agent/shared";
 import type { DirectProtocol } from "./catalog.js";
 import { classifyGatewayRefusal, parseGatewayRefusal } from "./gateway-error.js";
 import { SseDecoder } from "./sse.js";
+import { isRecord } from "@minih-agent/shared";
 
 /**
  * One image the user attached, as the request carries it.
@@ -194,10 +195,6 @@ export function streamBody(input: DirectRequestInput): Record<string, unknown> {
       { role: "user", content: completionsUserContent(input.message, input.images ?? []) },
     ],
   };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function text(value: unknown): string {

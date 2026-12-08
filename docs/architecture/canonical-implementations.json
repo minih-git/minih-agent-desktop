@@ -461,6 +461,48 @@
           "reason": "Keeps a private `now_ms` as an associated function of the notifier whose intervals it measures; it delegates to clock::monotonic_ms, which is the other question entirely."
         }
       ]
+    },
+    {
+      "id": "record-guard",
+      "concept": "Asking whether a value is an object with named fields",
+      "canonical": "packages/shared/src/record.ts",
+      "exports": [
+        "isRecord",
+        "asRecord"
+      ],
+      "rule": "One answer per question. A record is a non-null object that is not an array; a predicate that accepts an array answers a different question and is named isObjectLike. Thirty-two modules spelled this predicate themselves and drifted into four forms, one of which accepted an array while the others did not.",
+      "patterns": [
+        {
+          "regex": "function (isRecord|asRecord|isPlainObject|isJsonObject)\\s*\\(",
+          "message": "Declares a second record predicate; call isRecord or asRecord from @minih-agent/shared."
+        }
+      ],
+      "allow": [
+        {
+          "glob": "packages/shared/src/record.ts",
+          "reason": "The canonical predicate itself."
+        },
+        {
+          "glob": "packages/shared/src/record.test.ts",
+          "reason": "The behaviour table the predicate is defined by."
+        },
+        {
+          "glob": "packages/agent-runtime/src/tool-call-dedupe.ts",
+          "reason": "Keeps `isObjectLike`, which accepts an array: the scan reads `type` and `id` off whatever block it is handed, and pinning the array case shows the two predicates are not the same question."
+        },
+        {
+          "glob": "apps/desktop/electron/main/remote/remote-event-bridge.ts",
+          "reason": "Keeps `isObjectLike`, which accepts an array: a RACP event payload may be an array, and the bridge reads named fields off it without deciding it is a record."
+        },
+        {
+          "glob": "apps/remote-web/src/lib/timeline-items.ts",
+          "reason": "Exports `asRecord` answering `undefined` rather than `null`, which is the shape its timeline callers destructure; a null answer would change every call site for no shared gain."
+        },
+        {
+          "glob": "packages/agent-runtime/src/agent-messages.ts",
+          "reason": "Keeps `isJsonObject`, which narrows a `JsonValue` to a `JsonObject` rather than an `unknown` to a record: the input type is the contract, and the JSON walk needs the narrower answer."
+        }
+      ]
     }
   ]
 }

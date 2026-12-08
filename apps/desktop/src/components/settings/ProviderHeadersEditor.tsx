@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { APP_VERSION, inspectHeaderValue } from "@minih-agent/shared";
+import { APP_VERSION, inspectHeaderValue, isRecord } from "@minih-agent/shared";
 import {
   KeyValueRows,
   pairsToRecord,
@@ -21,10 +21,6 @@ const HEADER_PRESETS: HeaderPreset[] = [
   { key: "X-Client-Name", value: "Minih-Agent-Desktop" },
   { key: "X-Title", value: "Minih-Agent-Desktop" },
 ];
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function parseImportedHeaders(value: unknown): KeyValuePair[] {
   const source =

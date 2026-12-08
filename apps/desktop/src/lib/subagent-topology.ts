@@ -7,6 +7,7 @@ import {
   type DelegationLifecycleKind,
 } from "./tool-display";
 import { toolResultPayload } from "./tool-presentation";
+import { asRecord } from "@minih-agent/shared";
 
 export type DelegationActivityItem = Extract<
   AssistantActivityItem,
@@ -78,12 +79,6 @@ function ingestLifecycleStatuses(
     // settled by the TaskWait/TaskStop that follows it.
     if (typeof id === "string" && id && status) statuses.set(id, status);
   }
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 }
 
 function timestamp(value: unknown): number | undefined {

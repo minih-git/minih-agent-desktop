@@ -9,7 +9,7 @@
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { mcpImportId } from "@minih-agent/shared";
+import { mcpImportId, isRecord } from "@minih-agent/shared";
 
 export type McpSourceKind =
   | "claude-desktop"
@@ -66,10 +66,6 @@ async function readText(filePath: string): Promise<{ text: string | null; error?
     if (code === "ENOENT") return { text: null };
     return { text: null, error: `${code ?? "ERR"}: ${(err as Error).message}` };
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
 function stringMap(value: unknown): Record<string, string> | undefined {

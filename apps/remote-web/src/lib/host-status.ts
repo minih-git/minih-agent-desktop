@@ -11,6 +11,7 @@
  */
 import type { RacpSession } from "@minih-agent/shared";
 import { credentialHeaders, type HostCredential } from "./credential-port.js";
+import { isRecord } from "@minih-agent/shared";
 export type HostStatus =
   | { kind: "online" }
   | { kind: "offline" }
@@ -49,10 +50,6 @@ export function hostStatusFromFailure(failure: { code: string; message: string }
   if (failure.code === "UNAUTHORIZED") return { kind: "revoked" };
   if (failure.code === "AGENT_UNAVAILABLE") return { kind: "offline" };
   return { kind: "error", code: failure.code, message: failure.message };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function errorDetail(payload: unknown): { code?: string; message?: string } {

@@ -5,6 +5,7 @@
  * models. pi-ai's pinned catalog is not consulted here; callers use it only
  * when this module cannot return a list.
  */
+import { asRecord } from "@minih-agent/shared";
 
 const LIVE_MODELS_TIMEOUT_MS = 8_000;
 const MAX_RETRY_DELAY_MS = 1_000;
@@ -88,12 +89,6 @@ export type PinnedWire = {
 export function isConversationModelId(modelId: string): boolean {
   const id = modelId.trim();
   return id.length > 0 && !NON_CONVERSATION_MODEL.test(id);
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 }
 
 function trimBase(url: string | undefined, fallback: string): string {

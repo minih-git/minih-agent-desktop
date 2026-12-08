@@ -29,6 +29,7 @@
  * would tell the user to replace a working key and throw away the retry hint.
  */
 import { isLoopbackBind } from "./config.js";
+import { isRecord } from "@minih-agent/shared";
 
 /** Bounded Router call; a hung control plane must not hold an enrollment open. */
 export const DEFAULT_ROUTER_TIMEOUT_MS = 5_000;
@@ -51,10 +52,6 @@ export type RouterVerifierOptions = {
   /** Injectable for tests; defaults to the global `fetch`. */
   fetchImpl?: typeof fetch;
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /**
  * Validate `--router-url`: http(s) on a loopback host, no credentials, no query

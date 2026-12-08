@@ -1,3 +1,5 @@
+import { isRecord } from "@minih-agent/shared";
+
 export type LiveWorkIntent =
   | { kind: "conversation" }
   | { kind: "clarify"; question: string }
@@ -159,6 +161,3 @@ export const LIVE_WORK_INTENT_SCHEMA = {
   ],
 } as const;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}

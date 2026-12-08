@@ -8,6 +8,7 @@
  * in the body, for the Keychain or the Keystore. The token is never written to
  * a URL, a log, or `localStorage`.
  */
+import { isRecord } from "@minih-agent/shared";
 
 /** The profiles the Gateway knows (`RacpPairHttpRequest.client`). */
 export type PairClient = "web" | "ios" | "android";
@@ -57,10 +58,6 @@ export type PairDeviceResult = { ok: true; device: PairedDevice } | { ok: false;
 
 export function pairingPath(hostId: string): string {
   return `/v1/hosts/${encodeURIComponent(hostId)}/pair`;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** The Gateway answers failures as `{ error: { code, message, data } }`. */
