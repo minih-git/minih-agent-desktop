@@ -1,4 +1,7 @@
-use super::{rpc_err, scheduled_rpc, AppState, JsonRpcError};
+use super::{
+    host_error, internal, invalid_params, not_found, scheduled_rpc, session_not_found, AppState,
+    JsonRpcError,
+};
 use crate::{
     scheduled, sessions,
     tools::{ToolsExecuteParams, ToolsExecuteResult},
@@ -39,24 +42,23 @@ pub fn definitions() -> Vec<Value> {
 }
 
 fn invalid(message: &str) -> JsonRpcError {
-    rpc_err(1002, message, "INVALID_PARAMS")
+    invalid_params(message)
 }
 
 fn execute_inner(st: &AppState, p: &ToolsExecuteParams) -> Result<Value, JsonRpcError> {
     // The index row answers both questions this needs — does the session exist,
     // and what is its project? — so no transcript is materialized here.
     let summary = sessions::session_summary(&st.db, &p.session_id)
-        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-        .ok_or_else(|| rpc_err(1007, "session not found", "SESSION_NOT_FOUND"))?;
+        .map_err(|e| internal(e.to_string()))?
+        .ok_or_else(|| session_not_found("session not found"))?;
     if sessions::session_mode(&st.db, &p.session_id)
-        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+        .map_err(|e| internal(e.to_string()))?
         .as_deref()
         != Some("agent")
     {
-        return Err(rpc_err(
-            1002,
-            "scheduled tools require Agent mode",
+        return Err(host_error(
             "TOOL_DISABLED_IN_PLAN",
+            "scheduled tools require Agent mode",
         ));
     }
     let workspace = summary.project_path;
@@ -75,8 +77,7 @@ fn execute_inner(st: &AppState, p: &ToolsExecuteParams) -> Result<Value, JsonRpc
         return Err(invalid("unsupported scheduled task field"));
     }
     if p.tool_name == "ScheduledTaskList" {
-        let tasks =
-            scheduled::list_tasks(&st.db).map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+        let tasks = scheduled::list_tasks(&st.db).map_err(|e| internal(e.to_string()))?;
         return Ok(
             json!({"tasks": tasks.into_iter().filter(|task| task.workspace_path == workspace).collect::<Vec<_>>() }),
         );
@@ -88,9 +89,9 @@ fn execute_inner(st: &AppState, p: &ToolsExecuteParams) -> Result<Value, JsonRpc
             .ok_or_else(|| invalid("id required"))?;
         Some(
             scheduled::get_task(&st.db, id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+                .map_err(|e| internal(e.to_string()))?
                 .filter(|task| task.workspace_path == workspace)
-                .ok_or_else(|| rpc_err(1007, "task not found in this project", "NOT_FOUND"))?,
+                .ok_or_else(|| not_found("task not found in this project"))?,
         )
     } else {
         None

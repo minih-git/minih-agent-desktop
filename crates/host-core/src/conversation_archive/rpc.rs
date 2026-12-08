@@ -9,7 +9,7 @@
 
 use super::{feed, repo};
 use crate::db::Database;
-use crate::rpc::{json, rpc_err, AppState, JsonRpcError, Value};
+use crate::rpc::{internal, invalid_params, json, not_found, AppState, JsonRpcError, Value};
 
 /// Rent one summary run holds; a crashed run's lease expires on its own.
 const ARCHIVE_LEASE_MS: i64 = 10 * 60 * 1000;
@@ -27,20 +27,12 @@ pub(crate) fn handle(st: &AppState, method: &str, params: Value) -> Result<Value
         "conversation.summary.complete" => complete(&st.db, &params),
         "conversation.summary.fail" => fail(&st.db, &params),
         "conversation.summary.release" => release(&st.db, &params),
-        _ => Err(rpc_err(1007, "unknown conversation method", "NOT_FOUND")),
+        _ => Err(not_found("unknown conversation method")),
     }
 }
 
 fn invalid(message: impl Into<String>) -> JsonRpcError {
-    rpc_err(1002, message.into(), "INVALID_PARAMS")
-}
-
-fn internal(error: impl ToString) -> JsonRpcError {
-    rpc_err(1000, error.to_string(), "INTERNAL")
-}
-
-fn not_found(message: &str) -> JsonRpcError {
-    rpc_err(1007, message, "NOT_FOUND")
+    invalid_params(message.into())
 }
 
 fn required_str<'a>(params: &'a Value, key: &str) -> Result<&'a str, JsonRpcError> {

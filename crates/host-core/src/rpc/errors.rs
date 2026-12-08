@@ -1,0 +1,208 @@
+//! The one place a host RPC error gets its transport slot.
+//!
+//! [INPUT]: `crate::rpc::JsonRpcError` for the wire shape; the authority table in
+//!   `docs/spec/03-runtime/06-host-rpc-protocol.md` §7 for the slot of every
+//!   `errorCode`.
+//! [OUTPUT]: `slot_of` (the string → numeric table), typed constructors
+//!   (`invalid_params`, `invalid_argument`, `not_found`, `session_not_found`,
+//!   `conflict`, `internal`, `unauthorized`, `unsupported`,
+//!   `host_error`), and `host_error_with_data` for a handler that must attach
+//!   fields next to `errorCode`.
+//! [POS]: `rpc/`'s single error factory. Every handler in `rpc/` and in the
+//!   adjacent RPC surfaces builds its `JsonRpcError` here, so no call site spells
+//!   a numeric slot. `crates/host-core/src/rpc/errors_tests.rs` parses the spec
+//!   table and asserts this table equals it in both directions.
+//! [PROTOCOL]: 变更时更新此头部，然后检查 AGENTS.md
+use serde_json::json;
+use serde_json::Value;
+
+use super::JsonRpcError;
+
+/// The slot `INTERNAL` occupies. Used only as the fallback for an unregistered
+/// code, so a handler's mistake still produces a well-formed response.
+const INTERNAL_SLOT: i64 = 1000;
+
+/// Slots that are not a table row: the JSON-RPC protocol error a request line
+/// earns before any method runs.
+pub(crate) const PARSE_ERROR_SLOT: i64 = -32700;
+
+/// The numeric slot `docs/spec/03-runtime/06-host-rpc-protocol.md` §7 assigns to
+/// a string `errorCode`.
+///
+/// The string is the contract a caller matches on; the number is transport
+/// detail. Both live here so a handler never repeats one of them, and
+/// `errors_tests` asserts this list equals the spec table in both directions.
+pub(crate) const SLOTS: &[(&str, i64)] = &[
+    ("INTERNAL", 1000),
+    ("UNAUTHORIZED", 1001),
+    ("HOST_SHUTTING_DOWN", 1001),
+    ("INVALID_PARAMS", 1002),
+    ("INVALID_ARGUMENT", 1002),
+    ("MODEL_ALIAS_TOO_LONG", 1002),
+    ("MODEL_BINDINGS_DEGRADED", 1002),
+    ("LIMIT_EXCEEDED", 1002),
+    ("SCHEDULE_NOT_DUE", 1002),
+    ("SCHEDULE_ALREADY_RUNNING", 1002),
+    ("TOOL_DISABLED_IN_PLAN", 1002),
+    ("SHELL_NOT_FOUND", 1002),
+    ("CREDENTIAL_SLOT_NOT_DECLARED", 1002),
+    ("CREDENTIAL_INVALID", 1002),
+    ("CREDENTIAL_INSTANCE_REQUIRED", 1002),
+    ("CREDENTIAL_LIMIT", 1002),
+    ("PROJECT_MEMORY_TOO_LARGE", 1002),
+    ("COMMAND_SHELL_INVALID", 1002),
+    ("CAPABILITY_UNAVAILABLE", 1002),
+    ("NOT_FOUND", 1007),
+    ("SESSION_NOT_FOUND", 1007),
+    ("CREDENTIAL_NOT_CONFIGURED", 1007),
+    ("PLUGIN_NOT_FOUND", 1007),
+    ("TOOL_DENIED", 1004),
+    ("UNSUPPORTED", 1004),
+    ("RATE_LIMITED", 1006),
+    ("CONFLICT", 1008),
+    ("AGENT_BUSY", 1008),
+    ("MEMORY_REVISION_CONFLICT", 1008),
+    ("MEMORY_DUPLICATE_CONTENT", 1008),
+    ("PLAN_CONFIGURATION_BLOCKED", 1008),
+    ("TOOL_TURN_CANCELLED", 1008),
+    ("IDEMPOTENCY_CONFLICT", 1008),
+    ("TOOL_BUSY", 1008),
+    ("INVALID_STATE", 1008),
+    ("MEMORY_UNDO_CONFLICT", 1008),
+    ("MEMORY_UNDO_ALREADY_DONE", 1008),
+    ("PLUGIN_INVALID", 1009),
+    ("PLUGIN_LOAD_FAILED", 1010),
+    ("PROTOCOL_MISMATCH", 1011),
+    ("PLUGIN_INTEGRITY", 1012),
+    ("PLUGIN_PERMISSION_DENIED", 1013),
+    ("PERMISSION_DENIED", 1013),
+    ("PLUGIN_NETWORK", 1014),
+    ("METHOD_NOT_FOUND", -32601),
+    ("MCP_INVALID", 1015),
+    ("PLAN_INTERNAL", 1015),
+    ("PLAN_REQUIRES_INTERACTIVE_SESSION", 1015),
+    ("PLAN_SESSION_NOT_FOUND", 1015),
+    ("PLAN_WORKSPACE_REQUIRED", 1015),
+    ("PLAN_APPROVAL_TIMEOUT", 1015),
+    ("PLAN_APPROVAL_STALE", 1015),
+    ("PLAN_APPROVAL_INTERRUPTED", 1015),
+    ("PLAN_EXECUTION_INTERRUPTED", 1015),
+    ("SKILL_INVALID", 1016),
+    ("SUBAGENT_INVALID", 1017),
+    ("CAPABILITY_INVALID", 1018),
+    ("PLUGIN_CANCELLED", 1019),
+    ("WORKTREE_NOT_GIT", 1025),
+    ("WORKTREE_CONFLICT", 1025),
+    ("WORKTREE_PROJECT_DIRTY", 1025),
+    ("WORKTREE_MISSING", 1025),
+    ("WORKTREE_REMOTE_UNSUPPORTED", 1025),
+    ("MEMORY_EMPTY_CONTENT", 1026),
+    ("MEMORY_CONTENT_TOO_LARGE", 1026),
+    ("MEMORY_RATIONALE_TOO_LARGE", 1026),
+    ("MEMORY_INVALID_FIELD", 1026),
+    ("MEMORY_CREDENTIAL_DETECTED", 1026),
+    ("MEMORY_PROVENANCE_REQUIRED", 1026),
+    ("MEMORY_TOMBSTONED", 1026),
+    ("HOST_OVERLOADED", -32029),
+    ("HOST_RPC_TIMEOUT", -32030),
+];
+
+/// Slots whose `errorCode` the spec table records as a documented family: codes
+/// that share one slot without being listed one by one. A wildcard covers every
+/// code starting with its prefix.
+pub(crate) const FAMILIES: &[(&str, i64)] = &[("PLAN_", 1015), ("WORKTREE_", 1025)];
+
+/// The slot of one `errorCode`, or `None` when no row and no family covers it.
+///
+/// §7 also keeps `NOT_FOUND` on the legacy 1003 slot for old callers. Nothing in
+/// this crate answers that slot: a missing entity reports 1007, the slot the
+/// current table gives the same string.
+pub(crate) fn slot_of(error_code: &str) -> Option<i64> {
+    if let Some((_, slot)) = SLOTS.iter().find(|(code, _)| *code == error_code) {
+        return Some(*slot);
+    }
+    FAMILIES
+        .iter()
+        .find(|(prefix, _)| error_code.starts_with(prefix))
+        .map(|(_, slot)| *slot)
+}
+
+/// One `errorCode` on its documented slot, with a message the caller can read.
+///
+/// `code` and `errorCode` come from one lookup, so they can never disagree. An
+/// unregistered code would otherwise put an undocumented string on the wire next
+/// to the INTERNAL slot, so it answers the complete `INTERNAL` pair.
+pub(crate) fn host_error(error_code: &str, message: impl ToString) -> JsonRpcError {
+    match slot_of(error_code) {
+        Some(slot) => JsonRpcError {
+            code: slot,
+            message: message.to_string(),
+            data: Some(json!({ "errorCode": error_code })),
+        },
+        None => {
+            tracing::warn!(
+                error_code,
+                "unregistered host RPC error code; answering INTERNAL"
+            );
+            JsonRpcError {
+                code: INTERNAL_SLOT,
+                message: message.to_string(),
+                data: Some(json!({ "errorCode": "INTERNAL" })),
+            }
+        }
+    }
+}
+
+/// One `errorCode` with extra fields beside it, for a refusal that carries state
+/// (the files a conflict named, for example).
+pub(crate) fn host_error_with_data(
+    error_code: &str,
+    message: impl ToString,
+    mut data: Value,
+) -> JsonRpcError {
+    let error = host_error(error_code, message);
+    let registered = error
+        .data
+        .as_ref()
+        .and_then(|data| data["errorCode"].as_str());
+    data["errorCode"] = json!(registered.unwrap_or("INTERNAL"));
+    JsonRpcError {
+        code: error.code,
+        message: error.message,
+        data: Some(data),
+    }
+}
+
+pub(crate) fn invalid_params(message: impl ToString) -> JsonRpcError {
+    host_error("INVALID_PARAMS", message)
+}
+
+pub(crate) fn invalid_argument(message: impl ToString) -> JsonRpcError {
+    host_error("INVALID_ARGUMENT", message)
+}
+
+pub(crate) fn not_found(message: impl ToString) -> JsonRpcError {
+    host_error("NOT_FOUND", message)
+}
+
+pub(crate) fn session_not_found(message: impl ToString) -> JsonRpcError {
+    host_error("SESSION_NOT_FOUND", message)
+}
+
+pub(crate) fn conflict(message: impl ToString) -> JsonRpcError {
+    host_error("CONFLICT", message)
+}
+
+pub(crate) fn unauthorized(message: impl ToString) -> JsonRpcError {
+    host_error("UNAUTHORIZED", message)
+}
+
+pub(crate) fn unsupported(message: impl ToString) -> JsonRpcError {
+    host_error("UNSUPPORTED", message)
+}
+
+/// A failure in the host itself. `error` is rendered, never re-wrapped: the
+/// message is what the user sees in the transcript.
+pub(crate) fn internal(error: impl ToString) -> JsonRpcError {
+    host_error("INTERNAL", error.to_string())
+}

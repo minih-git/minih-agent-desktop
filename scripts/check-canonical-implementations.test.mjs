@@ -38,8 +38,10 @@ const readFile = (path) => {
   return sources[path];
 };
 
-test("the scan covers apps and packages", () => {
-  assert.deepEqual([...SCAN_PATHSPECS], ["apps", "packages"]);
+test("the scan covers every source root, including the Rust crate", () => {
+  // A concept whose canonical home is Rust is only guarded if the scan reaches
+  // `crates/`; the host RPC error table is exactly such a concept.
+  assert.deepEqual([...SCAN_PATHSPECS], ["apps", "packages", "crates"]);
 });
 
 test("a hand-written reader outside the canonical module fails", () => {

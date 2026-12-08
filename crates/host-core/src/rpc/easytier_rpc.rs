@@ -4,7 +4,8 @@ use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
 use super::{
-    merge_settings_value, normalize_settings_value, rpc_err, validate_settings_value, JsonRpcError,
+    internal, merge_settings_value, normalize_settings_value, not_found, validate_settings_value,
+    JsonRpcError,
 };
 use crate::easytier_net::{self, AppStateCredentialProvider, EasyTierEffectiveMode};
 use crate::state::AppState;
@@ -18,7 +19,7 @@ pub(super) async fn handle(
         "easytier.status" => {
             let fallback = params.get("fallbackBaseUrl").and_then(Value::as_str);
             let status = easytier_net::status(fallback).await;
-            serde_json::to_value(status).map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))
+            serde_json::to_value(status).map_err(|e| internal(e.to_string()))
         }
         "easytier.configure" => {
             let easytier_payload = params
@@ -33,11 +34,11 @@ pub(super) async fn handle(
                 let stored = st
                     .db
                     .get_setting("app")
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                    .map_err(|e| internal(e.to_string()))?;
                 let settings = normalize_settings_value(merge_settings_value(stored, patch));
                 st.db
                     .set_setting("app", &settings)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                    .map_err(|e| internal(e.to_string()))?;
                 (st.data_dir.clone(), settings)
             };
 
@@ -50,7 +51,7 @@ pub(super) async fn handle(
                 Some(&AppStateCredentialProvider::new(state.clone())),
             )
             .await;
-            serde_json::to_value(status).map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))
+            serde_json::to_value(status).map_err(|e| internal(e.to_string()))
         }
         "easytier.reconnect" => {
             let (data_dir, stored) = {
@@ -58,7 +59,7 @@ pub(super) async fn handle(
                 let stored = st
                     .db
                     .get_setting("app")
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                    .map_err(|e| internal(e.to_string()))?;
                 (st.data_dir.clone(), stored)
             };
             let status = easytier_net::reconnect(
@@ -67,12 +68,12 @@ pub(super) async fn handle(
                 Some(&AppStateCredentialProvider::new(state.clone())),
             )
             .await;
-            serde_json::to_value(status).map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))
+            serde_json::to_value(status).map_err(|e| internal(e.to_string()))
         }
         "easytier.requestElevation" => {
             let status = easytier_net::request_elevation()
                 .await
-                .map_err(|e| rpc_err(1000, e, "INTERNAL"))?;
+                .map_err(|e| internal(e))?;
             let persisted_mode = if status.effective_mode == EasyTierEffectiveMode::Tun {
                 "tun"
             } else {
@@ -95,12 +96,12 @@ pub(super) async fn handle(
                     let _ = st.db.set_setting("app", &merged);
                 }
             }
-            serde_json::to_value(status).map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))
+            serde_json::to_value(status).map_err(|e| internal(e.to_string()))
         }
         "easytier.resolveMinihRouterEndpoint" => {
             let base_url = params.get("baseUrl").and_then(Value::as_str);
             let resolved = easytier_net::resolve_minih_router_endpoint(base_url).await;
-            serde_json::to_value(resolved).map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))
+            serde_json::to_value(resolved).map_err(|e| internal(e.to_string()))
         }
         // A provider request found the tunnel address dead: a connection error,
         // an unanswered connection, or a probe that did not come back. One
@@ -113,17 +114,13 @@ pub(super) async fn handle(
                 .and_then(Value::as_str)
                 .unwrap_or("agent runtime reported a tunnel failure");
             let health = easytier_net::report_tunnel_failure(reason).await;
-            serde_json::to_value(health).map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))
+            serde_json::to_value(health).map_err(|e| internal(e.to_string()))
         }
         "easytier.tunnelHealth" => {
             let health = easytier_net::tunnel_health().await;
-            serde_json::to_value(health).map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))
+            serde_json::to_value(health).map_err(|e| internal(e.to_string()))
         }
-        _ => Err(rpc_err(
-            -32601,
-            format!("method not found: {method}"),
-            "NOT_FOUND",
-        )),
+        _ => Err(not_found(format!("method not found: {method}"))),
     }
 }
 

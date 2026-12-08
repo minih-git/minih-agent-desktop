@@ -1769,19 +1769,44 @@ numeric slot; the string is the contract, the number is transport detail.
 | 1002 | INVALID_PARAMS | schema validation failed |
 | 1002 | MODEL_ALIAS_TOO_LONG | provider row alias exceeds 60 code points |
 | 1002 | MODEL_BINDINGS_DEGRADED | stored model bindings are unreadable; explicit model-array replacement is refused |
+| 1002 | LIMIT_EXCEEDED | an NDJSON request line over 64 MiB; Electron rejects the write before it reaches the pipe; if the host still sees it, the remainder of the line is drained, the reply keeps the request id when it can be peeked from the prefix, and the stdin reader keeps running |
+| 1002 | INVALID_ARGUMENT | request schema/args invalid where the call has no narrower code |
+| 1002 | SCHEDULE_NOT_DUE | the automation's next occurrence has not arrived |
+| 1002 | SCHEDULE_ALREADY_RUNNING | this automation already has a run in flight |
+| 1002 | TOOL_DISABLED_IN_PLAN | the tool is not available while a plan drives the turn |
+| 1002 | SHELL_NOT_FOUND | no effective platform shell is available after catalog fallback |
+| 1002 | CREDENTIAL_SLOT_NOT_DECLARED | the plugin manifest declares no such credential slot |
+| 1002 | CREDENTIAL_INVALID | the stored or submitted credential value is malformed |
+| 1002 | CREDENTIAL_INSTANCE_REQUIRED | a multi-instance slot needs the instance id |
+| 1002 | CREDENTIAL_LIMIT | the slot already holds its ceiling of instances |
+| 1002 | PROJECT_MEMORY_TOO_LARGE | merging the folders' pinned memory would pass the 32 KiB cap |
+| 1002 | COMMAND_SHELL_INVALID | the requested command shell id is unknown |
+| 1002 | CAPABILITY_UNAVAILABLE | the operation needs a capability this surface does not have |
 | 1003 | NOT_FOUND | entity missing (legacy slot, kept for old callers) |
+| 1004 | UNSUPPORTED | the operation has no implementation on this platform |
+| 1004 | TOOL_DENIED | permission denied or forbidden by the session mode |
 | 1006 | RATE_LIMITED | a per-caller budget window was exhausted |
 | 1007 | NOT_FOUND | entity missing |
 | 1007 | SESSION_NOT_FOUND | the named session does not exist; tool requests never fall back to the global workspace |
+| 1007 | CREDENTIAL_NOT_CONFIGURED | the credential slot exists but holds no value |
+| 1007 | PLUGIN_NOT_FOUND | the plugin id is not installed |
 | 1008 | CONFLICT | busy/conflict state |
 | 1008 | AGENT_BUSY | the session has a running turn |
 | 1008 | MEMORY_REVISION_CONFLICT | a learned-memory update carried a stale `revision` |
 | 1008 | MEMORY_DUPLICATE_CONTENT | a live memory in the scope already holds this content |
+| 1008 | PLAN_CONFIGURATION_BLOCKED | the setting cannot change while a plan approval or run is open |
+| 1008 | TOOL_TURN_CANCELLED | the turn that asked for the call is no longer running |
+| 1008 | IDEMPOTENCY_CONFLICT | a queue or turn idempotency key was reused with different input |
+| 1008 | TOOL_BUSY | a tool call with this id is already executing |
+| 1008 | INVALID_STATE | the entity exists but is not in a state this call accepts |
+| 1008 | MEMORY_UNDO_CONFLICT | the memory changed after the automatic pass |
+| 1008 | MEMORY_UNDO_ALREADY_DONE | this curation batch was already undone |
 | 1009 | PLUGIN_INVALID | manifest/validation failure |
 | 1010 | PLUGIN_LOAD_FAILED | enable/load failure |
 | 1011 | PROTOCOL_MISMATCH | `app.handshake` protocol version mismatch |
 | 1012 | PLUGIN_INTEGRITY | package checksum/signature mismatch |
 | 1013 | PLUGIN_PERMISSION_DENIED | plugin lacks the permission the call needs |
+| 1013 | PERMISSION_DENIED | the plugin lacks the declared permission the call needs |
 | 1014 | PLUGIN_NETWORK | marketplace download/catalog fetch failed |
 | 1015 | MCP_INVALID | user MCP server definition failed validation |
 | 1015 | PLAN_* | every Plan/Goal checkpoint failure (`PLAN_APPROVAL_TIMEOUT`, `PLAN_APPROVAL_STALE`, `PLAN_APPROVAL_INTERRUPTED`, `PLAN_SESSION_NOT_FOUND`, `PLAN_WORKSPACE_REQUIRED`, …) shares this slot; the string code distinguishes them |
@@ -1790,10 +1815,18 @@ numeric slot; the string is the contract, the number is transport detail.
 | 1018 | CAPABILITY_INVALID | agent capability root/scope setting failed validation |
 | 1019 | PLUGIN_CANCELLED | the user cancelled a marketplace install while it was downloading |
 | 1025 | WORKTREE_* | every isolated-session worktree failure (`WORKTREE_NOT_GIT`, `WORKTREE_CONFLICT`, `WORKTREE_PROJECT_DIRTY`, `WORKTREE_MISSING`, …) shares this slot; the string code distinguishes them |
+| 1026 | MEMORY_TOMBSTONED | the memory was deleted; a tombstone blocks re-adding the same content |
+| 1026 | MEMORY_PROVENANCE_REQUIRED | a preference or feedback entry must cite the user's own messages |
+| 1026 | MEMORY_CREDENTIAL_DETECTED | the memory looked like it carried a credential |
+| 1026 | MEMORY_INVALID_FIELD | a memory field carried a value outside its allowed set |
+| 1026 | MEMORY_RATIONALE_TOO_LARGE | the memory rationale exceeded its byte ceiling |
+| 1026 | MEMORY_CONTENT_TOO_LARGE | the memory content exceeded its byte ceiling |
+| 1026 | MEMORY_EMPTY_CONTENT | the memory content was empty after trimming |
 | -32029 | HOST_OVERLOADED | RPC dispatcher capacity exhausted |
+| -32030 | HOST_RPC_TIMEOUT | the request exceeded its wall-clock budget |
 | -32601 | — | unknown method |
+| -32601 | METHOD_NOT_FOUND | unknown method on this surface |
 | -32700 | — | unparseable request line |
-| 1002 | LIMIT_EXCEEDED | an NDJSON request line over 64 MiB; Electron rejects the write before it reaches the pipe; if the host still sees it, the remainder of the line is drained, the reply keeps the request id when it can be peeked from the prefix, and the stdin reader keeps running |
 
 Numbers 1020–1024 are retired with the external plugin center in
 [ADR 0332](../../adr/0332-own-plugin-distribution-repository.md). They stay

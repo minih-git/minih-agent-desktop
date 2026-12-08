@@ -8,26 +8,20 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
-use super::{rpc_err, JsonRpcError};
+use super::{host_error_with_data, internal, invalid_params, not_found, JsonRpcError};
 use crate::session_worktrees::git::GitRunner;
 use crate::session_worktrees::{delegate, lifecycle, merge, probe, registry, WorktreeError};
 use crate::sessions;
 use crate::state::AppState;
 
-/// Numeric JSON-RPC code shared by every `WORKTREE_*` error; `errorCode`
-/// carries the specific reason.
-const WORKTREE_RPC_CODE: i64 = 1025;
-
+/// Every `WORKTREE_*` refusal shares one documented slot; `errorCode` carries
+/// the specific reason, and the files a conflict named ride beside it.
 pub(super) fn to_rpc(error: WorktreeError) -> JsonRpcError {
-    let mut data = json!({ "errorCode": error.code });
+    let mut data = json!({});
     if !error.files.is_empty() {
         data["files"] = json!(error.files);
     }
-    JsonRpcError {
-        code: WORKTREE_RPC_CODE,
-        message: error.message,
-        data: Some(data),
-    }
+    host_error_with_data(error.code, error.message, data)
 }
 
 /// Code of a refusal to isolate a remote-host project: its path names a
@@ -42,7 +36,7 @@ pub(super) fn ensure_local_project(
 ) -> Result<(), JsonRpcError> {
     let remote = db
         .remote_workspace_for_path(project_path)
-        .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+        .map_err(|e| invalid_params(e.to_string()))?;
     match remote {
         Some(_) => Err(to_rpc(WorktreeError::new(
             REMOTE_UNSUPPORTED,
@@ -58,7 +52,7 @@ fn str_param<'a>(params: &'a Value, name: &str) -> Result<&'a str, JsonRpcError>
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .ok_or_else(|| rpc_err(1002, format!("{name} required"), "INVALID_PARAMS"))
+        .ok_or_else(|| invalid_params(format!("{name} required")))
 }
 
 pub(super) async fn handle(
@@ -141,7 +135,7 @@ pub(super) async fn handle(
             let session_id = str_param(&params, "sessionId")?;
             let st = state.lock().await;
             let row = registry::for_owner(&st.db, session_id, None)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             Ok(json!({
                 "setupStatus": row.as_ref().and_then(|row| row.setup_status),
                 "log": row.and_then(|row| row.setup_log),
@@ -189,8 +183,8 @@ pub(super) async fn handle(
         "worktree.setupCommand.get" => {
             let project = str_param(&params, "projectPath")?;
             let st = state.lock().await;
-            let command = lifecycle::setup_command(&st.db, project)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            let command =
+                lifecycle::setup_command(&st.db, project).map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "command": command }))
         }
         "worktree.setupCommand.set" => {
@@ -198,17 +192,13 @@ pub(super) async fn handle(
             let command = params.get("command").and_then(Value::as_str);
             let st = state.lock().await;
             let updated = lifecycle::set_setup_command(&st.db, project, command)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             if !updated {
-                return Err(rpc_err(1007, "project not found", "NOT_FOUND"));
+                return Err(not_found("project not found"));
             }
             Ok(json!({ "ok": true }))
         }
-        _ => Err(rpc_err(
-            -32601,
-            format!("method not found: {method}"),
-            "NOT_FOUND",
-        )),
+        _ => Err(not_found(format!("method not found: {method}"))),
     }
 }
 
@@ -249,7 +239,7 @@ pub(super) async fn remove_before_delete(
     let has_worktrees = {
         let st = state.lock().await;
         !registry::for_session(&st.db, session_id)
-            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+            .map_err(|e| internal(e.to_string()))?
             .is_empty()
     };
     if !has_worktrees {

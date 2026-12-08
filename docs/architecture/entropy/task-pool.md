@@ -17,7 +17,7 @@ in batches 1–3.
 | B3 | Embeddings key with an empty part reached a provider | done (batch 3) |
 | 4 | D3 Project path key + display name → shared project-path module | done (batch 4) |
 | 5 | S1 + S2 Size ratchet with per-file ceilings; `check-architecture.mjs` ENOBUFS | done (batch 5) |
-| 6 | D5 Rust host error constructors; spec-table drift (B7) | open, P1 decided |
+| 6 | D5 Rust host error constructors; spec-table drift (B7) | done (batch 6) |
 | 7 | D6 Rust RPC param readers ×3 (B5) | open |
 | 8 | D7 Byte formatting ×7 (B6) | open |
 | 9 | D8 Relative time ×3 in desktop | open |
@@ -186,12 +186,13 @@ Recorded so the next batch does not rediscover them.
 ### P1 — Rust numeric wire codes contradicting the spec table (decided 2026-12-08)
 
 Correct the numeric slot to the one the spec table documents; the string
-`errorCode` never changes. `crates/host-core/src/rpc/mod.rs:4088` writes
+`errorCode` never changes. `crates/host-core/src/rpc/mod.rs:4088` wrote
 `1001` for `INVALID_ARGUMENT` (documented as `1002`), and
-`plugin_tasks_rpc.rs:296` writes `1003` for `PERMISSION_DENIED`; the documented
-slot is used instead. Undocumented pairs (`INVALID_ARGUMENT` on `1002`) are
-*added* to the spec table. This belongs to item 6, a later batch: it is a wire
-change and gets its own commit with the table test.
+`plugin_tasks_rpc.rs:296` wrote `1003` for `PERMISSION_DENIED` (documented as
+`1013`); both use the documented slot now. Undocumented pairs
+(`INVALID_ARGUMENT` on `1002`, and the 33 others batch 6 found) are *added* to
+the spec table. Landed in batch 6 with `errors_tests.rs` comparing the Rust
+table and §7 in both directions.
 
 ### P2 — Project path key case sensitivity (decided 2026-12-08)
 

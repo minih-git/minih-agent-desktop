@@ -23,7 +23,7 @@ use std::time::Instant;
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
-use super::{rpc_err, JsonRpcError};
+use super::{host_error, JsonRpcError};
 use crate::state::AppState;
 use crate::tasks;
 use crate::tools::{ToolsExecuteParams, ToolsExecuteResult};
@@ -98,7 +98,7 @@ pub async fn execute_report(
     let reported = {
         let st = state.lock().await;
         if st.shutting_down {
-            return Err(rpc_err(1001, "host is shutting down", "HOST_SHUTTING_DOWN"));
+            return Err(host_error("HOST_SHUTTING_DOWN", "host is shutting down"));
         }
         tasks::report_blocked(&st.db, &params)
     };

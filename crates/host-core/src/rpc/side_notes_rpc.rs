@@ -1,5 +1,5 @@
 //! Trusted Desktop IPC storage for isolated side-note answers.
-use super::{rpc_err, AppState, JsonRpcError};
+use super::{host_error, internal, invalid_argument, not_found, AppState, JsonRpcError};
 use crate::{sessions, transcripts::side_notes};
 use serde_json::{json, Value};
 
@@ -8,31 +8,27 @@ pub fn handle(state: &AppState, method: &str, params: Value) -> Result<Value, Js
         .get("sessionId")
         .and_then(Value::as_str)
         .filter(|id| !id.trim().is_empty())
-        .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_ARGUMENT"))?;
+        .ok_or_else(|| invalid_argument("sessionId required"))?;
     if sessions::session_summary(&state.db, session_id)
-        .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?
+        .map_err(|error| internal(error.to_string()))?
         .is_none()
     {
-        return Err(rpc_err(1007, "session not found", "NOT_FOUND"));
+        return Err(not_found("session not found"));
     }
     match method {
         "session.sideNotes.list" => Ok(
             json!({ "notes": side_notes::read(state.db.data_dir(), session_id)
-            .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))? }),
+            .map_err(|error| internal(error.to_string()))? }),
         ),
         "session.sideNotes.append" => {
             let note: side_notes::SideNote =
                 serde_json::from_value(params.get("note").cloned().unwrap_or(Value::Null))
-                    .map_err(|error| rpc_err(1002, error.to_string(), "INVALID_ARGUMENT"))?;
+                    .map_err(|error| invalid_argument(error.to_string()))?;
             side_notes::append(state.db.data_dir(), session_id, &note)
-                .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?;
+                .map_err(|error| internal(error.to_string()))?;
             Ok(json!({ "note": note }))
         }
-        _ => Err(rpc_err(
-            -32601,
-            "unknown side-note method",
-            "METHOD_NOT_FOUND",
-        )),
+        _ => Err(host_error("METHOD_NOT_FOUND", "unknown side-note method")),
     }
 }
 

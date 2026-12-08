@@ -4,7 +4,7 @@ use serde_json::Value;
 #[cfg(windows)]
 use serde_json::json;
 
-use super::{rpc_err, JsonRpcError};
+use super::{invalid_params, unauthorized, unsupported, JsonRpcError};
 
 const ELECTRON_PID_ENV: &str = "MINIH_AGENT_ELECTRON_PID";
 
@@ -17,51 +17,39 @@ struct SetNativeCornerPreferenceParams {
 }
 
 pub(super) fn handle(params: Value) -> Result<Value, JsonRpcError> {
-    let request: SetNativeCornerPreferenceParams = serde_json::from_value(params)
-        .map_err(|error| rpc_err(1002, error.to_string(), "INVALID_PARAMS"))?;
+    let request: SetNativeCornerPreferenceParams =
+        serde_json::from_value(params).map_err(|error| invalid_params(error.to_string()))?;
     let native_handle = request
         .native_handle
         .parse::<usize>()
         .ok()
         .filter(|handle| *handle != 0)
-        .ok_or_else(|| rpc_err(1002, "invalid native window handle", "INVALID_PARAMS"))?;
+        .ok_or_else(|| invalid_params("invalid native window handle"))?;
     let rounded = match request.preference.as_str() {
         "round" => true,
         "square" => false,
         _ => {
-            return Err(rpc_err(
-                1002,
-                "invalid native window corner preference",
-                "INVALID_PARAMS",
-            ));
+            return Err(invalid_params("invalid native window corner preference"));
         }
     };
     let electron_pid = std::env::var(ELECTRON_PID_ENV)
         .ok()
         .and_then(|value| value.parse::<u32>().ok())
         .filter(|pid| *pid != 0)
-        .ok_or_else(|| {
-            rpc_err(
-                1001,
-                "Electron owner process is unavailable",
-                "UNAUTHORIZED",
-            )
-        })?;
+        .ok_or_else(|| unauthorized("Electron owner process is unavailable"))?;
     validate_owner_pid(request.owner_pid, electron_pid)?;
 
     #[cfg(windows)]
     {
         apply_windows_corner_preference(native_handle, electron_pid, rounded)
-            .map_err(|error| rpc_err(1000, error, "INTERNAL"))?;
+            .map_err(|error| internal(error))?;
         Ok(json!({ "rounded": rounded }))
     }
     #[cfg(not(windows))]
     {
         let _ = (native_handle, rounded);
-        Err(rpc_err(
-            1004,
+        Err(unsupported(
             "native Windows corner preferences are unsupported on this platform",
-            "UNSUPPORTED",
         ))
     }
 }
@@ -70,11 +58,7 @@ fn validate_owner_pid(request_pid: u32, electron_pid: u32) -> Result<(), JsonRpc
     if request_pid == electron_pid {
         return Ok(());
     }
-    Err(rpc_err(
-        1001,
-        "native window owner does not match Electron",
-        "UNAUTHORIZED",
-    ))
+    Err(unauthorized("native window owner does not match Electron"))
 }
 
 #[cfg(windows)]

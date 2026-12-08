@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use super::{json, rpc_err, AppState, JsonRpcError, Value};
+use super::{host_error, internal, invalid_params, json, not_found, AppState, JsonRpcError, Value};
 use crate::db::{now_ms, Database};
 use serde::Serialize;
 
@@ -55,7 +55,7 @@ pub(super) fn handle(st: &AppState, method: &str, params: Value) -> Result<Value
         "memory.curation.fail" => curation_fail(&st.db, &params),
         "memory.curation.list" => curation_list(&st.db, &params),
         "memory.curation.undo" => curation_undo(&st.db, &params),
-        _ => Err(rpc_err(1007, "unknown memory method", "NOT_FOUND")),
+        _ => Err(not_found("unknown memory method")),
     }
 }
 
@@ -371,8 +371,8 @@ fn remember_again(db: &Database, params: &Value) -> Result<Value, JsonRpcError> 
 
 fn update(db: &Database, params: &Value) -> Result<Value, JsonRpcError> {
     let id = required_str(params, "id")?;
-    let revision = optional_i64(params, "revision")?
-        .ok_or_else(|| rpc_err(1002, "revision required", "INVALID_PARAMS"))?;
+    let revision =
+        optional_i64(params, "revision")?.ok_or_else(|| invalid_params("revision required"))?;
     let scope = if params.get("scope").is_some()
         || params.get("path").is_some()
         || params.get("sessionId").is_some()
@@ -394,10 +394,9 @@ fn update(db: &Database, params: &Value) -> Result<Value, JsonRpcError> {
     match outcome {
         UpdateMemoryOutcome::Updated(entry) => Ok(json!({ "entry": entry })),
         UpdateMemoryOutcome::NotFound => Err(not_found("memory not found")),
-        UpdateMemoryOutcome::RevisionConflict => Err(rpc_err(
-            1008,
-            "memory changed since it was read",
+        UpdateMemoryOutcome::RevisionConflict => Err(host_error(
             "MEMORY_REVISION_CONFLICT",
+            "memory changed since it was read",
         )),
         UpdateMemoryOutcome::Rejected(rejection) => Ok(json!({ "rejected": rejection })),
     }
@@ -408,10 +407,9 @@ fn set_status(db: &Database, params: &Value, status: &str) -> Result<Value, Json
     match db.set_memory_entry_status(id, status).map_err(internal)? {
         StatusMemoryOutcome::Updated(entry) => Ok(json!({ "entry": entry })),
         StatusMemoryOutcome::NotFound => Err(not_found("memory not found")),
-        StatusMemoryOutcome::Duplicate => Err(rpc_err(
-            1008,
-            "another memory in this scope already holds this content",
+        StatusMemoryOutcome::Duplicate => Err(host_error(
             "MEMORY_DUPLICATE_CONTENT",
+            "another memory in this scope already holds this content",
         )),
     }
 }
@@ -447,8 +445,8 @@ fn session_state(db: &Database, params: &Value) -> Result<Value, JsonRpcError> {
 
 fn set_excluded(db: &Database, params: &Value) -> Result<Value, JsonRpcError> {
     let session_id = required_str(params, "sessionId")?;
-    let excluded = optional_bool(params, "excluded")?
-        .ok_or_else(|| rpc_err(1002, "excluded required", "INVALID_PARAMS"))?;
+    let excluded =
+        optional_bool(params, "excluded")?.ok_or_else(|| invalid_params("excluded required"))?;
     // Resolve the session first so an unknown id is a NOT_FOUND, not an
     // internal failure from the state row's foreign key.
     session_scopes(db, session_id)?;
@@ -484,8 +482,8 @@ fn claim_extraction(db: &Database, params: &Value) -> Result<Value, JsonRpcError
 fn complete_extraction(db: &Database, params: &Value) -> Result<Value, JsonRpcError> {
     let session_id = required_str(params, "sessionId")?;
     let owner = required_str(params, "owner")?;
-    let cursor_seq = optional_i64(params, "cursorSeq")?
-        .ok_or_else(|| rpc_err(1002, "cursorSeq required", "INVALID_PARAMS"))?;
+    let cursor_seq =
+        optional_i64(params, "cursorSeq")?.ok_or_else(|| invalid_params("cursorSeq required"))?;
     let state = db
         .complete_memory_extraction(session_id, owner, cursor_seq)
         .map_err(internal)?;
@@ -704,15 +702,13 @@ fn curation_undo(db: &Database, params: &Value) -> Result<Value, JsonRpcError> {
     let batch_id = required_str(params, "batchId")?;
     match db.undo_memory_curation(batch_id).map_err(internal)? {
         CurationUndoReport::Undone { undone } => Ok(json!({ "undone": undone })),
-        CurationUndoReport::AlreadyUndone => Err(rpc_err(
-            1008,
-            "this change was already undone",
+        CurationUndoReport::AlreadyUndone => Err(host_error(
             "MEMORY_UNDO_ALREADY_DONE",
+            "this change was already undone",
         )),
-        CurationUndoReport::Conflict => Err(rpc_err(
-            1008,
-            "this memory changed after the automatic pass",
+        CurationUndoReport::Conflict => Err(host_error(
             "MEMORY_UNDO_CONFLICT",
+            "this memory changed after the automatic pass",
         )),
         CurationUndoReport::NotFound => Err(not_found("curation batch not found")),
     }
@@ -780,35 +776,19 @@ fn session_scopes(db: &Database, session_id: &str) -> Result<Vec<MemoryScope>, J
         .ok_or_else(|| not_found("session not found"))
 }
 
-fn internal(error: impl ToString) -> JsonRpcError {
-    rpc_err(1000, error.to_string(), "INTERNAL")
-}
-
-fn invalid_params(error: impl ToString) -> JsonRpcError {
-    rpc_err(1002, error.to_string(), "INVALID_PARAMS")
-}
-
-fn not_found(message: &str) -> JsonRpcError {
-    rpc_err(1007, message, "NOT_FOUND")
-}
-
 fn required_str<'a>(params: &'a Value, key: &str) -> Result<&'a str, JsonRpcError> {
     params
         .get(key)
         .and_then(Value::as_str)
         .filter(|value| !value.trim().is_empty())
-        .ok_or_else(|| rpc_err(1002, format!("{key} required"), "INVALID_PARAMS"))
+        .ok_or_else(|| invalid_params(format!("{key} required")))
 }
 
 fn optional_str<'a>(params: &'a Value, key: &str) -> Result<Option<&'a str>, JsonRpcError> {
     match params.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(value)) => Ok(Some(value.as_str())),
-        Some(_) => Err(rpc_err(
-            1002,
-            format!("{key} must be a string"),
-            "INVALID_PARAMS",
-        )),
+        Some(_) => Err(invalid_params(format!("{key} must be a string"))),
     }
 }
 
@@ -818,7 +798,7 @@ fn optional_i64(params: &Value, key: &str) -> Result<Option<i64>, JsonRpcError> 
         Some(value) => value
             .as_i64()
             .map(Some)
-            .ok_or_else(|| rpc_err(1002, format!("{key} must be an integer"), "INVALID_PARAMS")),
+            .ok_or_else(|| invalid_params(format!("{key} must be an integer"))),
     }
 }
 
@@ -828,7 +808,7 @@ fn optional_bool(params: &Value, key: &str) -> Result<Option<bool>, JsonRpcError
         Some(value) => value
             .as_bool()
             .map(Some)
-            .ok_or_else(|| rpc_err(1002, format!("{key} must be a boolean"), "INVALID_PARAMS")),
+            .ok_or_else(|| invalid_params(format!("{key} must be a boolean"))),
     }
 }
 
@@ -838,20 +818,11 @@ fn integer_array(params: &Value, key: &str) -> Result<Vec<i64>, JsonRpcError> {
         Some(Value::Array(items)) => items
             .iter()
             .map(|item| {
-                item.as_i64().ok_or_else(|| {
-                    rpc_err(
-                        1002,
-                        format!("{key} must contain integers"),
-                        "INVALID_PARAMS",
-                    )
-                })
+                item.as_i64()
+                    .ok_or_else(|| invalid_params(format!("{key} must contain integers")))
             })
             .collect(),
-        Some(_) => Err(rpc_err(
-            1002,
-            format!("{key} must be an array"),
-            "INVALID_PARAMS",
-        )),
+        Some(_) => Err(invalid_params(format!("{key} must be an array"))),
     }
 }
 
@@ -861,19 +832,11 @@ fn string_array(params: &Value, key: &str) -> Result<Vec<String>, JsonRpcError> 
         Some(Value::Array(items)) => items
             .iter()
             .map(|item| {
-                item.as_str().map(str::to_string).ok_or_else(|| {
-                    rpc_err(
-                        1002,
-                        format!("{key} must contain strings"),
-                        "INVALID_PARAMS",
-                    )
-                })
+                item.as_str()
+                    .map(str::to_string)
+                    .ok_or_else(|| invalid_params(format!("{key} must contain strings")))
             })
             .collect(),
-        Some(_) => Err(rpc_err(
-            1002,
-            format!("{key} must be an array"),
-            "INVALID_PARAMS",
-        )),
+        Some(_) => Err(invalid_params(format!("{key} must be an array"))),
     }
 }

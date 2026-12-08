@@ -17,14 +17,10 @@ use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
 use super::worktree_rpc::to_rpc;
-use super::{rpc_err, session_collaboration_rpc_err, JsonRpcError};
+use super::{internal, invalid_params, not_found, session_collaboration_rpc_err, JsonRpcError};
 use crate::session_worktrees::git::GitRunner;
 use crate::state::AppState;
 use crate::task_workspace;
-
-fn internal(error: impl ToString) -> JsonRpcError {
-    rpc_err(1000, error.to_string(), "INTERNAL")
-}
 
 fn param<'a>(params: &'a Value, name: &str) -> Result<&'a str, JsonRpcError> {
     params
@@ -32,7 +28,7 @@ fn param<'a>(params: &'a Value, name: &str) -> Result<&'a str, JsonRpcError> {
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .ok_or_else(|| rpc_err(1002, format!("{name} required"), "INVALID_PARAMS"))
+        .ok_or_else(|| invalid_params(format!("{name} required")))
 }
 
 /// Read one task back after the workspace work changed it.
@@ -296,6 +292,6 @@ fn experience(
             let entries = db.experience_list(employee).map_err(internal)?;
             Ok(json!({ "entries": entries }))
         }
-        _ => Err(rpc_err(1007, "unknown experience method", "NOT_FOUND")),
+        _ => Err(not_found("unknown experience method")),
     }
 }

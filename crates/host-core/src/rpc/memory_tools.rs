@@ -24,7 +24,9 @@ use anyhow::Result;
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 
-use super::{rpc_err, AppState, JsonRpcError};
+use super::{
+    host_error, internal, invalid_argument, not_found, session_not_found, AppState, JsonRpcError,
+};
 use crate::db::ms_to_ts;
 use crate::memory::{
     allows_verified, is_known, CreateMemoryOutcome, CreateMemoryRequest, MemoryEntryRecord,
@@ -122,10 +124,9 @@ pub fn execute(st: &AppState, p: &ToolsExecuteParams) -> ToolsExecuteResult {
 
 fn execute_inner(st: &AppState, p: &ToolsExecuteParams) -> Result<Value, JsonRpcError> {
     if !learned_memory_read(st) {
-        return Err(rpc_err(
-            1004,
-            "learned memory reading is turned off in Settings",
+        return Err(host_error(
             "TOOL_DENIED",
+            "learned memory reading is turned off in Settings",
         ));
     }
     match p.tool_name.as_str() {
@@ -152,13 +153,11 @@ fn query_arg(args: &Value) -> Result<String, JsonRpcError> {
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|query| !query.is_empty())
-        .ok_or_else(|| rpc_err(1002, "query required", "INVALID_ARGUMENT"))?;
+        .ok_or_else(|| invalid_argument("query required"))?;
     if query.chars().count() > MAX_QUERY_CHARS {
-        return Err(rpc_err(
-            1002,
-            format!("query exceeds {MAX_QUERY_CHARS} characters"),
-            "INVALID_ARGUMENT",
-        ));
+        return Err(invalid_argument(format!(
+            "query exceeds {MAX_QUERY_CHARS} characters"
+        )));
     }
     Ok(query.to_string())
 }
@@ -169,7 +168,7 @@ fn limit_arg(args: &Value, default: i64, max: i64) -> Result<i64, JsonRpcError> 
         Some(value) => {
             let limit = value
                 .as_i64()
-                .ok_or_else(|| rpc_err(1002, "limit must be an integer", "INVALID_ARGUMENT"))?;
+                .ok_or_else(|| invalid_argument("limit must be an integer"))?;
             Ok(limit.clamp(1, max))
         }
     }
@@ -182,11 +181,7 @@ fn scope_arg(args: &Value) -> Result<&'static str, JsonRpcError> {
     match args.get("scope").and_then(Value::as_str) {
         None | Some("project") => Ok("project"),
         Some("all") => Ok("all"),
-        Some(_) => Err(rpc_err(
-            1002,
-            "scope must be project or all",
-            "INVALID_ARGUMENT",
-        )),
+        Some(_) => Err(invalid_argument("scope must be project or all")),
     }
 }
 
@@ -202,7 +197,7 @@ fn history_search(st: &AppState, session_id: &str, args: &Value) -> Result<Value
         .db
         .project_scope_paths_for_session(session_id)
         .map_err(internal)?
-        .ok_or_else(|| rpc_err(1007, "session not found", "SESSION_NOT_FOUND"))?;
+        .ok_or_else(|| session_not_found("session not found"))?;
     let scoped = (scope == "project").then_some(paths.as_slice());
     let page = crate::session_search::search_in_scope(&st.db, &query, 0, limit, scoped)
         .map_err(internal)?;
@@ -246,19 +241,13 @@ fn memory_search(st: &AppState, session_id: &str, args: &Value) -> Result<Value,
     let kind = match args.get("kind").and_then(Value::as_str) {
         None => None,
         Some(kind) if is_known(kind, &KINDS) => Some(kind.to_string()),
-        Some(_) => {
-            return Err(rpc_err(
-                1002,
-                "kind is not a supported value",
-                "INVALID_ARGUMENT",
-            ))
-        }
+        Some(_) => return Err(invalid_argument("kind is not a supported value")),
     };
     let scopes = st
         .db
         .learned_memory_scopes_for_session(session_id)
         .map_err(internal)?
-        .ok_or_else(|| rpc_err(1007, "session not found", "SESSION_NOT_FOUND"))?;
+        .ok_or_else(|| session_not_found("session not found"))?;
     let kinds = kind.into_iter().collect::<Vec<_>>();
     let entries = st
         .db
@@ -297,10 +286,6 @@ fn entry_value(entry: &MemoryEntryRecord) -> Value {
     })
 }
 
-fn internal(error: impl ToString) -> JsonRpcError {
-    rpc_err(1000, error.to_string(), "INTERNAL")
-}
-
 /// Record one note the user asked for (ADR agent-long-term-memory §3.1).
 ///
 /// The provenance is host-owned: the calling session and the user messages of
@@ -314,10 +299,8 @@ fn remember(st: &AppState, p: &ToolsExecuteParams) -> Result<Value, JsonRpcError
     let scope_kind = remember_scope_arg(args)?;
     let basis = remember_basis_arg(args)?;
     if basis == EVIDENCE_VERIFIED && !allows_verified(&kind) {
-        return Err(rpc_err(
-            1002,
+        return Err(invalid_argument(
             "only a fact or a reference can be recorded as verified",
-            "INVALID_ARGUMENT",
         ));
     }
     let rationale = remember_rationale_arg(args)?;
@@ -345,7 +328,7 @@ fn remember(st: &AppState, p: &ToolsExecuteParams) -> Result<Value, JsonRpcError
         // The write path's own refusal, reported as the tool outcome it is. The
         // message never repeats the content that was refused.
         CreateMemoryOutcome::Rejected(rejection) => {
-            Err(rpc_err(1026, rejection.message, rejection.code))
+            Err(host_error(rejection.code, rejection.message))
         }
     }
 }
@@ -379,18 +362,14 @@ fn remember_content_arg(args: &Value) -> Result<String, JsonRpcError> {
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|content| !content.is_empty())
-        .ok_or_else(|| rpc_err(1002, "content required", "INVALID_ARGUMENT"))?;
+        .ok_or_else(|| invalid_argument("content required"))?;
     Ok(content.to_string())
 }
 
 fn remember_kind_arg(args: &Value) -> Result<String, JsonRpcError> {
     match args.get("kind").and_then(Value::as_str) {
         Some(kind) if is_known(kind, &KINDS) => Ok(kind.to_string()),
-        _ => Err(rpc_err(
-            1002,
-            "kind is not a supported value",
-            "INVALID_ARGUMENT",
-        )),
+        _ => Err(invalid_argument("kind is not a supported value")),
     }
 }
 
@@ -398,11 +377,7 @@ fn remember_scope_arg(args: &Value) -> Result<&'static str, JsonRpcError> {
     match args.get("scope").and_then(Value::as_str) {
         None | Some(SCOPE_PROJECT) => Ok(SCOPE_PROJECT),
         Some(SCOPE_USER) => Ok(SCOPE_USER),
-        Some(_) => Err(rpc_err(
-            1002,
-            "scope must be project or user",
-            "INVALID_ARGUMENT",
-        )),
+        Some(_) => Err(invalid_argument("scope must be project or user")),
     }
 }
 
@@ -410,11 +385,7 @@ fn remember_basis_arg(args: &Value) -> Result<&'static str, JsonRpcError> {
     match args.get("basis").and_then(Value::as_str) {
         None | Some(EVIDENCE_USER_STATED) => Ok(EVIDENCE_USER_STATED),
         Some(EVIDENCE_VERIFIED) => Ok(EVIDENCE_VERIFIED),
-        Some(_) => Err(rpc_err(
-            1002,
-            "basis must be user_stated or verified",
-            "INVALID_ARGUMENT",
-        )),
+        Some(_) => Err(invalid_argument("basis must be user_stated or verified")),
     }
 }
 
@@ -424,7 +395,7 @@ fn remember_rationale_arg(args: &Value) -> Result<Option<String>, JsonRpcError> 
         Some(value) => {
             let rationale = value
                 .as_str()
-                .ok_or_else(|| rpc_err(1002, "rationale must be a string", "INVALID_ARGUMENT"))?
+                .ok_or_else(|| invalid_argument("rationale must be a string"))?
                 .trim();
             Ok((!rationale.is_empty()).then(|| rationale.to_string()))
         }
@@ -444,10 +415,10 @@ fn remember_scope(
     st.db
         .learned_memory_scopes_for_session(session_id)
         .map_err(internal)?
-        .ok_or_else(|| rpc_err(1007, "session not found", "SESSION_NOT_FOUND"))?
+        .ok_or_else(|| session_not_found("session not found"))?
         .into_iter()
         .find(|scope| scope.kind == SCOPE_PROJECT)
-        .ok_or_else(|| rpc_err(1007, "session has no project", "NOT_FOUND"))
+        .ok_or_else(|| not_found("session has no project"))
 }
 
 /// Store one explicit note.
@@ -495,10 +466,9 @@ pub(crate) fn turn_user_messages(
     require_running: bool,
 ) -> Result<Vec<String>, JsonRpcError> {
     let Some(turn_id) = turn_id else {
-        return Err(rpc_err(
-            1008,
-            "MemoryRemember requires the turn that asked for it",
+        return Err(host_error(
             "TOOL_TURN_CANCELLED",
+            "MemoryRemember requires the turn that asked for it",
         ));
     };
     let status: Option<String> = db
@@ -511,17 +481,14 @@ pub(crate) fn turn_user_messages(
         .optional()
         .map_err(internal)?;
     let Some(status) = status else {
-        return Err(rpc_err(
-            1007,
+        return Err(session_not_found(
             "the turn does not belong to this session",
-            "SESSION_NOT_FOUND",
         ));
     };
     if require_running && status != "running" {
-        return Err(rpc_err(
-            1008,
-            "the calling turn is no longer running for this session",
+        return Err(host_error(
             "TOOL_TURN_CANCELLED",
+            "the calling turn is no longer running for this session",
         ));
     }
     let mut statement = db

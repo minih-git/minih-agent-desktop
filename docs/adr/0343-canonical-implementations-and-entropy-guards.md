@@ -304,6 +304,50 @@ removed text and the reason each removal is not a policy loss are listed in
 checking that nothing else states them (the §16.1 E2E record template and the
 §17 commit body/column rule).
 
+### Batch 6 (2026-12-08)
+
+**Concept changed.** "Which numeric slot an `errorCode` travels on" had no
+single implementation. `rpc_err(<number>, …)` was written at 683 call sites,
+four local factories (`config_sync_rpc_err`, `session_collaboration_rpc_err`,
+`plugin_session_rpc_err`, `plugin_tasks_rpc::map`) each inlined their own
+number table, and `plan_rpc_err` / `worktree_rpc::to_rpc` hard-coded 1015 and
+1025. `crates/host-core/src/rpc/errors.rs` now holds the one `SLOTS`/`FAMILIES`
+table plus typed constructors; call sites name only the string, and `rpc_err`
+is deleted.
+
+**Spec table is the authority, mechanically.** `rpc/errors_tests.rs` parses §7
+of `docs/spec/03-runtime/06-host-rpc-protocol.md`, asserts every documented pair
+has the same slot here, every registered slot is documented (or a member of a
+documented `PLAN_*` / `WORKTREE_*` family), and the en and zh-CN tables agree row
+for row. 33 pairs host-core already emitted but the table never listed were added
+to §7 in both languages, so the table became complete rather than partial.
+
+**Wire impact (numeric only; every string is unchanged).** Fifteen call sites
+moved to their documented slot — the table in
+`docs/architecture/entropy/progress.md` lists each one: two `NOT_FOUND` reads off
+the legacy 1003, four unknown-entity answers off `-32601`, `PERMISSION_DENIED`
+off 1003 onto 1013, `PLUGIN_INVALID` off `-32602`/`-32000` onto 1009,
+`PLUGIN_NOT_FOUND` off `-32602` onto 1007, `INTERNAL` off `-32000` onto 1000,
+`INVALID_PARAMS`/`INVALID_ARGUMENT` off `-32602` onto 1002, and `INVALID_ARGUMENT`
+off 1001 onto 1002. No TypeScript consumer reads a host numeric code; the
+registry test matches strings and still passes.
+
+**Decisions inside the batch.** `INVALID_STATE` keeps its string (the plugin SDK
+documents it; renaming would change a plugin-visible value, which P1 forbids) and
+is registered on the conflict slot. `NOT_FOUND` keeps its legacy 1003 row for old
+callers while the live table answers 1007, and `errors_tests` exempts exactly that
+pair. `plugin_webhook_rpc`'s `not_found`/`conflict` keep returning
+`anyhow::Error`: they are domain failures inside a transaction, not RPC answers.
+
+**Guard.** The registry gained the `host-rpc-error-slot` concept and
+`SCAN_PATHSPECS` now includes `crates`, so a new numeric slot at a call site
+fails `pnpm lint`. Proved by a probe file that the check rejected and by its
+removal restoring a clean run.
+
+**Equivalence.** Every numeric `rpc_err` pair was extracted per file before and
+after. Nineteen pairs differ and each is either a correction above or a pair that
+moved from a computed expression to a named constructor; nothing else changed.
+
 ## Consequences
 
 - A new helper that duplicates a registered concept fails `pnpm lint`, with the
@@ -322,7 +366,7 @@ Recorded so a later batch does not have to re-ask.
 - **P1 — Rust numeric wire codes.** Where a Rust host RPC writes a numeric slot
   that contradicts `docs/spec/03-runtime/06-host-rpc-protocol.md`, the slot is
   corrected to the documented one and the string `errorCode` never changes;
-  undocumented-but-real pairs are added to the spec table. Item 6, later batch.
+  undocumented-but-real pairs are added to the spec table. Landed in batch 6.
 - **P2 — Project-path key case sensitivity.** No change: keys stay
   case-sensitive and only scope matching stays case-insensitive. Item 4 keeps
   them as two functions.

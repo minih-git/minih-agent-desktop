@@ -28,7 +28,7 @@
 
 use rusqlite::OptionalExtension;
 
-use super::{json, rpc_err, AppState, JsonRpcError, Value};
+use super::{host_error, internal, invalid_params, json, not_found, AppState, JsonRpcError, Value};
 
 /// Longest id accepted from the client. Plugin and schedule ids come from a
 /// manifest and are short; the bound only keeps a malformed request from
@@ -92,10 +92,9 @@ pub(super) fn handle(st: &AppState, method: &str, params: Value) -> Result<Value
         "plugins.schedules.delete" => delete(st, &params),
         "plugins.schedules.clear" => clear(st, &params),
         "plugins.schedules.reconcile" => reconcile(st),
-        _ => Err(rpc_err(
-            -32601,
-            "unknown plugin schedule method",
+        _ => Err(host_error(
             "METHOD_NOT_FOUND",
+            "unknown plugin schedule method",
         )),
     }
 }
@@ -163,17 +162,16 @@ fn update(st: &AppState, params: &Value) -> Result<Value, JsonRpcError> {
     let plugin = st
         .plugins
         .get(&plugin_id)
-        .ok_or_else(|| rpc_err(1007, "schedule plugin is not installed", "NOT_FOUND"))?;
+        .ok_or_else(|| not_found("schedule plugin is not installed"))?;
     if !plugin.enabled
         || !plugin
             .permissions
             .iter()
             .any(|permission| permission == "scheduler")
     {
-        return Err(rpc_err(
-            1003,
-            "schedule plugin is disabled or lacks scheduler permission",
+        return Err(host_error(
             "PERMISSION_DENIED",
+            "schedule plugin is disabled or lacks scheduler permission",
         ));
     }
 
@@ -201,7 +199,7 @@ fn update(st: &AppState, params: &Value) -> Result<Value, JsonRpcError> {
         .map_err(internal)?;
 
     let row = read_row(st, &plugin_id, &schedule_id)?
-        .ok_or_else(|| rpc_err(1000, "plugin schedule row vanished", "INTERNAL"))?;
+        .ok_or_else(|| internal("plugin schedule row vanished"))?;
     Ok(json!({ "schedule": row.to_json() }))
 }
 
@@ -269,10 +267,6 @@ fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ScheduleRow> {
     })
 }
 
-fn internal(error: impl ToString) -> JsonRpcError {
-    rpc_err(1000, error.to_string(), "INTERNAL")
-}
-
 fn id_param(params: &Value, key: &str) -> Result<String, JsonRpcError> {
     params
         .get(key)
@@ -280,13 +274,7 @@ fn id_param(params: &Value, key: &str) -> Result<String, JsonRpcError> {
         .map(str::trim)
         .filter(|id| !id.is_empty() && id.chars().count() <= MAX_ID_CHARS)
         .map(str::to_string)
-        .ok_or_else(|| {
-            rpc_err(
-                1002,
-                format!("{key} must be 1 to {MAX_ID_CHARS} characters"),
-                "INVALID_PARAMS",
-            )
-        })
+        .ok_or_else(|| invalid_params(format!("{key} must be 1 to {MAX_ID_CHARS} characters")))
 }
 
 fn nullable_millis_column(params: &Value, key: &str) -> Result<Column<i64>, JsonRpcError> {
@@ -298,11 +286,9 @@ fn nullable_millis_column(params: &Value, key: &str) -> Result<Column<i64>, Json
             .filter(|ms| *ms >= 0)
             .map(Column::Value)
             .ok_or_else(|| {
-                rpc_err(
-                    1002,
-                    format!("{key} must be a non-negative epoch millisecond integer or null"),
-                    "INVALID_PARAMS",
-                )
+                invalid_params(format!(
+                    "{key} must be a non-negative epoch millisecond integer or null"
+                ))
             }),
     }
 }
@@ -312,11 +298,7 @@ fn nullable_flag_column(params: &Value, key: &str) -> Result<Column<bool>, JsonR
         None => Ok(Column::Keep),
         Some(Value::Null) => Ok(Column::Clear),
         Some(Value::Bool(flag)) => Ok(Column::Value(*flag)),
-        Some(_) => Err(rpc_err(
-            1002,
-            format!("{key} must be a boolean or null"),
-            "INVALID_PARAMS",
-        )),
+        Some(_) => Err(invalid_params(format!("{key} must be a boolean or null"))),
     }
 }
 
@@ -324,11 +306,7 @@ fn flag_param(params: &Value, key: &str) -> Result<Option<bool>, JsonRpcError> {
     match params.get(key) {
         None => Ok(None),
         Some(Value::Bool(flag)) => Ok(Some(*flag)),
-        Some(_) => Err(rpc_err(
-            1002,
-            format!("{key} must be a boolean"),
-            "INVALID_PARAMS",
-        )),
+        Some(_) => Err(invalid_params(format!("{key} must be a boolean"))),
     }
 }
 
@@ -339,13 +317,7 @@ fn count_param(params: &Value, key: &str) -> Result<Option<i64>, JsonRpcError> {
             .as_i64()
             .filter(|count| *count >= 0)
             .map(Some)
-            .ok_or_else(|| {
-                rpc_err(
-                    1002,
-                    format!("{key} must be a non-negative integer"),
-                    "INVALID_PARAMS",
-                )
-            }),
+            .ok_or_else(|| invalid_params(format!("{key} must be a non-negative integer"))),
     }
 }
 

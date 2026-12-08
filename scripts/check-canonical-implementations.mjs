@@ -8,7 +8,7 @@
  *
  * One business concept has one canonical implementation. This check reads
  * `docs/architecture/canonical-implementations.json` and, for every concept,
- * scans the tracked sources under `apps/` and `packages/` for the forbidden
+ * scans the tracked sources under `apps/`, `packages/`, and `crates/` for the forbidden
  * patterns that mean "a second copy was written here". A hit that is not covered
  * by an allow entry fails the check.
  *
@@ -29,7 +29,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const registryPath = join(root, "docs/architecture/canonical-implementations.json");
 const tablePath = join(root, "docs/architecture/canonical-implementations.md");
 
-export const SCAN_PATHSPECS = ["apps", "packages"];
+export const SCAN_PATHSPECS = ["apps", "packages", "crates"];
 const MAX_BUFFER = 64 * 1024 * 1024;
 
 /** @typedef {{regex: string, message: string}} ForbiddenPattern */
