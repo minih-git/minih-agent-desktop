@@ -26,92 +26,68 @@
       "allow": [
         {
           "glob": "packages/shared/src/rpc-error.ts",
-          "reason": "The canonical reader itself."
+          "reason": "The canonical reader itself.",
+          "canonical": true
         },
         {
           "glob": "packages/shared/src/rpc-error.test.ts",
-          "reason": "The precedent table the reader is defined by."
+          "reason": "The precedent table the reader is defined by.",
+          "tests": true
         },
         {
           "glob": "apps/desktop/electron/main/ipc/error-code.ts",
-          "reason": "The IPC boundary keeps its own rule (a registry-filtered `.code`, `INTERNAL` fallback) on top of the declared part."
+          "reason": "The IPC boundary keeps its own rule (a registry-filtered `.code`, `INTERNAL` fallback) on top of the declared part.",
+          "match": "export function ipcErrorCode\\(error: unknown\\): string \\{"
         },
         {
           "glob": "apps/desktop/electron/main/plugin-runtime.ts",
-          "match": "pluginCallErrorCode|data\\?\\.errorCode",
+          "match": "export function pluginCallErrorCode\\(error: unknown\\): unknown \\{|candidate\\?\\.data\\?\\.errorCode \\?\\?",
           "reason": "`pluginCallErrorCode` is the plugin-visible contract and must keep its own precedence including the numeric passthrough (decision P3); two lines in this 7.4k-LOC file do that, and nothing else in it may read a code by hand."
         },
         {
-          "glob": "apps/desktop/electron/main/ipc/minih-router-ipc.ts",
-          "reason": "`errorCode` is a field of the Minih Router HTTP response body, a different concept from a thrown failure's code."
-        },
-        {
-          "glob": "apps/desktop/electron/main/live-voice/websocket-endpoint.ts",
-          "reason": "Names a live-voice refusal the service raises, not a reader of another failure."
-        },
-        {
-          "glob": "apps/desktop/electron/main/live-voice/codex-sdp.ts",
-          "reason": "Names a live-voice protocol refusal the service raises."
-        },
-        {
-          "glob": "apps/desktop/electron/main/live-voice/call-service-internals.ts",
-          "reason": "The live allow-list boundary: extraction delegates to the canonical reader, the allow-list and the fallback are its own rule."
-        },
-        {
           "glob": "apps/desktop/src/features/voice/live/live-call-controller.ts",
-          "reason": "Adds the DOMException microphone mapping a browser failure needs; extraction delegates to the canonical reader."
-        },
-        {
-          "glob": "apps/desktop/electron/main/mcp-oauth.ts",
-          "reason": "An error class that carries its own typed `errorCode` field; it is a producer, not a reader."
+          "reason": "Adds the DOMException microphone mapping a browser failure needs; extraction delegates to the canonical reader.",
+          "match": "function liveErrorCode\\(error: unknown\\): string \\{"
         },
         {
           "glob": "apps/desktop/electron/main/plugin-credential-slots.ts",
-          "reason": "The plugin credential boundary answers with a documented `UNAVAILABLE` when no code is declared; it delegates extraction."
+          "reason": "The plugin credential boundary answers with a documented `UNAVAILABLE` when no code is declared; it delegates extraction.",
+          "match": "export function hostErrorCode\\(error: unknown\\): string \\{"
         },
         {
           "glob": "apps/desktop/src/lib/mcp-oauth-error.ts",
-          "reason": "Narrows the code to the `McpOAuthLoginErrorCode` union so a translation key can be chosen; it delegates extraction."
+          "reason": "Narrows the code to the `McpOAuthLoginErrorCode` union so a translation key can be chosen; it delegates extraction.",
+          "match": "export function mcpOAuthErrorCodeOf\\(error: unknown\\): McpOAuthLoginErrorCode \\| undefined \\{"
         },
         {
           "glob": "packages/agent-runtime/src/agent-errors.ts",
-          "reason": "Classifies a provider failure into the runtime's own error taxonomy; it reads message and status, not a call's declared code."
+          "reason": "Classifies a provider failure into the runtime's own error taxonomy; it reads message and status, not a call's declared code.",
+          "match": "function extractErrorCode\\(err: unknown\\): string \\| number \\| undefined \\{"
         },
         {
           "glob": "packages/agent-runtime/src/sidecar-crash.ts",
-          "reason": "Maps a crash kind to its code; a producer, not a reader."
+          "reason": "Maps a crash kind to its code; a producer, not a reader.",
+          "match": "export function sidecarCrashErrorCode\\(kind: SidecarCrashKind\\): string \\{"
         },
         {
           "glob": "packages/racp/src/hostlink-client.ts",
-          "reason": "Maps a transport failure to a `HostLinkErrorCode`; it owns the transport taxonomy."
+          "reason": "Maps a transport failure to a `HostLinkErrorCode`; it owns the transport taxonomy.",
+          "match": "function transportErrorCode\\(error: Error & \\{ code\\?: string; library\\?: string; reason\\?: string \\}\\): HostLinkErrorCode \\{"
         },
         {
           "glob": "packages/shared/src/racp.ts",
-          "reason": "Maps a local code onto the wire vocabulary; a different transformation."
-        },
-        {
-          "glob": "apps/desktop/src/features/chat/transcript/MemoryRememberReceipt.tsx",
-          "reason": "Passes the code on as a bare `errorCode` shape to the reader; it does not extract one."
-        },
-        {
-          "glob": "apps/desktop/electron/main/remote/gateway-link/racp-gateway-link-port.ts",
-          "reason": "Promotes a `HostLinkError.code` into the declared `errorCode` shape so the IPC boundary reports it; it produces the shape rather than reading one."
+          "reason": "Maps a local code onto the wire vocabulary; a different transformation.",
+          "match": "export function toRacpErrorCode\\(localCode: string\\): string \\{"
         },
         {
           "glob": "**/*.test.*",
-          "reason": "Tests build the failing shapes a boundary must read; they are the fixtures, not a second implementation."
-        },
-        {
-          "glob": "packages/racp/src/jsonrpc.ts",
-          "reason": "Frozen RACP wire surface (AGENTS \u00a7 4): the code a peer receives must not change, so this file keeps its pre-canonical precedence. Swapping the canonical reader in fails packages/racp/src/wire-error-code.test.ts."
-        },
-        {
-          "glob": "packages/racp/src/client.ts",
-          "reason": "Frozen RACP wire surface (AGENTS \u00a7 4): the code a peer receives must not change, so this file keeps its pre-canonical precedence. Swapping the canonical reader in fails packages/racp/src/wire-error-code.test.ts."
+          "reason": "Tests build the failing shapes a boundary must read; they are the fixtures, not a second implementation.",
+          "tests": true
         },
         {
           "glob": "packages/racp/src/operations.ts",
-          "reason": "Frozen RACP wire surface (AGENTS \u00a7 4): the code a peer receives must not change, so this file keeps its pre-canonical precedence. Swapping the canonical reader in fails packages/racp/src/wire-error-code.test.ts."
+          "reason": "Frozen RACP wire surface (AGENTS § 4): the code a peer receives must not change, so this file keeps its pre-canonical precedence. Swapping the canonical reader in fails packages/racp/src/wire-error-code.test.ts.",
+          "match": "const code = \\(error as \\{ errorCode\\?: string \\}\\)\\?\\.errorCode;"
         }
       ]
     },
@@ -148,15 +124,13 @@
       "allow": [
         {
           "glob": "packages/shared/src/learned-memory-budget.ts",
-          "reason": "The canonical module itself."
+          "reason": "The canonical module itself.",
+          "canonical": true
         },
         {
           "glob": "packages/shared/src/learned-memory-budget.test.ts",
-          "reason": "The clamp table the module is pinned by."
-        },
-        {
-          "glob": "apps/desktop/src/lib/learned-memory-extraction.ts",
-          "reason": "The renderer's names for the shared clamp (`dailyTokenBudget`, `localDay`) so the Settings components keep their vocabulary; both delegate."
+          "reason": "The clamp table the module is pinned by.",
+          "tests": true
         }
       ]
     },
@@ -182,19 +156,23 @@
       "allow": [
         {
           "glob": "packages/shared/src/model-key.ts",
-          "reason": "The canonical module itself."
+          "reason": "The canonical module itself.",
+          "canonical": true
         },
         {
           "glob": "packages/shared/src/model-key.test.ts",
-          "reason": "The contract the module is pinned by."
+          "reason": "The contract the module is pinned by.",
+          "tests": true
         },
         {
           "glob": "packages/plugin-sdk/src/index.ts",
-          "reason": "A doc comment that states the key's shape for plugin authors; those packages cannot import the desktop module and it builds nothing."
+          "reason": "A doc comment that states the key's shape for plugin authors; those packages cannot import the desktop module and it builds nothing.",
+          "match": "/\\*\\* `\\$\\{providerId\\}/\\$\\{modelId\\}` of a ready model whose `kind` is `embedding`\\. \\*/"
         },
         {
           "glob": "**/*.test.*",
-          "reason": "Tests build the key literals a boundary must read; they are fixtures, not a second implementation."
+          "reason": "Tests build the key literals a boundary must read; they are fixtures, not a second implementation.",
+          "tests": true
         }
       ]
     },
@@ -224,23 +202,28 @@
       "allow": [
         {
           "glob": "packages/shared/src/project-path.ts",
-          "reason": "The canonical module itself."
+          "reason": "The canonical module itself.",
+          "canonical": true
         },
         {
           "glob": "packages/shared/src/project-path.test.ts",
-          "reason": "The fixture table the module is pinned by."
+          "reason": "The fixture table the module is pinned by.",
+          "tests": true
         },
         {
           "glob": "**/*.test.*",
-          "reason": "Tests carry the old bodies and fixture paths they compare against; they are the baseline, not an implementation."
+          "reason": "Tests carry the old bodies and fixture paths they compare against; they are the baseline, not an implementation.",
+          "tests": true
         },
         {
           "glob": "apps/desktop/resources/plugins/pi.file-manager/main.js",
-          "reason": "A bundled plugin's own main.js normalises a panel-relative path inside the plugin sandbox; it cannot import the shared module."
+          "reason": "A bundled plugin's own main.js normalises a panel-relative path inside the plugin sandbox; it cannot import the shared module.",
+          "match": "const rel = relPath\\.replace\\(/\\\\\\\\/g, \"/\"\\)\\.replace\\(/\\^\\\\/\\+/, \"\"\\)\\.replace\\(/\\\\/\\+\\$/, \"\"\\);"
         },
         {
           "glob": "packages/agent-runtime/src/prompt-templates.ts",
-          "reason": "Normalises a template NAME inside a plugin package (never a project path); it only shares the two string operations."
+          "reason": "Normalises a template NAME inside a plugin package (never a project path); it only shares the two string operations.",
+          "match": "const normalized = name\\.replace\\(/\\\\\\\\/g, \"/\"\\)\\.replace\\(/\\\\/\\+\\$/, \"\"\\);"
         }
       ]
     },
@@ -261,7 +244,7 @@
         "unsupported",
         "slot_of"
       ],
-      "rule": "A host RPC error carries a numeric slot and a string errorCode. The pair comes from one table in `rpc/errors.rs`, which `errors_tests` compares against \u00a77 of the protocol spec in both directions. A handler names the string and never writes the number, so a new code cannot land on a guessed slot.",
+      "rule": "A host RPC error carries a numeric slot and a string errorCode. The pair comes from one table in `rpc/errors.rs`, which `errors_tests` compares against §7 of the protocol spec in both directions. A handler names the string and never writes the number, so a new code cannot land on a guessed slot.",
       "patterns": [
         {
           "regex": "rpc_err\\s*\\(\\s*-?[0-9]+",
@@ -271,11 +254,13 @@
       "allow": [
         {
           "glob": "crates/host-core/src/rpc/errors.rs",
-          "reason": "The slot table and the constructors it serves."
+          "reason": "The slot table and the constructors it serves.",
+          "canonical": true
         },
         {
           "glob": "crates/host-core/src/rpc/errors_tests.rs",
-          "reason": "The spec comparison that keeps the table honest."
+          "reason": "The spec comparison that keeps the table honest.",
+          "tests": true
         }
       ]
     },
@@ -303,19 +288,18 @@
       "allow": [
         {
           "glob": "crates/host-core/src/rpc/params.rs",
-          "reason": "The canonical readers themselves."
+          "reason": "The canonical readers themselves.",
+          "canonical": true
         },
         {
           "glob": "crates/host-core/src/rpc/params_tests.rs",
-          "reason": "The behaviour table the readers are defined by."
+          "reason": "The behaviour table the readers are defined by.",
+          "tests": true
         },
         {
           "glob": "crates/host-core/src/task_stage.rs",
-          "reason": "Task staging reads its own job payload, not an RPC request: different layer, different error type."
-        },
-        {
-          "glob": "crates/host-core/src/plugin_sessions.rs",
-          "reason": "Domain-level field validation over an owned string, returning anyhow::Error rather than a JSON-RPC answer."
+          "reason": "Task staging reads its own job payload, not an RPC request: different layer, different error type.",
+          "match": "fn required_text<'a>\\(input: &'a Value, key: &str, limit: usize\\) -> Result<&'a str> \\{"
         }
       ]
     },
@@ -337,15 +321,18 @@
       "allow": [
         {
           "glob": "packages/shared/src/byte-size.ts",
-          "reason": "The canonical formatter itself."
+          "reason": "The canonical formatter itself.",
+          "canonical": true
         },
         {
           "glob": "packages/shared/src/byte-size.test.ts",
-          "reason": "The behaviour table the formatter is defined by."
+          "reason": "The behaviour table the formatter is defined by.",
+          "tests": true
         },
         {
           "glob": "packages/plugin-devkit/src/cli.ts",
-          "reason": "The published CLI declares only @minih-agent/plugin-sdk and cannot resolve @minih-agent/shared at runtime; its copy stays until the package can depend on shared."
+          "reason": "The published CLI declares only @minih-agent/plugin-sdk and cannot resolve @minih-agent/shared at runtime; its copy stays until the package can depend on shared.",
+          "match": "function formatBytes\\(bytes: number\\): string \\{"
         }
       ]
     },
@@ -371,27 +358,33 @@
       "allow": [
         {
           "glob": "apps/desktop/src/lib/relative-moment.ts",
-          "reason": "The canonical formatter itself."
+          "reason": "The canonical formatter itself.",
+          "canonical": true
         },
         {
           "glob": "apps/desktop/test/relative-moment.test.mjs",
-          "reason": "The behaviour table the formatter is defined by."
+          "reason": "The behaviour table the formatter is defined by.",
+          "tests": true
         },
         {
           "glob": "apps/desktop/test/relative-moment-legacy.test.mjs",
-          "reason": "Replays all three deleted copies verbatim to prove the migration changed nothing else; spelling `Intl.RelativeTimeFormat` is the point of the comparison."
+          "reason": "Replays all three deleted copies verbatim to prove the migration changed nothing else; spelling `Intl.RelativeTimeFormat` is the point of the comparison.",
+          "tests": true
         },
         {
           "glob": "apps/desktop/src/lib/project-archive.ts",
-          "reason": "formatUpdated delegates: it passes pastOnly and the row's never-label and carries no phrasing of its own."
+          "reason": "formatUpdated delegates: it passes pastOnly and the row's never-label and carries no phrasing of its own.",
+          "match": "export function formatUpdated\\(ts\\?: number, locale\\?: string, neverLabel = \"—\"\\) \\{"
         },
         {
           "glob": "apps/desktop/src/features/scheduled/scheduled-format.ts",
-          "reason": "formatRelativeMoment delegates: it passes the schedule's countdown options and carries no phrasing of its own."
+          "reason": "formatRelativeMoment delegates: it passes the schedule's countdown options and carries no phrasing of its own.",
+          "match": "export function formatRelativeMoment\\("
         },
         {
           "glob": "apps/remote-web/src/lib/session-format.ts",
-          "reason": "Separate app, separate contract: compact \"5m\"/\"2h\" tokens with no locale and no future direction, so joining the renderer's wording would change its visible output for no shared gain."
+          "reason": "Separate app, separate contract: compact \"5m\"/\"2h\" tokens with no locale and no future direction, so joining the renderer's wording would change its visible output for no shared gain.",
+          "match": "export function formatRelativeTime\\(|export function relativeTimeText\\("
         }
       ]
     },
@@ -403,7 +396,7 @@
         "has_column",
         "has_table"
       ],
-      "rule": "One spelling per question. A migration asks before it adds, so a re-run is idempotent and a file written by a newer build is not damaged; the handle a caller holds \u2014 a live connection or a transaction \u2014 reaches the probe by deref, so there is no second variant for it.",
+      "rule": "One spelling per question. A migration asks before it adds, so a re-run is idempotent and a file written by a newer build is not damaged; the handle a caller holds — a live connection or a transaction — reaches the probe by deref, so there is no second variant for it.",
       "patterns": [
         {
           "regex": "fn (has_column|has_table|column_exists|table_exists)\\s*\\(",
@@ -417,11 +410,13 @@
       "allow": [
         {
           "glob": "crates/host-core/src/db/schema_probe.rs",
-          "reason": "The canonical probes themselves."
+          "reason": "The canonical probes themselves.",
+          "canonical": true
         },
         {
           "glob": "crates/host-core/src/db/schema_probe_tests.rs",
-          "reason": "The behaviour table the probes are defined by; it spells the old query once to prove equality."
+          "reason": "The behaviour table the probes are defined by; it spells the old query once to prove equality.",
+          "tests": true
         }
       ]
     },
@@ -437,29 +432,34 @@
       "patterns": [
         {
           "regex": "fn (now_ms|now_epoch_ms|current_time_ms|monotonic_ms)\\s*\\([^)]*\\)[^{]*\\{",
-          "message": "Declares a clock read of its own; call wall_ms or monotonic_ms from clock.rs \u2014 or delegate to one, and say why in the allow list."
+          "message": "Declares a clock read of its own; call wall_ms or monotonic_ms from clock.rs — or delegate to one, and say why in the allow list."
         }
       ],
       "allow": [
         {
           "glob": "crates/host-core/src/clock.rs",
-          "reason": "The canonical clock reads themselves."
+          "reason": "The canonical clock reads themselves.",
+          "canonical": true
         },
         {
           "glob": "crates/host-core/src/clock_tests.rs",
-          "reason": "The behaviour table, which compares the shared wall read against chrono's own."
+          "reason": "The behaviour table, which compares the shared wall read against chrono's own.",
+          "tests": true
         },
         {
           "glob": "crates/host-core/src/db.rs",
-          "reason": "Keeps the name `now_ms` returning i64 because every stored timestamp and approval deadline in this crate already holds i64; it delegates to clock::wall_ms and reads no clock itself."
+          "reason": "Keeps the name `now_ms` returning i64 because every stored timestamp and approval deadline in this crate already holds i64; it delegates to clock::wall_ms and reads no clock itself.",
+          "match": "pub fn now_ms\\(\\) -> i64 \\{"
         },
         {
           "glob": "crates/host-core/src/easytier_net/tun_runner.rs",
-          "reason": "Keeps the name `now_ms` returning u64 because the status snapshot's own shape asks for u64; it delegates to clock::wall_ms and reads no clock itself."
+          "reason": "Keeps the name `now_ms` returning u64 because the status snapshot's own shape asks for u64; it delegates to clock::wall_ms and reads no clock itself.",
+          "match": "pub fn now_ms\\(\\) -> u64 \\{"
         },
         {
           "glob": "crates/host-core/src/config_sync/progress.rs",
-          "reason": "Keeps a private `now_ms` as an associated function of the notifier whose intervals it measures; it delegates to clock::monotonic_ms, which is the other question entirely."
+          "reason": "Keeps a private `now_ms` as an associated function of the notifier whose intervals it measures; it delegates to clock::monotonic_ms, which is the other question entirely.",
+          "match": "fn now_ms\\(\\) -> u64 \\{"
         }
       ]
     },
@@ -481,27 +481,23 @@
       "allow": [
         {
           "glob": "packages/shared/src/record.ts",
-          "reason": "The canonical predicate itself."
+          "reason": "The canonical predicate itself.",
+          "canonical": true
         },
         {
           "glob": "packages/shared/src/record.test.ts",
-          "reason": "The behaviour table the predicate is defined by."
-        },
-        {
-          "glob": "packages/agent-runtime/src/tool-call-dedupe.ts",
-          "reason": "Keeps `isObjectLike`, which accepts an array: the scan reads `type` and `id` off whatever block it is handed, and pinning the array case shows the two predicates are not the same question."
-        },
-        {
-          "glob": "apps/desktop/electron/main/remote/remote-event-bridge.ts",
-          "reason": "Keeps `isObjectLike`, which accepts an array: a RACP event payload may be an array, and the bridge reads named fields off it without deciding it is a record."
+          "reason": "The behaviour table the predicate is defined by.",
+          "tests": true
         },
         {
           "glob": "apps/remote-web/src/lib/timeline-items.ts",
-          "reason": "Exports `asRecord` answering `undefined` rather than `null`, which is the shape its timeline callers destructure; a null answer would change every call site for no shared gain."
+          "reason": "Exports `asRecord` answering `undefined` rather than `null`, which is the shape its timeline callers destructure; a null answer would change every call site for no shared gain.",
+          "match": "export function asRecord\\(value: unknown\\): Record<string, unknown> \\| undefined \\{"
         },
         {
           "glob": "packages/agent-runtime/src/agent-messages.ts",
-          "reason": "Keeps `isJsonObject`, which narrows a `JsonValue` to a `JsonObject` rather than an `unknown` to a record: the input type is the contract, and the JSON walk needs the narrower answer."
+          "reason": "Keeps `isJsonObject`, which narrows a `JsonValue` to a `JsonObject` rather than an `unknown` to a record: the input type is the contract, and the JSON walk needs the narrower answer.",
+          "match": "function isJsonObject\\(value: JsonValue\\): value is JsonObject \\{"
         }
       ]
     }

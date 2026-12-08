@@ -98,6 +98,18 @@ function compileAllows(concept) {
  * stays in the registry looking like a considered decision, and the next reader
  * cannot tell it from a live one. A dead entry fails the check so it is removed
  * in the same change that killed it.
+ *
+ * A whole-file entry is dead by the *same* rule as a scoped one: it must cover at
+ * least one line the concept's patterns match. Treating "the file still exists" as
+ * enough hid the commonest kind of rot — an exemption whose call site was
+ * rewritten months ago and which now exempts nothing while still reading like a
+ * decision.
+ *
+ * The two entries that are not exemptions are marked, not inferred. `canonical`
+ * names the module the concept lives in, and `tests` names a behaviour table; the
+ * canonical module may match its own patterns (that is what it is), and a test
+ * builds the shapes a boundary must read rather than a second implementation.
+ * Neither is dead when it matches nothing.
  */
 export function findDeadAllows(concepts, files, readFile = (path) => readFileSync(join(root, path), "utf8")) {
   const dead = [];
@@ -105,25 +117,21 @@ export function findDeadAllows(concepts, files, readFile = (path) => readFileSyn
     const patterns = concept.patterns.map((pattern) => new RegExp(pattern.regex));
     const texts = new Map();
     for (const entry of concept.allow) {
+      if (entry.canonical === true || entry.tests === true) continue;
       const matcher = globToRegExp(entry.glob);
+      const lineMatcher = entry.match === undefined ? null : new RegExp(entry.match);
       let covered = false;
       for (const filePath of files) {
         if (!matcher.test(filePath)) continue;
-        if (entry.match === undefined) {
-          // A whole-file entry is live as long as the file exists.
-          covered = true;
-          break;
-        }
         if (!texts.has(filePath)) texts.set(filePath, readFile(filePath).split("\n"));
-        const lineMatcher = new RegExp(entry.match);
-        if (
-          texts
-            .get(filePath)
-            .some(
-              (line) =>
-                lineMatcher.test(line) && patterns.some((pattern) => pattern.test(line)),
-            )
-        ) {
+        const hit = texts
+          .get(filePath)
+          .some(
+            (line) =>
+              (lineMatcher === null || lineMatcher.test(line)) &&
+              patterns.some((pattern) => pattern.test(line)),
+          );
+        if (hit) {
           covered = true;
           break;
         }
@@ -193,7 +201,15 @@ export function renderTable(concepts) {
     if (concept.allow.length > 0) {
       lines.push("", "Allowed with a reason:", "");
       for (const entry of concept.allow) {
-        lines.push(`- \`${entry.glob}\` — ${entry.reason}`);
+        const scope =
+          entry.canonical === true
+            ? " [canonical]"
+            : entry.tests === true
+              ? " [tests]"
+              : entry.match === undefined
+                ? ""
+                : ` [line: \`${entry.match}\`]`;
+        lines.push(`- \`${entry.glob}\`${scope} — ${entry.reason}`);
       }
     }
     lines.push("");

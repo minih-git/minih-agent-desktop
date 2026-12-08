@@ -1199,3 +1199,38 @@ base branch too); `biome lint` 431 files; `check-architecture` and its 9 tests;
 `packages/shared` 2,186, `agent-runtime` 1,925, `host-runtime` 238, `plugin-sdk` 466,
 `remote-web` 1,093, `remote-gateway` 243 pass; `packages/racp` fails the known
 `hostlink-devices` flake (3/3 in isolation).
+
+## Batch 13 follow-up — a whole-file allow over a clean file is dead (2026-12-08)
+
+The reviewer's catch: `findDeadAllows` treated a whole-file entry as live while its
+file existed, so the check could not see the commonest dead entry of all. Thirteen
+whole-file allows exempted zero violating lines.
+
+**Fixed.** A whole-file entry is dead by the same rule as a scoped one — it must
+cover at least one line the concept's patterns match. `canonical: true` and
+`tests: true` mark the two legitimate kinds explicitly, so neither is inferred from
+a path or a name.
+
+| Action | Count |
+| --- | --- |
+| Deleted (exempted nothing) | 13 |
+| Converted to `match`-scoped, keeping the reason | 23 |
+| Marked `canonical` / `tests` | 26 |
+
+After this, **no non-canonical, non-test entry is whole-file**.
+
+**The frozen RACP readers.** `jsonrpc.ts` and `client.ts` no longer match any
+pattern, so their entries were dead and are deleted; `operations.ts:236` still
+matches and keeps a line-scoped entry. All three stay protected by
+`wire-error-code.test.ts`, which compares each reader against the frozen wire
+vocabulary case by case — the ADR says so, so the missing entry does not read as an
+oversight.
+
+**Fixture tests** (14 total, 3 new): a whole-file allow over a file with no
+violation is dead; a marked canonical module and behaviour table are exempt from
+deadness; an unmarked entry can never be excused by existing alone.
+
+**Checks run.** `check-canonical-implementations` 11 concepts, no violations, its
+14 tests pass; the dead-allow audit across every concept reports no remaining
+whole-file exemption outside the marked kinds; a probe appended to
+`lib/tool-presentation.ts` still reports one violation at line 836 and exits 1.

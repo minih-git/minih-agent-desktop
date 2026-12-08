@@ -116,9 +116,50 @@ test("a match-scoped allow exempts the lines it names and nothing else in the fi
   assert.equal(violations[0].text, "const fresh = error.data?.errorCode;");
 });
 
-test("a whole-file allow still exempts the whole file, which is why the reason must say why", () => {
+test("a whole-file allow still exempts every violating line in that file", () => {
   const whole = { ...concept, allow: [{ glob: "apps/desktop/src/scoped.ts", reason: "the whole file" }] };
   assert.deepEqual(findViolations([whole], ["apps/desktop/src/scoped.ts"], readScoped), []);
+});
+
+test("a whole-file allow over a file with no violation is dead", () => {
+  // The case the check could not see before: the exemption's call site was
+  // rewritten long ago, so the entry exempts nothing and still reads like a
+  // decision. `the file still exists` is not evidence that anything needs it.
+  const clean = {
+    ...concept,
+    allow: [{ glob: "apps/desktop/src/clean.ts", reason: "the whole file" }],
+  };
+  const found = findDeadAllows([clean], ["apps/desktop/src/clean.ts"], readFile);
+  assert.equal(found.length, 1, JSON.stringify(found));
+  assert.equal(found[0].entry.glob, "apps/desktop/src/clean.ts");
+});
+
+test("the canonical module and a behaviour table are marked, and are exempt from deadness", () => {
+  // Neither is an exemption from a duplicate: one is where the concept lives and
+  // the other is the table that defines it. Both are marked explicitly, so the
+  // reader can tell them from an exemption that lost its call site.
+  const marked = {
+    ...concept,
+    allow: [
+      { glob: "apps/desktop/src/canonical.ts", canonical: true, reason: "the concept lives here" },
+      { glob: "apps/desktop/src/behaviour.test.ts", tests: true, reason: "the behaviour table" },
+    ],
+  };
+  const sources = {
+    "apps/desktop/src/canonical.ts": "export const value = 1;\n",
+    "apps/desktop/src/behaviour.test.ts": "it('works', () => expect(1).toBe(1));\n",
+  };
+  const read = (path) => sources[path];
+  assert.deepEqual(findDeadAllows([marked], Object.keys(sources), read), []);
+});
+
+test("an unmarked entry that matches nothing can never be excused by existing alone", () => {
+  // Whatever else changes, an entry with neither flag has to earn its place.
+  const unmarked = {
+    ...concept,
+    allow: [{ glob: "apps/desktop/src/clean.ts", reason: "probably still needed" }],
+  };
+  assert.equal(findDeadAllows([unmarked], ["apps/desktop/src/clean.ts"], readFile).length, 1);
 });
 
 test("a match-scoped allow that matches no violating line is dead and fails", () => {

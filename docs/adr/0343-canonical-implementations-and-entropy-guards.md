@@ -542,6 +542,39 @@ registered contradicts its own "not registered" entry.
 **Nothing was hunted.** Batch 12 removed no `any` it did not already have to touch,
 and no copy was migrated beyond the record predicate the batch names.
 
+## Batch 13 follow-up — deadness covers a whole-file entry too (2026-12-08)
+
+The first version of `findDeadAllows` treated a whole-file entry as live while its
+file existed. That made it blind to the commonest rot of all: an exemption whose
+call site was rewritten months ago, which now exempts nothing while still reading
+like a considered decision. Thirteen entries were in exactly that state, across
+three concepts.
+
+A whole-file entry is now dead by the same rule as a scoped one: it must cover at
+least one line the concept's patterns match. `the file still exists` is not
+evidence that anything needs the entry.
+
+**The two legitimate whole-file entries are marked, not inferred.** `canonical:
+true` names the module the concept lives in — it matches its own patterns because
+that is what it is — and `tests: true` names a behaviour table, which builds the
+shapes a boundary must read rather than a second implementation. The generated
+table shows both markers (`[canonical]`, `[tests]`, `[line: …]`), so a reader can
+tell a real exemption from a table of contents.
+
+**After this change no non-canonical, non-test entry is whole-file.** Twenty-three
+entries were converted to `match`-scoped allow lists naming the exact lines they
+cover, and thirteen were deleted.
+
+**The frozen RACP readers shed two allow entries and keep one.**
+`packages/racp/src/jsonrpc.ts` and `packages/racp/src/client.ts` stopped matching
+even the pre-narrowing patterns once the `as { … errorCode … }` pattern required the
+assertion to close a statement, so their entries were dead and are gone: those
+readers need no exemption. `packages/racp/src/operations.ts:236` still matches and
+keeps a line-scoped entry. What protects all three is not an allow entry but
+`packages/racp/src/wire-error-code.test.ts`, which compares each reader's answer
+against the frozen wire vocabulary case by case; the ADR records that division so a
+later reader does not mistake the absent entry for an oversight.
+
 ## Consequences
 
 - A new helper that duplicates a registered concept fails `pnpm lint`, with the
