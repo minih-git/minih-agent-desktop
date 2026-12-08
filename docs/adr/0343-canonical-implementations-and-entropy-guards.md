@@ -459,6 +459,39 @@ smuggling a dependency into a published binary.
 `0`, `model-catalog`'s answers `undefined` to mean "unset", so they are not the
 same function.
 
+## Batch 10 — schema probes and the clock (2026-12-08)
+
+**One probe.** `crates/host-core/src/db/schema_probe.rs` holds `has_column` and
+`has_table`. Fifteen copies existed, answering either `Result<bool>` (a migration
+step inside a transaction) or `bool` (a test that unwraps). The canonical functions
+answer `Result<bool>` and take `&Connection`, so `Deref` carries a `Transaction`
+into them; a test that wants the old bare answer unwraps, which is also what it
+wants when the probe itself fails. Two probes the batch missed —
+`data_relocation.rs`'s hand-walked `PRAGMA table_info` and `db/tests.rs`'s
+`sqlite_master` count — were found by the new guard and migrated.
+
+**Two clocks, not one.** `clock::wall_ms() -> i64` names a stored timestamp or a
+wire deadline; `clock::monotonic_ms() -> u64` measures an interval, because a wall
+clock can move backwards and a minimum-interval report would then never fire
+again. Collapsing them to one integer would have been the defect, not the fix.
+
+**Impact: none on stored data or on the wire.** Every migrated probe asks the same
+two SQL questions with the same bound parameters, and
+`db/schema_probe_tests.rs` asserts that equality against SQL written out by hand on
+a real temp SQLite file. The clock change keeps each function's return type and its
+source: `db::now_ms` still returns what `chrono::Utc::now().timestamp_millis()`
+returned, and `clock_tests.rs` compares the two directly.
+
+**Three names stay, as recorded delegations.** `db::now_ms` (`i64`, stored rows),
+`easytier_net::tun_runner::now_ms` (`u64`, the status snapshot's shape), and
+`ProgressNotifier::now_ms` (`u64`, a private helper measuring its own intervals).
+Each is an allow entry stating that it delegates and reads no clock itself.
+
+**Guard precision, measured.** The first `clock-read` pattern also forbade
+`Instant::now()` and `Utc::now()`, which matched 89 legitimate sites. It was
+narrowed to the declaration shape, and the two surviving probes were proved to
+fail on the real tree before the batch was committed.
+
 ## Consequences
 
 - A new helper that duplicates a registered concept fails `pnpm lint`, with the

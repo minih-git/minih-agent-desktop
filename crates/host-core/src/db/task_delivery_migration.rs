@@ -26,6 +26,7 @@
 //! `sessions` and one orphan row on a real user file refused the whole upgrade,
 //! so every later step stays additive.
 
+use super::schema_probe::{has_column, has_table};
 use super::{anyhow, Connection, Path, Result};
 use rusqlite::Transaction;
 
@@ -52,22 +53,6 @@ pub(crate) fn task_delivery_ddl() -> String {
         }))
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-fn has_column(tx: &Transaction<'_>, table: &str, column: &str) -> Result<bool> {
-    Ok(tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
-        rusqlite::params![table, column],
-        |row| row.get(0),
-    )?)
-}
-
-fn has_table(tx: &Transaction<'_>, table: &str) -> Result<bool> {
-    Ok(tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
-        rusqlite::params![table],
-        |row| row.get(0),
-    )?)
 }
 
 pub(crate) fn migrate_v37_to_v38_tx(tx: &Transaction<'_>) -> Result<()> {

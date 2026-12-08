@@ -25,6 +25,7 @@
 //! on a real user file refused the whole upgrade, so every later step that
 //! touches these tables stays additive.
 
+use super::schema_probe::{has_column, has_table};
 use super::{anyhow, Connection, Path, Result};
 use rusqlite::Transaction;
 
@@ -75,14 +76,6 @@ pub(crate) fn task_relay_indexes() -> &'static str {
        ON tasks(relay_parent_task_id);
      CREATE INDEX IF NOT EXISTS idx_task_card_drafts_after
        ON task_card_drafts(after_draft_id);"
-}
-
-fn has_column(tx: &Transaction<'_>, table: &str, column: &str) -> Result<bool> {
-    Ok(tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
-        rusqlite::params![table, column],
-        |row| row.get(0),
-    )?)
 }
 
 pub(crate) fn migrate_v39_to_v40_tx(tx: &Transaction<'_>) -> Result<()> {

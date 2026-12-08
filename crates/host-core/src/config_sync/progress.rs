@@ -14,7 +14,7 @@
 
 use super::*;
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// What a sync is doing right now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -138,8 +138,7 @@ impl ProgressNotifier {
     /// Monotonic milliseconds. A wall clock would let a clock change silence
     /// the reports an interface is waiting for.
     fn now_ms() -> u64 {
-        static ORIGIN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-        ORIGIN.get_or_init(Instant::now).elapsed().as_millis() as u64
+        crate::clock::monotonic_ms()
     }
 }
 

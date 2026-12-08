@@ -31,6 +31,9 @@ mod project_path_migration;
 mod prompt_notification_migration;
 mod repositories;
 mod schema;
+mod schema_probe;
+#[cfg(test)]
+mod schema_probe_tests;
 mod session_agent_role_migration;
 mod session_collaboration_migration;
 mod session_origin_migration;
@@ -75,6 +78,7 @@ pub(crate) use repositories::{
     OBSOLETE_PLAN_APPROVAL_PERMISSION_MODE,
 };
 pub(crate) use schema::{PLAN_APPROVALS_SCHEMA, SCHEMA_LATEST, SESSION_TODO_DDL};
+pub(crate) use schema_probe::{has_column, has_table};
 pub(crate) use session_agent_role_migration::{migrate_v44_to_v45_tx, SESSION_AGENT_ROLE_COLUMNS};
 pub(crate) use session_origin_migration::{migrate_v43_to_v44_tx, SESSION_ORIGIN_COLUMNS};
 pub(crate) use session_title_source_migration::migrate_v22_to_v23;
@@ -94,8 +98,12 @@ pub(crate) use task_workspace_migration::{
 };
 pub(crate) use worktree_migration::{migrate_v23_to_v24, WORKTREE_DDL};
 
+/// Wall-clock milliseconds, for a stored timestamp or a wire deadline.
+///
+/// Kept as a name in `db` because every stored row and every approval deadline
+/// in this crate reads it here; the clock itself is `crate::clock::wall_ms`.
 pub fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
+    crate::clock::wall_ms()
 }
 
 /// Parse an RFC3339 timestamp into epoch ms, falling back to `now`.

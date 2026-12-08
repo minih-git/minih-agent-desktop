@@ -25,6 +25,7 @@
 //! v32 -> v33 step rebuilt `sessions`, and one orphan row on a real user file
 //! refused the whole upgrade and stopped the application from starting.
 
+use super::schema_probe::{has_column, has_table};
 use super::{anyhow, Connection, Path, Result};
 use rusqlite::Transaction;
 
@@ -59,14 +60,6 @@ pub(crate) fn task_workspace_ddl() -> String {
         .map(|(column, definition)| format!("ALTER TABLE tasks ADD COLUMN {column} {definition};"))
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-fn has_column(tx: &Transaction<'_>, table: &str, column: &str) -> Result<bool> {
-    Ok(tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
-        rusqlite::params![table, column],
-        |row| row.get(0),
-    )?)
 }
 
 pub(crate) fn migrate_v33_to_v34_tx(tx: &Transaction<'_>) -> Result<()> {

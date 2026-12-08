@@ -980,3 +980,66 @@ phrasing of their own, and the allow entries say so.
 pass, `relative-moment-legacy.test.mjs` 9 pass, and the touched surfaces'
 suites (`project-archive`, `scheduled-workspace`, `composer-session-target-flow`,
 `settings-project-archive`) pass.
+
+## Batch 10 — one schema probe, one clock (2026-12-08)
+
+**Concept before → after.** Two questions had many spellings each:
+
+| Question | Copies | After |
+| --- | --- | --- |
+| "does this column/table already exist?" | 15 (11 `has_column`, 4 `has_table`) | `db/schema_probe.rs` |
+| "what time is it?" | 3 | `clock.rs`, two reads |
+
+The probe is generic over `&Connection`, so a migration's `Transaction` reaches it
+by deref: there is no `_tx` variant and no second query string. `has_column` and
+`has_table` return `Result<bool>`; the three test-only copies that answered a bare
+`bool` now `.unwrap()` at the call site, which is what a test wants when the probe
+itself fails.
+
+Two probes the guard found that the batch had missed, both real:
+`data_relocation.rs` walked `PRAGMA table_info` by hand, and `db/tests.rs` counted
+`sqlite_master` rows. Both now call the canonical probe.
+
+**The clock is two functions because it answers two questions.** `wall_ms`
+(`i64`, epoch) is what a stored timestamp, a wire deadline, or an approval expiry
+names; `monotonic_ms` (`u64`) is what an interval an interface waits out must use,
+because a wall clock can jump backwards and silence a report forever. Unifying
+them into one integer would have been the bug this batch exists to prevent.
+
+Three names stay, each an allow entry with its reason:
+
+- `db::now_ms() -> i64` keeps its name because every stored row and approval
+  deadline in the crate already holds `i64`; it delegates to `clock::wall_ms`.
+- `easytier_net::tun_runner::now_ms() -> u64` keeps its name because the status
+  snapshot's own shape asks for `u64`; it delegates to `clock::wall_ms`.
+- `config_sync::progress::ProgressNotifier::now_ms() -> u64` is a private
+  associated function of the notifier whose intervals it measures; it delegates to
+  `clock::monotonic_ms`, which is the other question.
+
+**Guard.** Two concepts, both scanned in `crates/` (since batch 6):
+
+- `schema-probe` fails a `has_column`/`has_table`/`column_exists`/`table_exists`
+  declaration, and a hand-written `PRAGMA table_info(`.
+- `clock-read` fails a `now_ms`/`now_epoch_ms`/`current_time_ms`/`monotonic_ms`
+  declaration outside the canonical module.
+
+A first attempt at the clock pattern also forbade `Instant::now()` and
+`Utc::now()` anywhere. That matched 89 legitimate sites — every `Instant::now()`
+in a timeout, every `Utc::now().to_rfc3339()` — so it was narrowed to the
+declaration shape, which is what a duplicate actually looks like.
+
+**Guard proof, run in this worktree.** Appending a `PRAGMA table_info` probe and a
+`now_ms` declaration to `artifacts.rs` reported one violation each (lines 122 and
+121) and exited 1; restoring the file returned `10 concepts, no violations` and
+exit 0.
+
+**Checks run.** `cargo fmt --all -- --check` clean after one formatting pass;
+`cargo clippy -p host-core --all-targets --locked` reports only the 29 pre-existing
+warnings, none in a file this batch touched; `cargo test -p host-core --locked`
+1852 passed / 1 failed / 1 ignored, the failure being the known
+`the_setup_command_runs_once_and_its_failure_does_not_block` flake (3/3 in
+isolation); `biome lint` 431 files clean; `check-canonical-implementations`
+10 concepts, no violations, its test 5 passed; `check-architecture` passes with
+its test 5 passed; `check:agent-policy` passes; `docs` tests 13 passed;
+`apps/desktop` and `apps/remote-web` typecheck clean; `pnpm -r --no-bail test`
+green except the known `packages/racp` `hostlink-devices` flake (3/3 in isolation).
