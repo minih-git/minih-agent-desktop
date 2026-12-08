@@ -1,16 +1,42 @@
-use super::domains::{self, CategorySelection, LocalSnapshot, PortableEntity, RevisionManifest};
-use super::merge::{self, MergeConflict};
+//! The sync engine: what this device publishes, what it applies, and the state
+//! both are derived from.
+//!
+//! One run is a single pass: capture this device (`domains::capture`, which
+//! reports what it could not read instead of failing), read the vault head and
+//! revision, merge them on entity clocks (`merge_v2`), publish the merged
+//! revision under a conditional write, then apply it locally. Nothing about a
+//! divergent peer is ever published as a candidate, and only an explicit
+//! tombstone deletes anything.
+//!
+//! What still needs the user is one narrow thing: a change to an execution
+//! surface (an MCP server's command, arguments, transport, address, working
+//! directory, or env/header key set), a credential write, or a plugin
+//! installation. Those entities keep this device's current value until the user
+//! answers, and every other entity in the same run still applies: approvals do
+//! not block each other.
+use baseline::Baseline;
+use super::clock::{self, HlcClock};
+use super::domains::{
+    self, CategorySelection, LocalSnapshot, PortableEntity, RevisionManifest, SkippedEntity,
+    DOMAIN_MCP, DOMAIN_PROVIDERS,
+};
+use super::merge_v2;
+#[path = "migrate_v2.rs"]
+pub(super) mod migrate_v2;
+use super::resolutions::{self, ResolutionLog};
 use super::{
-    create_vault, decrypt_object, encrypt_object, rewrap_vault, unlock_vault, vault_key_b64,
-    vault_key_from_b64, RouterConfig, RouterTransport, VaultHeader, VaultKey,
+    create_vault, decrypt_object, encrypt_object, rewrap_vault, unlock_vault,
+    vault_key_b64, vault_key_from_b64, RouterConfig, RouterTransport, VaultHeader, VaultKey,
+    FORMAT, FORMAT_VERSION, MAX_DEVICES, MAX_ENTITIES, MAX_RESOURCES, MAX_RETAINED_REVISIONS,
+    REVISION_FORMAT,
 };
 use crate::agent_capabilities::CapabilityLevel;
+use crate::config_sync::capture_cache;
 use crate::mcp_servers::McpServerInput;
-use crate::providers::{self, ProviderCreateInput, ProviderUpdateInput};
+use crate::providers;
 use crate::state::AppState;
 use anyhow::{anyhow, bail, Context, Result};
 use chrono::Utc;
-use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -23,19 +49,18 @@ use std::sync::{
 use tokio::sync::{mpsc, Mutex};
 use uuid::Uuid;
 
-#[path = "baseline.rs"]
-mod baseline;
-#[path = "conflicts.rs"]
-mod conflicts;
-#[path = "connection.rs"]
-mod connection;
-use connection::{
-    account_transport, config_from_input, configured_account, resolve_account, RouterConnection,
-};
 #[path = "apply.rs"]
 mod apply;
+#[path = "baseline.rs"]
+pub(super) mod baseline;
+#[path = "connection.rs"]
+pub(super) mod connection;
+use connection::{
+    account_transport, config_from_input, resolve_account, RouterConnection,
+};
+use connection::configured_account as configured_account_check;
 #[path = "coordinator.rs"]
-mod coordinator;
+pub(super) mod coordinator;
 #[path = "handlers.rs"]
 mod handlers;
 #[path = "engine_history.rs"]
@@ -43,36 +68,75 @@ mod history;
 #[path = "progress.rs"]
 mod progress;
 #[path = "engine_remote.rs"]
-mod remote;
+pub(super) mod remote;
 #[cfg(test)]
-#[path = "engine_router_tests.rs"]
-mod router_tests;
+#[path = "engine_test_support.rs"]
+mod engine_test_support;
 #[cfg(test)]
-#[path = "skill_package_tests.rs"]
-mod skill_package_tests;
-#[cfg(test)]
-pub(crate) use apply::validate_application_references;
-pub(crate) use apply::{apply_bundle, mapped_project_paths, recover_import_journal};
+#[path = "engine_v2_tests.rs"]
+mod v2_tests;
+pub(crate) use apply::{apply_entity, mapped_project_paths};
 pub(crate) use coordinator::{sync_if_enabled, sync_now};
 pub(crate) use handlers::{
-    approve, change_password, configure, disconnect, get_state, list_history, map_project, pause,
-    reject, restore, set_skill_choice, test, unlock,
+    approve, change_password, configure, disconnect, get_state, list_history, list_resolutions,
+    map_project, pause, reject, restore, restore_resolution, set_skill_choice, test, unlock,
 };
-use progress::{NoSyncProgress, ProgressNotifier, SyncPhase, SyncProgress, SyncProgressObserver};
-use remote::next_head;
+use progress::{
+    NoSyncProgress, ProgressNotifier, SyncPhase, SyncProgress, SyncProgressObserver,
+};
 use remote::{
-    publish_head, read_remote_head, read_remote_manifest, read_remote_revision, upload_snapshot,
-    validate_remote_id,
+    next_head, publish_head, read_manifest_bytes, read_remote_head, read_remote_manifest,
+    read_remote_revision, upload_snapshot, validate_remote_id,
 };
 
 const CONFIG_NS: &str = "configSyncRouter";
 const CONFIG_KEY: &str = "config";
-const FORMAT: &str = "minih-agent-desktop-config-sync-router";
-const REVISION_FORMAT: &str = "minih-agent-desktop-config-revision";
-const MAX_ENTITIES: usize = 4096;
-const MAX_RESOURCES: usize = 4096;
 const MAX_RETRIES: usize = 3;
-const MAX_RETAINED_REVISIONS: usize = 30;
+/// A version-skewed or unsupported vault is retried slowly rather than stopped:
+/// the peer that has to upgrade may never touch this device again.
+const VERSION_RETRY_SECONDS: i64 = 30 * 60;
+/// Network failures back off here; an ordinary error is retried on the next tick.
+const MAX_BACKOFF_SECONDS: i64 = 300;
+const LOCAL_DEBOUNCE_SECONDS: i64 = 30;
+const REMOTE_POLL_SECONDS: i64 = 300;
+
+/// The error code that means "the vault was written by a newer build".
+pub(crate) const VERSION_SKEW_CODE: &str = "VERSION_SKEW";
+
+/// What a device joining an existing vault does with its own configuration.
+///
+/// A new device has no acknowledged baseline, so without an answer the vault and
+/// the device would look like two simultaneous independent edits. The strategy is
+/// the answer:
+///
+/// * `merge` keeps the vault's version and records this device's differences in
+///   the resolution log, so they can be restored.
+/// * `preferRemote` is the same operation with a different label; the interface
+///   names it "use the vault" and both exist so the wording can differ.
+/// * `preferLocal` keeps this device's version, and a vault-only item still
+///   arrives.
+///
+/// It is read only while this device has no baseline: once a device has synced,
+/// the ordinary clock order applies.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum JoinStrategy {
+    #[default]
+    Merge,
+    PreferRemote,
+    PreferLocal,
+}
+
+impl JoinStrategy {
+    fn parse(value: Option<&Value>) -> Result<Self> {
+        match value.and_then(Value::as_str) {
+            None | Some("merge") => Ok(Self::Merge),
+            Some("preferRemote") => Ok(Self::PreferRemote),
+            Some("preferLocal") => Ok(Self::PreferLocal),
+            Some(_) => bail!("CONFIG_SYNC_INVALID: unsupported join strategy"),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -86,6 +150,14 @@ fn new_device_id() -> String {
     Uuid::new_v4().to_string()
 }
 
+/// The stored configuration, version 2.
+///
+/// Version 1 of this record carried `resolved_conflicts`, `dismissed` and the
+/// project mappings. Those are decoded for compatibility and then cleared: v2
+/// keeps no conflict choices because it never produces a conflict, and the
+/// project mappings fed a workflow that no longer exists. Everything a device
+/// needs to keep syncing — its vault identity, categories, mode, oversized-skill
+/// answers, plugin intents — is preserved.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct StoredConfig {
@@ -127,10 +199,12 @@ pub(crate) struct StoredConfig {
     pub project_mappings: BTreeMap<String, String>,
     #[serde(default)]
     pub project_group_mappings: BTreeMap<String, Vec<String>>,
+    /// The v1 conflict dismissals. Decoded and cleared on migration.
     #[serde(default)]
     pub dismissed: BTreeMap<String, String>,
+    /// The v1 conflict choices. Decoded and cleared on migration.
     #[serde(default)]
-    pub resolved_conflicts: Vec<conflicts::ConflictResolution>,
+    pub resolved_conflicts: Vec<Value>,
     /// Approved plugin installation intent without plugin bytes or grants.
     #[serde(default)]
     pub plugin_intents: BTreeMap<String, Value>,
@@ -142,6 +216,60 @@ pub(crate) struct StoredConfig {
     /// amendment 2).
     #[serde(default)]
     pub oversized_skills: BTreeMap<String, String>,
+    /// The vault namespace the router derived for this account, when the router
+    /// reports one. It is what lets a rotated AccessKey keep the same vault.
+    #[serde(default)]
+    pub namespace_id: Option<String>,
+    /// The last stamp this device wrote, so a restart continues the clock.
+    #[serde(default)]
+    pub hlc: Option<String>,
+    /// A local capture retired by a destructive restore, published on the next
+    /// run only if this device still looks unchanged.
+    #[serde(default)]
+    pub restore_intent: Option<RestoreIntent>,
+    /// The app version this build reported to the vault, so an upgrade can
+    /// clear a version-skew stop.
+    #[serde(default)]
+    pub app_version: Option<String>,
+    /// When the last cloud garbage collection ran.
+    #[serde(default)]
+    pub last_gc_at: Option<String>,
+    /// What this device does the first time it joins an existing vault.
+    #[serde(default)]
+    pub join_strategy: JoinStrategy,
+}
+
+/// One device's presence in the vault roster.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DeviceStamp {
+    pub device_id: String,
+    pub label: String,
+    pub last_seen_at: String,
+    #[serde(default)]
+    pub app_version: String,
+}
+
+/// A capture this device retired so a restore could apply, waiting to be
+/// published as the next revision.
+///
+/// Restoring an older revision is destructive: the capture at that moment is
+/// this device's own work, and it must not be lost. It is written here, applied
+/// locally, and only published when this device still looks exactly as it did,
+/// so the restore reaches the other devices as one ordinary revision.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RestoreIntent {
+    /// The capture the user asked to restore.
+    pub target: RevisionManifest,
+    /// What this device held when it accepted the restore.
+    pub local_before: RevisionManifest,
+    /// The restore's own `shared` projection.
+    pub acknowledged: RevisionManifest,
+    #[serde(default)]
+    pub resources: BTreeMap<String, Vec<u8>>,
+    #[serde(default)]
+    pub devices: Vec<DeviceStamp>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -151,45 +279,32 @@ pub struct RemoteHead {
     pub version: u32,
     pub revision_id: String,
     pub history: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PendingApproval {
-    approval_id: String,
-    entity: PortableEntity,
-    reason: String,
+    /// The vault's device roster. Absent in a v1 head.
     #[serde(default)]
-    approved: bool,
+    pub devices: Vec<DeviceStamp>,
+    /// Device ids removed through a history restore. Their revisions stay in
+    /// the vault for accountability, but their content is not part of it.
+    #[serde(default)]
+    pub retired_devices: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// What this device decided for one remote entity before writing it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PendingApproval {
+    pub entity: PortableEntity,
+    pub reason: String,
+    /// The resource bodies the accepted entity needs. They travel with the held
+    /// entity so an acceptance does not have to re-read the vault, whose head
+    /// may already have moved on.
+    #[serde(default)]
+    pub resources: BTreeMap<String, Vec<u8>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PendingBundle {
-    manifest: RevisionManifest,
-    #[serde(default)]
-    local_before: Option<RevisionManifest>,
-    #[serde(default)]
-    resources: BTreeMap<String, Vec<u8>>,
-    approvals: Vec<PendingApproval>,
-    #[serde(default)]
-    conflicts: Vec<MergeConflict>,
-    #[serde(default = "default_journal_state")]
-    journal_state: String,
-    remote_revision_id: String,
-}
-
-fn default_journal_state() -> String {
-    "staged".into()
-}
-
-/// Which side of a merge conflict an approval carries: `local` is this
-/// device's candidate, `remote` the vault's, and both replace `baseId`.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct PublicConflictSide {
-    base_id: String,
-    side: String,
+    pub approvals: Vec<PendingApproval>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -204,8 +319,6 @@ struct PublicPendingApproval {
     created_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     mapping_key: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    conflict: Option<PublicConflictSide>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -227,6 +340,34 @@ struct PublicHistoryEntry {
     entity_count: usize,
     resource_count: usize,
     current: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PublicDevice {
+    device_id: String,
+    label: String,
+    last_seen_at: String,
+    app_version: String,
+    this_device: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PublicResolution {
+    id: String,
+    at: String,
+    domain: String,
+    entity_id: String,
+    label: String,
+    outcome: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PublicStorage {
+    used_bytes: u64,
+    quota_bytes: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -274,6 +415,32 @@ struct PublicState {
     /// them so a partial sync is never mistaken for a complete one.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     skipped_packages: Vec<domains::SkippedSkillPackage>,
+    /// Every entity this device could not read, whatever the reason.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    skipped_entities: Vec<SkippedEntity>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    devices: Vec<PublicDevice>,
+    #[serde(skip_serializing_if = "is_zero")]
+    recent_resolution_count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resolutions: Option<Vec<PublicResolution>>,
+    /// Why the last capture could not be read, when it could not be. The page
+    /// shows this instead of guessing that the account is disconnected.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state_error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    storage: Option<PublicStorage>,
+}
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
+}
+
+impl StoredConfig {
+    /// Whether this device's first join should keep its own configuration.
+    pub(crate) fn join_strategy_prefers_local(&self) -> bool {
+        self.join_strategy == JoinStrategy::PreferLocal
+    }
 }
 
 fn default_categories() -> BTreeMap<String, bool> {
@@ -333,7 +500,7 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn persist_encrypted<T: Serialize>(
+pub(crate) fn persist_encrypted<T: Serialize>(
     st: &AppState,
     key: &VaultKey,
     purpose: &str,
@@ -345,7 +512,7 @@ fn persist_encrypted<T: Serialize>(
     atomic_write(path, &encrypted)
 }
 
-fn load_encrypted<T: for<'de> Deserialize<'de>>(
+pub(crate) fn load_encrypted<T: for<'de> Deserialize<'de>>(
     st: &AppState,
     key: &VaultKey,
     purpose: &str,
@@ -370,14 +537,29 @@ fn keyed_vault_id(st: &AppState) -> Result<String> {
     Ok(config.vault_id)
 }
 
+/// Load the stored configuration, migrating a v1 record in place.
+///
+/// Version 1 kept conflict choices, dismissals and project mappings. They are
+/// cleared here rather than anywhere else, so every later code path only ever
+/// sees a v2 configuration.
 fn load_config(st: &AppState) -> Result<Option<StoredConfig>> {
     let Some(value) = st.db.kv_get(CONFIG_NS, CONFIG_KEY)? else {
         return Ok(None);
     };
     let mut config: StoredConfig =
         serde_json::from_value(value).context("decode config sync settings")?;
-    if config.format != FORMAT || config.version != 1 {
+    if config.format != FORMAT {
         bail!("CONFIG_SYNC_UNSUPPORTED: unsupported local sync settings");
+    }
+    if config.version < FORMAT_VERSION {
+        config.version = FORMAT_VERSION;
+        config.resolved_conflicts.clear();
+        config.dismissed.clear();
+        config.project_mappings.clear();
+        config.project_group_mappings.clear();
+        save_config(st, &config)?;
+    } else if config.version > FORMAT_VERSION {
+        bail!("CONFIG_SYNC_VERSION_SKEW: local sync settings are from a newer build");
     }
     config.categories.retain(|domain, _| {
         domains::ALL_DOMAINS.contains(&domain.as_str()) || domain == "credentials"
@@ -442,35 +624,59 @@ fn local_vault_key(st: &AppState, config: &StoredConfig) -> Result<Option<VaultK
     Ok(Some(vault_key_from_b64(&encoded)?))
 }
 
-fn entity_key(entity: &PortableEntity) -> (String, String) {
+/// The configured account, accepting a rotated AccessKey for the same vault.
+///
+/// The account row lives in this process's own state, so it is read under the
+/// lock and the lock is released before any request. When the fingerprint no
+/// longer matches, the router's namespace id decides: the same namespace means
+/// the same vault under a new key, and the stored fingerprint is updated; a
+/// different one (or a router that reports none) still asks the user to set the
+/// backup up again.
+pub(crate) async fn configured_account(
+    state: &Arc<Mutex<AppState>>,
+    config: &StoredConfig,
+) -> Result<connection::ResolvedAccount> {
+    let account = {
+        let st = state.lock().await;
+        configured_account_check(&st, config).or_else(|_| resolve_account(&st))?
+    };
+    if account.fingerprint == config.connection.account {
+        return Ok(account);
+    }
+    let Some(configured) = config.namespace_id.clone() else {
+        bail!("CONFIG_SYNC_AUTH: the connected Minih Router account changed; set the backup up again");
+    };
+    let transport = account_transport(&account).await?;
+    let namespace = transport
+        .probe()
+        .await
+        .ok()
+        .and_then(|probe| probe.namespace_id);
+    if namespace.as_deref() != Some(configured.as_str()) {
+        bail!("CONFIG_SYNC_AUTH: the connected Minih Router account changed; set the backup up again");
+    }
+    tracing::info!("configuration sync accepted a rotated Minih Router AccessKey");
+    let mut st = state.lock().await;
+    if let Some(mut saved) = load_config(&st)? {
+        if saved.vault_id == config.vault_id {
+            saved.connection.account = account.fingerprint.clone();
+            save_config(&st, &saved)?;
+        }
+    }
+    Ok(account)
+}
+
+pub(crate) fn entity_key(entity: &PortableEntity) -> (String, String) {
     (entity.domain.clone(), entity.entity_id.clone())
 }
 
-fn approval_key(entity: &PortableEntity) -> String {
+pub(crate) fn approval_key(entity: &PortableEntity) -> String {
     format!("{}:{}", entity.domain, entity.entity_id)
 }
 
-fn conflict_base_id(entity_id: &str) -> Option<&str> {
-    entity_id
-        .strip_suffix(":local")
-        .or_else(|| entity_id.strip_suffix(":remote"))
-}
-
-/// The conflict pair an approval belongs to, if any.
-fn conflict_side(entity_id: &str) -> Option<PublicConflictSide> {
-    let base_id = conflict_base_id(entity_id)?;
-    Some(PublicConflictSide {
-        base_id: base_id.to_string(),
-        side: if entity_id.ends_with(":local") {
-            "local"
-        } else {
-            "remote"
-        }
-        .to_string(),
-    })
-}
-
-fn manifest_map(manifest: Option<&RevisionManifest>) -> BTreeMap<(String, String), PortableEntity> {
+pub(crate) fn manifest_map(
+    manifest: Option<&RevisionManifest>,
+) -> BTreeMap<(String, String), PortableEntity> {
     manifest
         .map(|value| {
             value
@@ -483,156 +689,180 @@ fn manifest_map(manifest: Option<&RevisionManifest>) -> BTreeMap<(String, String
         .unwrap_or_default()
 }
 
-fn logical_entity_key(entity: &PortableEntity) -> (String, String) {
-    (
-        entity.domain.clone(),
-        conflict_base_id(&entity.entity_id)
-            .unwrap_or(&entity.entity_id)
-            .to_string(),
-    )
+/// A logical snapshot digest: entity ids and content, plus the resource ids.
+/// Clocks never enter it, so an unchanged configuration keeps one digest on
+/// every device.
+pub(crate) fn snapshot_digest(snapshot: &LocalSnapshot) -> String {
+    domains::snapshot_digest(snapshot)
 }
 
-fn logical_manifest_map(
-    manifest: Option<&RevisionManifest>,
-) -> BTreeMap<(String, String), PortableEntity> {
-    manifest
-        .map(|value| {
-            value
-                .entities
-                .iter()
-                .cloned()
-                .map(|entity| (logical_entity_key(&entity), entity))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn selected_manifests_equal(
-    left: Option<&RevisionManifest>,
-    right: Option<&RevisionManifest>,
-    selection: &CategorySelection,
-) -> bool {
-    let left = manifest_map(left);
-    let right = manifest_map(right);
-    let keys = left
-        .keys()
-        .chain(right.keys())
-        .cloned()
-        .collect::<BTreeSet<_>>();
-    keys.into_iter().all(|(domain, entity_id)| {
-        !selection.is_selected(&domain)
-            || left.get(&(domain.clone(), entity_id.clone())) == right.get(&(domain, entity_id))
-    })
-}
-
-fn approval_reason(entity: &PortableEntity, conflict: bool, new_device: bool) -> String {
-    if conflict {
-        "conflict".into()
-    } else if new_device {
-        "newDevice".into()
-    } else if entity.mapping_required {
-        "mapping".into()
-    } else if entity.secret_bearing {
-        "dependency".into()
-    } else {
-        "securityChange".into()
-    }
-}
-
-fn build_pending(
-    config: &StoredConfig,
-    base: Option<&RevisionManifest>,
-    local: &RevisionManifest,
-    remote: Option<&RevisionManifest>,
-    merged: &merge::MergeResult,
-    remote_revision_id: &str,
-    resources: BTreeMap<String, Vec<u8>>,
-) -> PendingBundle {
-    let base_map = manifest_map(base);
-    let local_map = manifest_map(Some(local));
-    let remote_map = manifest_map(remote);
-    let selected = selection(config);
-    let conflict_ids: BTreeSet<(String, String)> = merged
-        .conflicts
+/// The device roster after this run: this device touched, the rest kept, the
+/// oldest dropped beyond the bound. `retired` devices are never re-added by this
+/// device because their removal came from an explicit restore.
+fn next_devices(
+    previous: &[DeviceStamp],
+    device_id: &str,
+    label: &str,
+    app_version: &str,
+    retired: &BTreeSet<String>,
+) -> Vec<DeviceStamp> {
+    let now = Utc::now().to_rfc3339();
+    let mut devices: Vec<DeviceStamp> = previous
         .iter()
-        .map(|conflict| (conflict.domain.clone(), conflict.entity_id.clone()))
+        .filter(|device| device.device_id != device_id && !retired.contains(&device.device_id))
+        .cloned()
         .collect();
-    let mut approvals = Vec::new();
-    for entity in &merged.entities {
-        if !selected.is_selected(&entity.domain) {
-            continue;
-        }
-        let key = entity_key(entity);
-        let remote_entity = remote_map.get(&key);
-        let remote_changed = remote_entity.is_some_and(|remote| {
-            base_map
-                .get(&key)
-                .is_none_or(|base| !merge::same_version(base, remote))
+    if !retired.contains(device_id) {
+        devices.push(DeviceStamp {
+            device_id: device_id.to_string(),
+            label: label.to_string(),
+            last_seen_at: now,
+            app_version: app_version.to_string(),
         });
-        let new_device = base.is_none() && remote_entity.is_some();
-        let local_same = local_map
-            .get(&key)
-            .is_some_and(|local| merge::same_version(local, entity));
-        let conflict = entity.entity_id.ends_with(":local")
-            || entity.entity_id.ends_with(":remote")
-            || conflict_ids.contains(&key);
-        if (remote_changed || conflict)
-            && !local_same
-            && (entity.requires_approval || entity.mapping_required || conflict)
-            && config.dismissed.get(&approval_key(entity)) != Some(&entity.digest)
-        {
-            approvals.push(PendingApproval {
-                approval_id: Uuid::new_v4().to_string(),
-                entity: entity.clone(),
-                reason: approval_reason(entity, conflict, new_device),
-                approved: false,
-            });
-        }
     }
-    PendingBundle {
-        manifest: RevisionManifest {
-            format: REVISION_FORMAT.to_string(),
-            version: 1,
-            revision_id: remote_revision_id.to_string(),
-            parents: vec![],
-            created_at: Utc::now().to_rfc3339(),
-            entities: merged.entities.clone(),
-            resource_ids: resources.keys().cloned().collect(),
-        },
-        local_before: Some(local.clone()),
-        resources,
-        approvals,
-        conflicts: merged.conflicts.clone(),
-        journal_state: default_journal_state(),
-        remote_revision_id: remote_revision_id.to_string(),
+    devices.sort_by(|left, right| right.last_seen_at.cmp(&left.last_seen_at));
+    devices.truncate(MAX_DEVICES);
+    devices
+}
+
+fn public_devices(devices: &[DeviceStamp], device_id: &str) -> Vec<PublicDevice> {
+    devices
+        .iter()
+        .map(|device| PublicDevice {
+            device_id: device.device_id.clone(),
+            label: device.label.clone(),
+            last_seen_at: device.last_seen_at.clone(),
+            app_version: device.app_version.clone(),
+            this_device: device.device_id == device_id,
+        })
+        .collect()
+}
+
+/// Why an incoming entity still needs this device's answer.
+///
+/// Three surfaces only, because they are the ones that can run something or
+/// write a secret: an MCP execution surface (new server, or a changed command,
+/// arguments, transport, address, working directory, or env/header key set), a
+/// portable credential, and a plugin installation. Everything else — label
+/// changes, enablement, skills, subagents, instructions, application
+/// preferences, automations, learned memory — applies automatically.
+pub(crate) fn approval_reason(
+    incoming: &PortableEntity,
+    baseline: Option<&PortableEntity>,
+) -> Option<&'static str> {
+    if incoming.deleted {
+        return None;
+    }
+    match incoming.domain.as_str() {
+        DOMAIN_MCP => {
+            let Some(baseline) = baseline.filter(|value| !value.deleted) else {
+                return Some("securityChange");
+            };
+            let before = baseline.payload.as_object();
+            let after = incoming.payload.as_object();
+            let changed = |key: &str| {
+                before.and_then(|object| object.get(key))
+                    != after.and_then(|object| object.get(key))
+            };
+            if changed("command")
+                || changed("args")
+                || changed("transport")
+                || changed("url")
+                || changed("cwd")
+            {
+                return Some("securityChange");
+            }
+            for (value_key, keys_key) in [("env", "envKeys"), ("headers", "headerKeys")] {
+                // A credential-excluded capture carries only the key set; the
+                // key set is the part the approval is about.
+                let keys = |object: Option<&serde_json::Map<String, Value>>, key: &str| {
+                    let mut keys: Vec<String> = object
+                        .and_then(|object| object.get(keys_key))
+                        .and_then(Value::as_array)
+                        .map(|values| {
+                            values
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .map(str::to_string)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    if keys.is_empty() {
+                        if let Some(object) = object.and_then(|object| object.get(key)) {
+                            if let Some(entries) = object.as_object() {
+                                keys = entries.keys().cloned().collect();
+                            }
+                        }
+                    }
+                    keys.sort();
+                    keys
+                };
+                if keys(before, value_key) != keys(after, value_key) {
+                    return Some("securityChange");
+                }
+                if keys(before, value_key).is_empty()
+                    && before.and_then(|object| object.get(value_key))
+                        != after.and_then(|object| object.get(value_key))
+                {
+                    // Same key set, different secret value: the credential itself
+                    // is a write this device has to accept.
+                    return Some("credential");
+                }
+            }
+            None
+        }
+        DOMAIN_PROVIDERS => {
+            let secret_changed = incoming
+                .payload
+                .get("portableApiKey")
+                .and_then(Value::as_str)
+                .is_some_and(|value| {
+                    baseline
+                        .and_then(|before| before.payload.get("portableApiKey"))
+                        .and_then(Value::as_str)
+                        != Some(value)
+                });
+            if secret_changed {
+                return Some("credential");
+            }
+            // An MCP-style destination change is a transport change; a model
+            // provider's base URL is the same surface.
+            let destination_changed = baseline.is_some_and(|before| {
+                before.payload.get("baseUrl") != incoming.payload.get("baseUrl")
+            });
+            if destination_changed && incoming.secret_bearing {
+                return Some("securityChange");
+            }
+            None
+        }
+        DOMAIN_PLUGINS => {
+            let installed = baseline.is_some_and(|before| !before.deleted);
+            if installed {
+                None
+            } else {
+                Some("pluginInstall")
+            }
+        }
+        _ => None,
     }
 }
 
 fn public_pending(bundle: Option<&PendingBundle>) -> Vec<PublicPendingApproval> {
+    let now = Utc::now().to_rfc3339();
     bundle
         .map(|bundle| {
             bundle
                 .approvals
                 .iter()
-                .filter(|item| !item.approved)
                 .map(|item| PublicPendingApproval {
-                    id: item.approval_id.clone(),
+                    id: approval_key(&item.entity),
                     domain: item.entity.domain.clone(),
                     entity_id: item.entity.entity_id.clone(),
                     label: item.entity.label.clone(),
                     reason: item.reason.clone(),
                     digest: item.entity.digest.clone(),
-                    created_at: Utc::now().to_rfc3339(),
-                    mapping_key: item
-                        .entity
-                        .payload
-                        .get("projectGroupLogicalId")
-                        .or_else(|| item.entity.payload.get("projectLogicalId"))
-                        .or_else(|| item.entity.payload.get("workspaceProjectLogicalId"))
-                        .or_else(|| item.entity.payload.get("logicalId"))
-                        .and_then(Value::as_str)
-                        .map(str::to_string),
-                    conflict: conflict_side(&item.entity.entity_id),
+                    created_at: now.clone(),
+                    mapping_key: None,
                 })
                 .collect()
         })
@@ -687,19 +917,13 @@ fn status(
         return "syncing".into();
     }
     if pending.is_some_and(|value| !value.approvals.is_empty()) {
-        if pending.is_some_and(|value| !value.conflicts.is_empty()) {
-            return "conflict".into();
-        }
         return "awaitingActivation".into();
     }
-    if config.last_error_code.as_deref() == Some("CONFLICT") {
-        return "conflict".into();
-    }
-    if config.last_error_code.as_deref() == Some("UNSUPPORTED_SERVER") {
-        return "unsupportedServer".into();
-    }
-    if config.last_error_code.as_deref() == Some("OFFLINE") {
-        return "offline".into();
+    match config.last_error_code.as_deref() {
+        Some("VERSION_SKEW") => return "versionSkew".into(),
+        Some("UNSUPPORTED_SERVER") => return "unsupportedServer".into(),
+        Some("OFFLINE") => return "offline".into(),
+        _ => {}
     }
     if config.last_error.is_some() {
         return "error".into();
@@ -714,141 +938,14 @@ fn status(
     }
 }
 
-pub fn public_state(st: &mut AppState) -> Result<Value> {
-    let mut config = load_config(st)?;
-    let Some(initial_config) = config.as_ref() else {
-        let (account_connected, account_endpoint) = connection::account_status(st);
-        return Ok(serde_json::to_value(PublicState {
-            configured: false,
-            enabled: false,
-            paused: false,
-            locked: false,
-            status: "notConfigured".into(),
-            account_connected,
-            account_endpoint,
-            device_label: None,
-            mode: SyncMode::Sync,
-            categories: default_categories(),
-            include_secrets: false,
-            include_memory: false,
-            automatic_sync: false,
-            last_run_at: None,
-            last_success_at: None,
-            last_error: None,
-            last_revision_id: None,
-            pending_approvals: vec![],
-            mappings: vec![],
-            preview: None,
-            skipped_packages: vec![],
-        })?);
-    };
-    let key = local_vault_key(st, initial_config)?;
-    let mut pending = key
-        .as_ref()
-        .map(|key| load_pending(st, key))
-        .transpose()?
-        .flatten();
-    if let (Some(key), Some(bundle)) = (key.as_ref(), pending.as_ref()) {
-        if bundle.journal_state == "applying" {
-            let mut recovered = config
-                .take()
-                .ok_or_else(|| anyhow!("CONFIG_SYNC_INVALID: sync configuration disappeared"))?;
-            if let Err(error) = recover_import_journal(st, &mut recovered, key, bundle) {
-                mark_error(&mut recovered, &error);
-                save_config(st, &recovered)?;
-            }
-            config = Some(recovered);
-            pending = load_pending(st, key)?;
-        }
-    }
-    let config_ref = config
-        .as_ref()
-        .ok_or_else(|| anyhow!("CONFIG_SYNC_INVALID: sync configuration disappeared"))?;
-    let syncing = st.config_sync_in_progress.load(Ordering::Relaxed);
-    // One capture serves the preview, the pending-change check and the
-    // skipped-package report; the pending-bundle path reuses the bundle's own
-    // snapshot for the preview.
-    let captured = match key.as_ref() {
-        Some(key) => Some(domains::capture(
-            st,
-            key,
-            &selection(config_ref),
-            config_ref.include_secrets,
-            &config_ref.plugin_intents,
-            &config_ref.oversized_skills,
-        )?),
-        None => None,
-    };
-    let preview = if let Some(bundle) = pending.as_ref() {
-        let snapshot = LocalSnapshot {
-            manifest: bundle.manifest.clone(),
-            resources: bundle.resources.clone(),
-            skipped_packages: Vec::new(),
-        };
-        Some(domains::preview(&snapshot, &selection(config_ref)))
-    } else {
-        captured
-            .as_ref()
-            .map(|snapshot| domains::preview(snapshot, &selection(config_ref)))
-    };
-    let skipped_packages = captured
-        .as_ref()
-        .map(|snapshot| snapshot.skipped_packages.clone())
-        .unwrap_or_default();
-    let local_changes_pending = if syncing {
-        false
-    } else {
-        match (
-            captured.as_ref(),
-            config_ref.last_success_at.as_ref(),
-            config_ref.last_local_digest.as_deref(),
-        ) {
-            (Some(snapshot), Some(_), Some(expected)) => {
-                domains::snapshot_digest(snapshot) != expected
-            }
-            _ => false,
-        }
-    };
-    let (account_connected, account_endpoint) = connection::account_status(st);
-    Ok(serde_json::to_value(PublicState {
-        configured: true,
-        enabled: config_ref.enabled,
-        paused: config_ref.paused,
-        locked: key.is_none(),
-        status: status(
-            Some(config_ref),
-            key.as_ref(),
-            pending.as_ref(),
-            syncing,
-            local_changes_pending,
-        ),
-        account_connected,
-        account_endpoint,
-        device_label: Some(config_ref.device_label.clone()),
-        mode: config_ref.mode,
-        categories: config_ref.categories.clone(),
-        include_secrets: config_ref.include_secrets,
-        include_memory: config_ref.include_memory,
-        automatic_sync: config_ref.automatic_sync,
-        last_run_at: config_ref.last_run_at.clone(),
-        last_success_at: config_ref.last_success_at.clone(),
-        last_error: config_ref.last_error.clone(),
-        last_revision_id: config_ref.last_revision_id.clone(),
-        pending_approvals: public_pending(pending.as_ref()),
-        mappings: public_mappings(config_ref),
-        preview,
-        skipped_packages,
-    })?)
-}
-
 fn mark_error(config: &mut StoredConfig, error: &anyhow::Error) {
     let message = error.to_string();
-    config.last_error_code = if message.starts_with("CONFIG_SYNC_UNSUPPORTED")
+    config.last_error_code = if message.starts_with("CONFIG_SYNC_VERSION_SKEW") {
+        Some("VERSION_SKEW".into())
+    } else if message.starts_with("CONFIG_SYNC_UNSUPPORTED")
         || message.starts_with("CONFIG_SYNC_REDIRECT")
     {
         Some("UNSUPPORTED_SERVER".into())
-    } else if message.starts_with("CONFIG_SYNC_CONFLICT") {
-        Some("CONFLICT".into())
     } else if message.starts_with("CONFIG_SYNC_AUTH")
         || message.starts_with("CONFIG_SYNC_PERMISSION")
         || message.starts_with("CONFIG_SYNC_CRYPTO")
@@ -882,28 +979,20 @@ fn retry_deadline(config: &StoredConfig) -> Option<chrono::DateTime<Utc>> {
         .map(|value| value.with_timezone(&Utc))
 }
 
-fn load_base(st: &AppState, key: &VaultKey) -> Result<Option<RevisionManifest>> {
-    Ok(baseline::load(st, key)?.map(|baseline| baseline.shared))
+fn load_base(st: &AppState, key: &VaultKey) -> Result<Option<Baseline>> {
+    baseline::load(st, key)
 }
 
 fn load_pending(st: &AppState, key: &VaultKey) -> Result<Option<PendingBundle>> {
     let pending: Option<PendingBundle> =
         load_encrypted(st, key, "local-pending", &local_path(st, "pending.bin")?)?;
     Ok(pending.map(|mut bundle| {
-        domains::retain_portable_entities(&mut bundle.manifest);
-        if let Some(local) = &mut bundle.local_before {
-            domains::retain_portable_entities(local);
-        }
-        // An approval staged by an older build for a project record must not
-        // keep waiting: nothing would ever apply it, and its presence alone
-        // stops a sync from running.
+        // An approval staged by an older build for a project record or an
+        // unknown domain must not keep waiting: nothing would ever apply it.
         bundle.approvals.retain(|item| {
             domains::adapter_for(&item.entity.domain).is_some()
                 && !domains::is_project_scoped(&item.entity)
         });
-        bundle
-            .conflicts
-            .retain(|item| domains::adapter_for(&item.domain).is_some());
         bundle
     }))
 }
@@ -924,6 +1013,14 @@ fn clear_pending(st: &AppState) -> Result<()> {
         fs::remove_file(path)?;
     }
     Ok(())
+}
+
+fn load_resolutions(st: &AppState, key: &VaultKey) -> Result<ResolutionLog> {
+    resolutions::load(st, key, &local_path(st, "resolutions.bin")?)
+}
+
+fn store_resolutions(st: &AppState, key: &VaultKey, log: &ResolutionLog) -> Result<()> {
+    resolutions::store(st, key, &local_path(st, "resolutions.bin")?, log)
 }
 
 fn recovery_path(st: &AppState, filename: &str) -> Result<PathBuf> {
@@ -948,7 +1045,7 @@ fn create_recovery_point(
     let filename = format!("recovery-{}.bin", Uuid::new_v4());
     let point = RecoveryPoint {
         format: "minih-agent-desktop-config-recovery".into(),
-        version: 1,
+        version: FORMAT_VERSION,
         created_at: Utc::now().to_rfc3339(),
         base,
         snapshot,
@@ -981,575 +1078,178 @@ fn send_state_notification(tx: &mpsc::UnboundedSender<String>, st: &mut AppState
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::config_sync::domains::{
-        DOMAIN_APPLICATION, DOMAIN_MCP, DOMAIN_PROVIDERS, DOMAIN_SKILLS,
-    };
-    use crate::mcp_servers::McpServerInput;
-    use crate::user_skills::UserSkillInput;
-    use std::sync::Arc;
-    use tokio::sync::mpsc;
-
-    fn entity(entity_id: &str) -> PortableEntity {
-        PortableEntity {
-            domain: "providers".into(),
-            entity_id: entity_id.into(),
-            label: "Provider".into(),
-            deleted: false,
-            requires_approval: true,
-            secret_bearing: false,
-            mapping_required: false,
-            digest: "digest".into(),
-            payload: json!({}),
-            resource_ids: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn conflict_candidates_use_the_original_logical_entity_key() {
-        let manifest = RevisionManifest {
-            format: REVISION_FORMAT.into(),
-            version: 1,
-            revision_id: "revision".into(),
-            parents: Vec::new(),
-            created_at: String::new(),
-            entities: vec![entity("provider:one:remote")],
-            resource_ids: Vec::new(),
-        };
-
-        let mapped = logical_manifest_map(Some(&manifest));
-        assert!(mapped.contains_key(&("providers".into(), "provider:one".into())));
-        assert!(!mapped.contains_key(&("providers".into(), "provider:one:remote".into())));
-    }
-
-    #[test]
-    fn opted_out_remote_changes_do_not_look_like_local_changes() {
-        let base = RevisionManifest {
-            format: REVISION_FORMAT.into(),
-            version: 1,
-            revision_id: "base".into(),
-            parents: Vec::new(),
-            created_at: String::new(),
-            entities: vec![entity("provider:one")],
-            resource_ids: Vec::new(),
-        };
-        let mut remote_entity = entity("provider:one");
-        remote_entity.payload["name"] = Value::String("Remote edit".into());
-        let remote = RevisionManifest {
-            entities: vec![remote_entity],
-            revision_id: "remote".into(),
-            ..base.clone()
-        };
-        let mut selection = CategorySelection::default();
-        selection.0.insert(DOMAIN_PROVIDERS.into(), false);
-        assert!(selected_manifests_equal(
-            Some(&base),
-            Some(&remote),
-            &selection
-        ));
-    }
-
-    #[test]
-    fn application_references_missing_provider_as_a_deferred_dependency() {
-        let data_dir = tempfile::tempdir().expect("data directory");
-        let state = AppState::open(data_dir.path()).expect("state");
-        let error = validate_application_references(
-            &state,
-            &json!({ "defaultProviderId": "provider-from-remote" }),
-        )
-        .expect_err("missing provider should be staged");
-        assert!(error
-            .to_string()
-            .starts_with("CONFIG_SYNC_DEPENDENCY: defaultProviderId"));
-    }
-
-    pub(super) fn pending_approvals(value: &Value) -> Vec<(String, String, String)> {
-        value
-            .get("pendingApprovals")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .map(|item| {
-                (
-                    item.get("id")
-                        .and_then(Value::as_str)
-                        .expect("approval id")
-                        .to_string(),
-                    item.get("digest")
-                        .and_then(Value::as_str)
-                        .expect("approval digest")
-                        .to_string(),
-                    item.get("domain")
-                        .and_then(Value::as_str)
-                        .expect("approval domain")
-                        .to_string(),
-                )
-            })
-            .collect()
-    }
-
-    pub(super) async fn configure_test_device(
-        data_dir: &Path,
-        endpoint: &str,
-    ) -> Result<Arc<Mutex<AppState>>> {
-        configure_test_device_mode(data_dir, endpoint, "sync").await
-    }
-
-    pub(super) async fn configure_test_device_mode(
-        data_dir: &Path,
-        endpoint: &str,
-        mode: &str,
-    ) -> Result<Arc<Mutex<AppState>>> {
-        let state = Arc::new(Mutex::new(AppState::open(data_dir)?));
-        connection::tests::create_router_provider(
-            &*state.lock().await,
-            &format!("{endpoint}/v1"),
-            "fixture-access-key",
-        )?;
-        configure(
-            state.clone(),
-            json!({
-                "deviceLabel": "test-device",
-                "backupPassword": "portable-backup-password",
-                "mode": mode,
-                "categories": {
-                    "application": true,
-                    "providers": true,
-                    "credentials": true,
-                    "mcp": true,
-                    "skills": true,
-                },
-                "includeSecrets": true,
-                "automaticSync": false,
-            }),
-        )
-        .await?;
-        Ok(state)
-    }
-
-    pub(super) fn run_in_isolated_process(test_name: &str) -> Result<bool> {
-        const ISOLATED_PROCESS: &str = "MINIH_AGENT_CONFIG_SYNC_TEST_CHILD";
-        if std::env::var(ISOLATED_PROCESS).as_deref() == Ok(test_name) {
-            return Ok(false);
-        }
-        // Capture includes global capabilities. Isolate their root in a
-        // child process so parallel tests cannot repoint it to user data.
-        let agents_dir = tempfile::tempdir()?;
-        let output = std::process::Command::new(std::env::current_exe()?)
-            .args(["--exact", test_name, "--nocapture"])
-            .env(ISOLATED_PROCESS, test_name)
-            .env(crate::agent_capabilities::AGENTS_DIR_ENV, agents_dir.path())
-            .env("HOME", agents_dir.path())
-            .env("USERPROFILE", agents_dir.path())
-            .output()?;
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        // The child must have run this very test: a name that no longer matches
-        // (a renamed or moved test) would otherwise report zero tests and pass
-        // here without running anything.
-        anyhow::ensure!(
-            output.status.success() && stdout.contains("1 passed; 0 failed"),
-            "isolated config sync test did not run: {}\n{}",
-            stdout,
-            String::from_utf8_lossy(&output.stderr),
-        );
-        Ok(true)
-    }
-
-    #[tokio::test]
-    async fn unsupported_conditional_writes_are_rejected() -> Result<()> {
-        if run_in_isolated_process(
-            "config_sync::engine::tests::unsupported_conditional_writes_are_rejected",
-        )? {
-            return Ok(());
-        }
-        let fixture = crate::config_sync::transport::tests::fixture_ignoring_preconditions().await;
-        let device_dir = tempfile::tempdir()?;
-        let result = configure_test_device(device_dir.path(), &fixture.endpoint).await;
-        assert!(result
-            .err()
-            .expect("unsupported server")
-            .to_string()
-            .starts_with("CONFIG_SYNC_UNSUPPORTED:"));
-        Ok(())
-    }
-
-    /// One packaged resource: above the 128 KiB document cap that used to bound
-    /// every resource, well below the resource cap that bounds it now.
-    fn portable_skill_resource() -> Vec<u8> {
-        vec![b'x'; 256 * 1024]
-    }
-
-    /// Records what a sync reported, in order, so a test can assert the phases
-    /// an interface is shown.
-    #[derive(Default)]
-    struct RecordedProgress(std::sync::Mutex<Vec<SyncProgress>>);
-
-    impl SyncProgressObserver for RecordedProgress {
-        fn report(&self, progress: SyncProgress) {
-            self.0
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .push(progress);
-        }
-    }
-
-    impl RecordedProgress {
-        fn phases(&self) -> Vec<SyncPhase> {
-            self.0
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .iter()
-                .map(|progress| progress.phase)
-                .collect()
-        }
-
-        fn last(&self, phase: SyncPhase) -> Option<SyncProgress> {
-            self.0
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .iter()
-                .rev()
-                .find(|progress| progress.phase == phase)
-                .copied()
-        }
-
-        fn all(&self, phase: SyncPhase) -> Vec<SyncProgress> {
-            self.0
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .iter()
-                .filter(|progress| progress.phase == phase)
-                .copied()
-                .collect()
-        }
-    }
-
-    #[tokio::test]
-    async fn two_devices_sync_credentials_capabilities_and_disjoint_edit() -> Result<()> {
-        if run_in_isolated_process(
-            "config_sync::engine::tests::two_devices_sync_credentials_capabilities_and_disjoint_edit",
-        )? {
-            return Ok(());
-        }
-
-        let fixture = crate::config_sync::transport::tests::fixture(false).await;
-        let device_a_dir = tempfile::tempdir()?;
-        let device_b_dir = tempfile::tempdir()?;
-        let device_a = configure_test_device(device_a_dir.path(), &fixture.endpoint).await?;
-        let device_b = configure_test_device(device_b_dir.path(), &fixture.endpoint).await?;
-        let device_a_state = get_state(device_a.clone()).await?;
-        assert_eq!(device_a_state.get("accountConnected"), Some(&json!(true)));
-        assert_eq!(
-            device_a_state.get("accountEndpoint"),
-            Some(&json!(format!("{}/v1", fixture.endpoint)))
-        );
-        assert_eq!(device_a_state.get("mode"), Some(&json!("sync")));
-        // A device keeps its own project; nothing about it travels.
-        let project_a = device_a_dir.path().join("project");
-        std::fs::create_dir_all(&project_a)?;
-        let project_a = project_a.canonicalize()?;
-
-        let provider_id = {
-            let mut state = device_a.lock().await;
-            state
-                .db
-                .ensure_project(&project_a.to_string_lossy(), false)?;
-            let provider = crate::providers::create_provider(
-                &state.db,
-                &state.secrets,
-                serde_json::from_value(json!({
-                    "name": "Portable provider",
-                    "vendorKey": "portable-test",
-                    "type": "openai_compatible",
-                    "protocol": "openai_compatible",
-                    "baseUrl": "https://provider.example.test/v1",
-                    "authKind": "api_key_and_base_url",
-                    "secretValue": "portable-api-key",
-                    "models": [{
-                        "id": "portable-model",
-                        "alias": "Portable",
-                        "contextWindow": 128000,
-                        "maxTokens": 4096,
-                        "thinkingLevels": []
-                    }]
-                }))?,
-            )?;
-            state
-                .db
-                .set_setting("app", &json!({ "theme": "light", "language": "en" }))?;
-            state.mcp_servers.upsert(McpServerInput {
-                id: "portable-server".into(),
-                label: Some("Portable MCP".into()),
-                level: Some("global".into()),
-                transport: Some("stdio".into()),
-                command: Some("portable-mcp".into()),
-                args: Some(vec!["--safe".into()]),
-                enabled: Some(true),
-                ..McpServerInput::default()
-            })?;
-            let portable_skill = state.user_skills.create(UserSkillInput {
-                id: Some("portable-skill".into()),
-                name: Some("Portable Skill".into()),
-                level: Some("global".into()),
-                body: Some("Use the portable workflow.".into()),
-                enabled: Some(true),
-                shape: Some("dir".into()),
-                ..UserSkillInput::default()
-            })?;
-            // A package resource larger than the 128 KiB document cap must
-            // survive capture, upload, read-back, and apply.
-            state.user_skills.write_package_files(
-                &portable_skill.id,
-                CapabilityLevel::Global,
-                None,
-                &[("data/fonts.csv".into(), portable_skill_resource())],
-            )?;
-            // Repository metadata beside the document is not a package
-            // resource. A real skill carried a 3.3 MiB git pack, which used to
-            // fail the whole capture, and the receiving device must not gain it.
-            let package_root = Path::new(&portable_skill.path)
-                .parent()
-                .expect("skill package root");
-            fs::create_dir_all(package_root.join(".git/objects/pack"))?;
-            fs::File::create(package_root.join(".git/objects/pack/pack-portable.pack"))?
-                .set_len(crate::user_skills::MAX_SKILL_RESOURCE_BYTES as u64 * 2)?;
-            provider.id
-        };
-
-        {
-            let mut state = device_a.lock().await;
-            let config = load_config(&state)?.expect("configured device");
-            let key = local_vault_key(&state, &config)?.expect("unlocked device");
-            let snapshot = domains::capture(
-                &mut state,
-                &key,
-                &selection(&config),
-                config.include_secrets,
-                &config.plugin_intents,
-                &config.oversized_skills,
-            )?;
-            let captured = snapshot
-                .manifest
-                .entities
-                .iter()
-                .map(|entity| entity.domain.as_str())
-                .collect::<std::collections::BTreeSet<_>>();
-            assert!(
-                captured.contains(DOMAIN_PROVIDERS),
-                "captured: {captured:?}"
-            );
-            assert!(captured.contains(DOMAIN_MCP), "captured: {captured:?}");
-            assert!(captured.contains(DOMAIN_SKILLS), "captured: {captured:?}");
-            assert!(!captured.contains("projects"), "captured: {captured:?}");
-        }
-
-        let (tx, _rx) = mpsc::unbounded_channel();
-        let progress = RecordedProgress::default();
-        coordinator::sync_once(&device_a, &tx, &progress).await?;
-        let initial_a_state = get_state(device_a.clone()).await?;
-        let captures = progress.all(SyncPhase::Capture);
-        assert_eq!(
-            captures.len(),
-            2,
-            "capture reports that it started and what it collected: {captures:?}"
-        );
-        assert_eq!(captures[0], SyncProgress::started(SyncPhase::Capture));
-        assert!(
-            captures[1].total > 0,
-            "capture counts what it collected: {captures:?}"
-        );
-        let phases = progress.phases();
-        assert_eq!(
-            phases.first(),
-            Some(&SyncPhase::Capture),
-            "a sync reports what it is doing from its first phase: {phases:?}"
-        );
-        for (before, after) in [
-            (SyncPhase::Capture, SyncPhase::Merge),
-            (SyncPhase::Merge, SyncPhase::Upload),
-            (SyncPhase::Upload, SyncPhase::Apply),
-        ] {
-            let before_at = phases.iter().position(|phase| *phase == before);
-            let after_at = phases.iter().position(|phase| *phase == after);
-            assert!(
-                matches!((before_at, after_at), (Some(left), Some(right)) if left < right),
-                "{before:?} must be reported before {after:?}: {phases:?}"
-            );
-        }
-        let upload = progress
-            .last(SyncPhase::Upload)
-            .expect("upload progress for a fresh device");
-        assert!(upload.total >= 2, "upload total: {upload:?}");
-        assert_eq!(upload.done, upload.total, "upload finished: {upload:?}");
-        assert!(upload.bytes_total > 0, "upload bytes: {upload:?}");
-        assert_eq!(upload.bytes_done, upload.bytes_total);
-        assert!(pending_approvals(&initial_a_state).is_empty());
-        {
-            let state = device_a.lock().await;
-            let config = load_config(&state)?.expect("configured device");
-            let key = local_vault_key(&state, &config)?.expect("unlocked device");
-            assert!(load_pending(&state, &key)?.is_none());
-        }
-        {
-            let state = device_b.lock().await;
-            let config = load_config(&state)?.expect("configured device");
-            let key = local_vault_key(&state, &config)?.expect("unlocked device");
-            let account = configured_account(&state, &config)?;
-            let transport = account_transport(&account).await?;
-            let (head, _) = read_remote_head(&transport, &config, &key)
-                .await?
-                .expect("remote head");
-            let (remote, _) = read_remote_revision(
-                &transport,
-                &config,
-                &key,
-                &head.revision_id,
-                &NoSyncProgress,
-            )
-            .await?;
-            assert!(!remote.entities.is_empty(), "remote entities missing");
-            assert!(
-                load_base(&state, &key)?.is_none(),
-                "device B unexpectedly has base"
-            );
-            assert!(
-                remote
-                    .entities
-                    .iter()
-                    .any(|entity| entity.domain == DOMAIN_PROVIDERS && entity.requires_approval),
-                "remote provider approval flag missing: {:?}",
-                remote
-                    .entities
-                    .iter()
-                    .map(|entity| (&entity.domain, entity.requires_approval))
-                    .collect::<Vec<_>>()
-            );
-        }
-        let received = sync_now(device_b.clone(), tx.clone()).await?;
-        assert!(!pending_approvals(&received).is_empty());
-        {
-            let state = device_b.lock().await;
-            state
-                .db
-                .set_setting("app", &json!({ "theme": "dark", "language": "en" }))?;
-        }
-        let after_unapproved_edit = sync_now(device_b.clone(), tx.clone()).await?;
-        assert!(!pending_approvals(&after_unapproved_edit).is_empty());
-        assert_eq!(
-            device_b
-                .lock()
-                .await
-                .db
-                .get_setting("app")?
-                .and_then(|value| {
-                    value
-                        .get("theme")
-                        .and_then(Value::as_str)
-                        .map(str::to_string)
-                }),
-            Some("dark".into())
-        );
-        let initial_approvals = pending_approvals(&after_unapproved_edit);
-        let domains = initial_approvals
-            .iter()
-            .map(|(_, _, domain)| domain.as_str())
-            .collect::<std::collections::BTreeSet<_>>();
-        assert!(domains.contains(DOMAIN_PROVIDERS), "domains: {domains:?}");
-        assert!(!domains.contains("projects"), "domains: {domains:?}");
-        // Global capabilities live in one directory per process, so both test
-        // devices already see the same skill and MCP server; their cross-device
-        // transfer is asserted by the multi-Host E2E journey.
-        // Nothing project-scoped reaches the approval inbox; every remaining
-        // approval is global configuration.
-        assert!(!received
-            .get("pendingApprovals")
-            .and_then(Value::as_array)
-            .is_some_and(|items| items.iter().any(|item| item.get("mappingKey").is_some())));
-
-        for (approval_id, digest, domain) in initial_approvals {
-            let result = approve(
-                device_b.clone(),
-                json!({ "approvalId": &approval_id, "digest": &digest }),
-                tx.clone(),
-            )
-            .await;
-            assert!(
-                result.is_ok(),
-                "approval failed id={approval_id} domain={domain}: {result:?}"
-            );
-        }
-        let device_b_state = get_state(device_b.clone()).await?;
-        assert!(pending_approvals(&device_b_state).is_empty());
-        let repeated_b_state = sync_now(device_b.clone(), tx.clone()).await?;
-        assert!(pending_approvals(&repeated_b_state).is_empty());
-        {
-            let mut state = device_b.lock().await;
-            let provider = crate::providers::get_provider(&state.db, &state.secrets, &provider_id)?
-                .expect("provider imported");
-            assert!(provider.has_secret);
-            assert!(state
-                .mcp_servers
-                .list(CapabilityLevel::Global, None)?
-                .iter()
-                .any(|record| record.id == "portable-server"));
-            assert_eq!(
-                state.db.get_setting("app")?.and_then(|value| {
-                    value
-                        .get("theme")
-                        .and_then(Value::as_str)
-                        .map(str::to_string)
-                }),
-                Some("dark".into())
-            );
-        }
-
-        {
-            let state = device_b.lock().await;
-            state
-                .db
-                .set_setting("app", &json!({ "theme": "light", "language": "en" }))?;
-        }
-        sync_now(device_b.clone(), tx.clone()).await?;
-        {
-            let state = device_b.lock().await;
-            let config = load_config(&state)?.expect("configured device");
-            let key = local_vault_key(&state, &config)?.expect("unlocked device");
-            let account = configured_account(&state, &config)?;
-            let transport = account_transport(&account).await?;
-            let (head, _) = read_remote_head(&transport, &config, &key)
-                .await?
-                .expect("remote head after device B edit");
-            let (remote, _) = read_remote_revision(
-                &transport,
-                &config,
-                &key,
-                &head.revision_id,
-                &NoSyncProgress,
-            )
-            .await?;
-            let remote_theme = remote
-                .entities
-                .iter()
-                .find(|entity| entity.domain == DOMAIN_APPLICATION)
-                .and_then(|entity| entity.payload.get("theme"))
-                .and_then(Value::as_str);
-            assert_eq!(remote_theme, Some("light"));
-        }
-        sync_now(device_a.clone(), tx).await?;
-        let state = device_a.lock().await;
-        assert_eq!(
-            state.db.get_setting("app")?.and_then(|value| {
-                value
-                    .get("theme")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-            }),
-            Some("light".into())
-        );
-
-        fixture.task.abort();
-        Ok(())
-    }
+/// Reconcile a persisted resolution entry into a local edit.
+///
+/// Resolving is an ordinary local write: the entity becomes this device's
+/// current value with a fresh clock, so the next run publishes it and every
+/// other device converges on it without learning that a decision happened.
+fn clock_for_config(config: &StoredConfig) -> HlcClock {
+    HlcClock::from_stamp(config.hlc.as_deref())
 }
+
+fn remember_clock(config: &mut StoredConfig, clock: &HlcClock) {
+    config.hlc = Some(clock.last_stamp());
+}
+
+/// The settings page's view of one resolution log.
+fn public_resolutions(log: &ResolutionLog) -> Vec<PublicResolution> {
+    log.entries
+        .iter()
+        .rev()
+        .map(|entry| PublicResolution {
+            id: entry.id.clone(),
+            at: entry.at.clone(),
+            domain: entry.domain.clone(),
+            entity_id: entry.entity_id.clone(),
+            label: entry.label.clone(),
+            outcome: entry.outcome.clone(),
+        })
+        .collect()
+}
+
+/// What the settings page is told.
+///
+/// Rendering state is cheap and cannot fail: it reads the last capture instead
+/// of taking a new one, so opening the page never walks every skill package. A
+/// capture that could not read something is reported as `skippedEntities` and
+/// `stateError`, never as an error and never as "not connected". No secret
+/// crosses this boundary.
+pub fn public_state(st: &mut AppState) -> Result<Value> {
+    let config = load_config(st)?;
+    let (account_connected, account_endpoint) = connection::account_status(st);
+    let Some(config) = config else {
+        return Ok(serde_json::to_value(PublicState {
+            configured: false,
+            enabled: false,
+            paused: false,
+            locked: false,
+            status: "notConfigured".into(),
+            account_connected,
+            account_endpoint,
+            device_label: None,
+            mode: SyncMode::Sync,
+            categories: default_categories(),
+            include_secrets: false,
+            include_memory: false,
+            automatic_sync: false,
+            last_run_at: None,
+            last_success_at: None,
+            last_error: None,
+            last_revision_id: None,
+            pending_approvals: vec![],
+            mappings: vec![],
+            preview: None,
+            skipped_packages: vec![],
+            skipped_entities: vec![],
+            devices: vec![],
+            recent_resolution_count: 0,
+            resolutions: None,
+            state_error: None,
+            storage: None,
+        })?);
+    };
+
+    let key = local_vault_key(st, &config)?;
+    let mut state_error: Option<String> = None;
+    let mut pending = None;
+    let mut baseline = None;
+    let mut resolutions = ResolutionLog::default();
+    if let Some(key) = key.as_ref() {
+        match load_pending(st, key) {
+            Ok(value) => pending = value,
+            Err(error) => state_error = Some(error.to_string()),
+        }
+        match load_base(st, key) {
+            Ok(value) => baseline = value,
+            Err(error) => state_error = state_error.or_else(|| Some(error.to_string())),
+        }
+        match load_resolutions(st, key) {
+            Ok(value) => resolutions = value,
+            Err(error) => state_error = state_error.or_else(|| Some(error.to_string())),
+        }
+    }
+
+    let syncing = st.config_sync_in_progress.load(Ordering::Relaxed);
+    let capture = capture_cache::cached(st);
+    let selection_now = selection(&config);
+    let preview = capture
+        .as_ref()
+        .map(|capture| domains::preview(&capture.snapshot, &selection_now));
+    let skipped_packages = capture
+        .as_ref()
+        .map(|capture| capture.snapshot.skipped_packages.clone())
+        .unwrap_or_default();
+    let skipped_entities = capture
+        .as_ref()
+        .map(|capture| capture.snapshot.skipped_entities.clone())
+        .unwrap_or_default();
+    let state_error = state_error.or_else(|| capture.as_ref().and_then(|value| value.error.clone()));
+    let local_changes_pending = if syncing {
+        false
+    } else {
+        match (capture.as_ref(), config.last_local_digest.as_deref()) {
+            (Some(capture), Some(expected)) => capture.digest != expected,
+            _ => false,
+        }
+    };
+    let devices = baseline
+        .as_ref()
+        .map(|baseline| public_devices(&baseline.devices, &config.device_id))
+        .unwrap_or_default();
+    let recent_resolution_count = resolutions.entries.len();
+
+    Ok(serde_json::to_value(PublicState {
+        configured: true,
+        enabled: config.enabled,
+        paused: config.paused,
+        locked: key.is_none(),
+        status: status(
+            Some(&config),
+            key.as_ref(),
+            pending.as_ref(),
+            syncing,
+            local_changes_pending,
+        ),
+        account_connected,
+        account_endpoint,
+        device_label: Some(config.device_label.clone()),
+        mode: config.mode,
+        categories: config.categories.clone(),
+        include_secrets: config.include_secrets,
+        include_memory: config.include_memory,
+        automatic_sync: config.automatic_sync,
+        last_run_at: config.last_run_at.clone(),
+        last_success_at: config.last_success_at.clone(),
+        last_error: config.last_error.clone(),
+        last_revision_id: config.last_revision_id.clone(),
+        pending_approvals: public_pending(pending.as_ref()),
+        mappings: public_mappings(&config),
+        preview,
+        skipped_packages,
+        skipped_entities,
+        devices,
+        recent_resolution_count,
+        resolutions: None,
+        state_error,
+        storage: None,
+    })?)
+}
+
+/// The settings page's resolution list, on demand: the log can carry a skill
+/// package per entry, so it is not part of every state projection.
+pub(super) fn public_resolutions_value(st: &mut AppState) -> Result<Value> {
+    let config = load_config(st)?
+        .ok_or_else(|| anyhow!("CONFIG_SYNC_INVALID: sync is not configured"))?;
+    let Some(key) = local_vault_key(st, &config)? else {
+        return Ok(json!([]));
+    };
+    let log = load_resolutions(st, &key)?;
+    Ok(serde_json::to_value(public_resolutions(&log))?)
+}
+
+fn app_version() -> String {
+    option_env!("CARGO_PKG_VERSION")
+        .unwrap_or("unknown")
+        .to_string()
+}
+

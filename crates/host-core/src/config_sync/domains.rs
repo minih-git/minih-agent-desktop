@@ -1,19 +1,21 @@
 use super::{object_id, VaultKey};
 use crate::agent_capabilities::CapabilityLevel;
 use crate::state::AppState;
-use anyhow::Result;
+use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
+use super::clock::EntityClock;
 #[path = "domains_capture.rs"]
 mod capture_impl;
 pub(crate) use capture_impl::{
-    capture, global_instruction_path_for_sync, remove_instruction_file, write_instruction_file,
+    capture, capture_one, global_instruction_path_for_sync, remove_instruction_file, skipped_keys,
+    write_instruction_file,
 };
 pub const DOMAIN_APPLICATION: &str = "application";
 pub const DOMAIN_PROVIDERS: &str = "providers";
@@ -321,6 +323,16 @@ pub struct PortableEntity {
     pub payload: Value,
     #[serde(default)]
     pub resource_ids: Vec<String>,
+    /// Last-write-wins position of this version. Metadata only: it never enters
+    /// the digest, so two devices holding the same content converge on one
+    /// digest. Absent means a migrated v1 entity, which loses against any
+    /// version a device stamped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock: Option<EntityClock>,
+    /// Per-field order for `application`, the one entity merged field by field
+    /// instead of whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field_clocks: Option<BTreeMap<String, EntityClock>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -345,6 +357,11 @@ pub struct LocalSnapshot {
     /// also where that decision is made and revisited (ADR 0303 amendment 2).
     #[serde(default)]
     pub skipped_packages: Vec<SkippedSkillPackage>,
+    /// Every entity this capture could not read, whatever the reason. A skipped
+    /// entity is reported instead of failing the whole capture, is treated as
+    /// unchanged by the merge, and never becomes a deletion tombstone.
+    #[serde(default)]
+    pub skipped_entities: Vec<SkippedEntity>,
 }
 
 /// One directory-shaped skill whose folder exceeds a package bound.
@@ -367,6 +384,65 @@ pub struct SkippedSkillPackage {
     /// which syncs nothing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub choice: Option<String>,
+}
+
+/// One entity this capture could only partly read, or could not read at all.
+///
+/// A failure belongs to one entity, not to the whole capture: before this
+/// existed, one unreadable skill package failed every domain of the sync and
+/// the Settings page could not even show its own state. A skipped entity keeps
+/// its acknowledged version, is reported to the user, and is never turned into
+/// a deletion.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkippedEntity {
+    pub domain: String,
+    /// The portable entity id it would have been captured under, when the
+    /// capture got that far.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entity_id: Option<String>,
+    /// The local name of the record (a skill name, a server label).
+    pub name: String,
+    /// `files`, `resourceBytes`, `packageBytes`, `symlinkRoot`, `unreadable` or
+    /// `invalid`; the interface localizes the sentence around it.
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actual: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u64>,
+    /// The skill package decision, when the reason is a package bound.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choice: Option<String>,
+}
+
+impl SkippedEntity {
+    pub(crate) fn new(domain: &str, name: impl Into<String>, reason: &str) -> Self {
+        Self {
+            domain: domain.to_string(),
+            entity_id: None,
+            name: name.into(),
+            reason: reason.to_string(),
+            actual: None,
+            limit: None,
+            choice: None,
+        }
+    }
+
+    pub(crate) fn with_entity_id(mut self, entity_id: impl Into<String>) -> Self {
+        self.entity_id = Some(entity_id.into());
+        self
+    }
+
+    pub(crate) fn with_bound(mut self, actual: u64, limit: u64) -> Self {
+        self.actual = Some(actual);
+        self.limit = Some(limit);
+        self
+    }
+
+    pub(crate) fn with_choice(mut self, choice: Option<String>) -> Self {
+        self.choice = choice;
+        self
+    }
 }
 
 pub type ResourceMap = BTreeMap<String, Vec<u8>>;
@@ -506,6 +582,8 @@ pub(super) fn entity(
         mapping_required,
         payload,
         resource_ids,
+        clock: None,
+        field_clocks: None,
     }
 }
 
@@ -571,9 +649,14 @@ pub(crate) fn is_project_scoped(entity: &PortableEntity) -> bool {
 /// authenticated manifest, so a filtered skill cannot leave its resources
 /// behind, and the dropped entities never become tombstones.
 pub(crate) fn retain_portable_entities(manifest: &mut RevisionManifest) {
-    manifest
-        .entities
-        .retain(|entity| adapter_for(&entity.domain).is_some() && !is_project_scoped(entity));
+    manifest.entities.retain(|entity| {
+        // A domain this build has no adapter for is passed through: a newer
+        // build's settings ride through an older device unchanged instead of
+        // being dropped (or, worse, republished as a deletion). The retired
+        // `projects` domain is the one exception — it belongs to the device that
+        // owns the folder.
+        entity.domain != "projects" && !is_project_scoped(entity)
+    });
     manifest.resource_ids = manifest
         .entities
         .iter()

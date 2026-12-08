@@ -1,4 +1,78 @@
+//! Capture: turn this device's global configuration into portable entities.
+//!
+//! Two rules shape everything here.
+//!
+//! **A failure belongs to one entity.** Reading one skill package, subagent or
+//! instruction file can fail on its own — a linked skill folder, a file this
+//! user cannot read, a package over a bound. Such a record is reported in
+//! `skippedEntities` and keeps its acknowledged version; it never fails the
+//! capture, and its absence is never read as a deletion. Before this rule, one
+//! linked skill (`~/.agents/skills/ego-browser` from an installer) failed every
+//! domain, and the Settings page could not even read its own state.
+//!
+//! **A capture can be narrowed to one entity.** Applying a revision has to know
+//! whether the user changed one record since it was captured; walking every
+//! skill package per entity made apply quadratic in the number of packages, so
+//! [`capture_one`] reads exactly the record the merge is about to write.
 use super::*;
+
+/// Which entities one capture should produce. `Everything` is the ordinary run;
+/// `Only` is the localized read apply performs before it writes one record.
+#[derive(Clone, Copy)]
+pub(crate) enum CaptureScope<'a> {
+    Everything,
+    Only(&'a str, &'a str),
+}
+
+impl CaptureScope<'_> {
+    fn wants(&self, domain: &str, entity_id: &str) -> bool {
+        match self {
+            Self::Everything => true,
+            Self::Only(wanted_domain, wanted_id) => {
+                *wanted_domain == domain && *wanted_id == entity_id
+            }
+        }
+    }
+
+    fn wants_domain(&self, domain: &str) -> bool {
+        match self {
+            Self::Everything => true,
+            Self::Only(wanted, _) => *wanted == domain,
+        }
+    }
+}
+
+fn skill_entity_id(record_id: &str) -> String {
+    format!(
+        "skill:{}",
+        stable_id("skill", &format!("global:{record_id}"))
+    )
+}
+
+fn mcp_entity_id(record_id: &str) -> String {
+    format!(
+        "mcp:global:{}",
+        stable_id("id", &format!("global:{record_id}"))
+    )
+}
+
+/// Everything a capture reports about one entity it could not read.
+#[derive(Default)]
+struct Skipped {
+    entities: Vec<SkippedEntity>,
+    /// Keys the tombstone derivation must treat as untouched.
+    keys: BTreeSet<(String, String)>,
+}
+
+impl Skipped {
+    fn add(&mut self, skipped: SkippedEntity) {
+        if let Some(entity_id) = skipped.entity_id.clone() {
+            self.keys
+                .insert((skipped.domain.clone(), entity_id));
+        }
+        self.entities.push(skipped);
+    }
+}
 
 fn capture_application(st: &AppState) -> Result<PortableEntity> {
     let mut settings = st.db.get_setting("app")?.unwrap_or_else(|| json!({}));
@@ -17,7 +91,11 @@ fn capture_application(st: &AppState) -> Result<PortableEntity> {
     ))
 }
 
-fn capture_providers(st: &AppState) -> Result<Vec<PortableEntity>> {
+fn capture_providers(
+    st: &AppState,
+    scope: CaptureScope<'_>,
+    skipped: &mut Skipped,
+) -> Result<Vec<PortableEntity>> {
     let providers = crate::providers::list_providers(&st.db, &st.secrets, true)?;
     let mut result = Vec::new();
     for provider in providers {
@@ -27,12 +105,15 @@ fn capture_providers(st: &AppState) -> Result<Vec<PortableEntity>> {
         // The connected Minih Router account row is the backup transport's own
         // identity, not portable configuration. Each device links its own
         // account row; syncing it would duplicate the row and tombstone the
-        // receiving device's working account. It stays device-local, like the
-        // device-local project lists.
+        // receiving device's working account.
         if provider
             .vendor_key
             .eq_ignore_ascii_case(crate::providers::MINIH_ROUTER_VENDOR_KEY)
         {
+            continue;
+        }
+        let entity_id = format!("provider:{}", provider.id);
+        if !scope.wants(DOMAIN_PROVIDERS, &entity_id) {
             continue;
         }
         let mut payload = serde_json::to_value(&provider)?;
@@ -51,7 +132,7 @@ fn capture_providers(st: &AppState) -> Result<Vec<PortableEntity>> {
         let has_secret = provider.has_secret;
         result.push(entity(
             DOMAIN_PROVIDERS,
-            format!("provider:{}", provider.id),
+            entity_id,
             provider.name,
             payload,
             has_secret,
@@ -60,18 +141,22 @@ fn capture_providers(st: &AppState) -> Result<Vec<PortableEntity>> {
             Vec::new(),
         ));
     }
+    let _ = skipped;
     Ok(result)
 }
 
 /// Global MCP servers only. A server a device keeps for one project belongs to
-/// that folder: it stays on this machine and travels through a project archive,
-/// never through the cloud copy.
+/// that folder and travels through a project archive instead.
 fn capture_mcp(
     st: &mut AppState,
+    scope: CaptureScope<'_>,
     selection: &CategorySelection,
     include_secrets: bool,
 ) -> Result<Vec<PortableEntity>> {
     let mut result = Vec::new();
+    if !scope.wants_domain(DOMAIN_MCP) {
+        return Ok(result);
+    }
     for record in st.mcp_servers.list(CapabilityLevel::Global, None)? {
         let mut payload = serde_json::to_value(&record)?;
         strip_keys(
@@ -97,13 +182,13 @@ fn capture_mcp(
                 }
             }
         }
-        // The entity id keeps the global namespace it always had, so a device
-        // that upgrades keeps acknowledging the same MCP definitions instead of
+        // The entity id keeps the global namespace it always had, so an
+        // upgraded device acknowledges the same MCP definitions instead of
         // re-approving every one of them.
-        let id = format!(
-            "mcp:global:{}",
-            stable_id("id", &format!("global:{}", record.id))
-        );
+        let id = mcp_entity_id(&record.id);
+        if !scope.wants(DOMAIN_MCP, &id) {
+            continue;
+        }
         result.push(entity(
             DOMAIN_MCP,
             id,
@@ -118,53 +203,135 @@ fn capture_mcp(
     Ok(result)
 }
 
-/// Global skills only, with their bounded package resources. A skill installed
-/// for one project stays with that folder and is carried by a project archive.
+/// The global skill folders that are symbolic links, keyed by skill id.
+///
+/// A link is not a package this device can read: the installer that created it
+/// owns the contents on every device, and reading through the link would publish
+/// another tool's files. The scan reads the skills directory itself, so the link
+/// is reported even though the catalog, quite correctly, does not resolve it.
+fn linked_skill_roots() -> BTreeMap<String, String> {
+    let mut linked = BTreeMap::new();
+    let Ok(directory) = crate::agent_capabilities::capability_dir(
+        CapabilityLevel::Global,
+        None,
+        "skills",
+    ) else {
+        return linked;
+    };
+    let Ok(entries) = fs::read_dir(&directory) else {
+        return linked;
+    };
+    for entry in entries.flatten() {
+        let Ok(metadata) = fs::symlink_metadata(entry.path()) else {
+            continue;
+        };
+        if !metadata.file_type().is_symlink() {
+            continue;
+        }
+        let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        linked.insert(name.clone(), name);
+    }
+    linked
+}
+
+/// Global skills only, with their bounded package resources.
 ///
 /// A folder larger than one portable package is a decision, not a failure: the
-/// skill is reported in `skipped` with the bound it broke, and `choices` says
-/// what the user decided. Only `document` publishes it — as its SKILL.md alone,
-/// with a `packageSkipped` marker so the receiving device leaves its own
-/// resources untouched. Undecided and `skip` publish nothing: the skill is not
-/// part of the synced set (ADR 0303 amendment 2).
+/// skill is reported with the bound it broke, and `choices` says what the user
+/// decided. Only `document` publishes it — as its `SKILL.md` alone, with a
+/// `packageSkipped` marker so the receiving device leaves its own resources
+/// untouched (ADR 0303 amendment 2). A folder that is a symbolic link is not
+/// this device's to publish at all: the installer that owns the link manages it
+/// on every device, so it is reported as `symlinkRoot` and nothing about it
+/// travels or is deleted.
 fn capture_skills(
     st: &mut AppState,
     key: &VaultKey,
+    scope: CaptureScope<'_>,
     choices: &BTreeMap<String, String>,
-    skipped: &mut Vec<SkippedSkillPackage>,
+    skipped: &mut Skipped,
 ) -> Result<(Vec<PortableEntity>, ResourceMap)> {
     let mut result = Vec::new();
     let mut resources = BTreeMap::new();
+    if !scope.wants_domain(DOMAIN_SKILLS) {
+        return Ok((result, resources));
+    }
+    let linked = linked_skill_roots();
+    // A link is reported once, whether or not the catalog still lists it.
+    for (id, name) in &linked {
+        skipped.add(
+            SkippedEntity::new(DOMAIN_SKILLS, name.clone(), "symlinkRoot")
+                .with_entity_id(skill_entity_id(id)),
+        );
+    }
     for record in st.user_skills.list(CapabilityLevel::Global, None)? {
-        let (package_files, overflow) =
-            match st
-                .user_skills
-                .package_files(&record.id, CapabilityLevel::Global, None)?
-            {
-                crate::user_skills::SkillPackageFiles::Complete(files) => (files, None),
-                crate::user_skills::SkillPackageFiles::OverLimit(overflow) => {
-                    let choice = choices.get(&record.id).cloned();
-                    skipped.push(SkippedSkillPackage {
-                        id: record.id.clone(),
-                        name: record.name.clone(),
-                        reason: overflow.reason.as_str().to_string(),
-                        actual: overflow.actual,
-                        limit: overflow.limit,
-                        choice: choice.clone(),
-                    });
-                    if choice.as_deref() != Some(SKILL_PACKAGE_CHOICE_DOCUMENT) {
-                        // Undecided, or the user chose to leave it out: nothing
-                        // of this skill travels, not even its document.
-                        continue;
-                    }
-                    (Vec::new(), Some(overflow))
+        let entity_id = skill_entity_id(&record.id);
+        if !scope.wants(DOMAIN_SKILLS, &entity_id) {
+            continue;
+        }
+        if linked.contains_key(&record.id) {
+            continue;
+        }
+        let (package_files, overflow) = match st.user_skills.package_files(
+            &record.id,
+            CapabilityLevel::Global,
+            None,
+        ) {
+            Ok(crate::user_skills::SkillPackageFiles::Complete(files)) => (files, None),
+            Ok(crate::user_skills::SkillPackageFiles::OverLimit(overflow)) => {
+                let choice = choices.get(&record.id).cloned();
+                let reason = overflow.reason.as_str().to_string();
+                skipped.add(
+                    SkippedEntity::new(DOMAIN_SKILLS, record.name.clone(), &reason)
+                        .with_entity_id(entity_id.clone())
+                        .with_bound(overflow.actual, overflow.limit)
+                        .with_choice(choice.clone()),
+                );
+                if choice.as_deref() != Some(SKILL_PACKAGE_CHOICE_DOCUMENT) {
+                    // Undecided, or the user chose to leave it out: nothing of
+                    // this skill travels, not even its document.
+                    continue;
                 }
-            };
-        let bytes = st
+                (Vec::new(), Some(overflow))
+            }
+            Err(error) => {
+                // One unreadable package must not fail the whole capture, and
+                // must not be republished as its old version either: skipping
+                // it keeps whatever the vault already acknowledges.
+                let reason = if error.to_string().contains("symbolic link") {
+                    "symlinkRoot"
+                } else {
+                    "invalid"
+                };
+                skipped.add(
+                    SkippedEntity::new(DOMAIN_SKILLS, record.name.clone(), reason)
+                        .with_entity_id(entity_id),
+                );
+                continue;
+            }
+        };
+        let bytes = match st
             .user_skills
-            .read(&record.id, Some(CapabilityLevel::Global), None)?
-            .map(|(_, body)| body.into_bytes())
-            .ok_or_else(|| anyhow::anyhow!("skill disappeared while capturing"))?;
+            .read(&record.id, Some(CapabilityLevel::Global), None)
+        {
+            Ok(Some((_, body))) => body.into_bytes(),
+            Ok(None) => {
+                skipped.add(
+                    SkippedEntity::new(DOMAIN_SKILLS, record.name.clone(), "unreadable")
+                        .with_entity_id(entity_id),
+                );
+                continue;
+            }
+            Err(_) => {
+                skipped.add(
+                    SkippedEntity::new(DOMAIN_SKILLS, record.name.clone(), "unreadable")
+                        .with_entity_id(entity_id),
+                );
+                continue;
+            }
+        };
         let resource_id = object_id(key, &bytes);
         resources.entry(resource_id.clone()).or_insert(bytes);
         let mut resource_ids = vec![resource_id.clone()];
@@ -213,16 +380,12 @@ fn capture_skills(
                 );
             }
         }
-        let id = format!(
-            "skill:{}",
-            stable_id("skill", &format!("global:{}", record.id))
-        );
         result.push(entity(
             DOMAIN_SKILLS,
-            id,
+            entity_id,
             record.name,
             payload,
-            true,
+            false,
             false,
             false,
             resource_ids,
@@ -234,15 +397,36 @@ fn capture_skills(
 fn capture_subagents(
     st: &mut AppState,
     key: &VaultKey,
+    scope: CaptureScope<'_>,
+    skipped: &mut Skipped,
 ) -> Result<(Vec<PortableEntity>, ResourceMap)> {
     let mut result = Vec::new();
     let mut resources = BTreeMap::new();
+    if !scope.wants_domain(DOMAIN_SUBAGENTS) {
+        return Ok((result, resources));
+    }
     for record in st.user_subagents.list()? {
-        let bytes = st
-            .user_subagents
-            .read(&record.id)?
-            .map(|(_, body)| body.into_bytes())
-            .ok_or_else(|| anyhow::anyhow!("subagent disappeared while capturing"))?;
+        let entity_id = format!("subagent:{}", record.id);
+        if !scope.wants(DOMAIN_SUBAGENTS, &entity_id) {
+            continue;
+        }
+        let bytes = match st.user_subagents.read(&record.id) {
+            Ok(Some((_, body))) => body.into_bytes(),
+            Ok(None) => {
+                skipped.add(
+                    SkippedEntity::new(DOMAIN_SUBAGENTS, record.name.clone(), "unreadable")
+                        .with_entity_id(entity_id),
+                );
+                continue;
+            }
+            Err(_) => {
+                skipped.add(
+                    SkippedEntity::new(DOMAIN_SUBAGENTS, record.name.clone(), "unreadable")
+                        .with_entity_id(entity_id),
+                );
+                continue;
+            }
+        };
         let resource_id = object_id(key, &bytes);
         resources.entry(resource_id.clone()).or_insert(bytes);
         let mut payload = serde_json::to_value(&record)?;
@@ -258,10 +442,10 @@ fn capture_subagents(
         }
         result.push(entity(
             DOMAIN_SUBAGENTS,
-            format!("subagent:{}", record.id),
+            entity_id,
             record.name,
             payload,
-            true,
+            false,
             false,
             false,
             vec![resource_id],
@@ -271,25 +455,44 @@ fn capture_subagents(
 }
 
 /// The one instruction file that belongs to the user rather than to a folder.
-/// Project `AGENTS.md` files, group instructions and pinned project memory are
-/// device-local: they describe folders this machine owns.
-fn capture_instructions() -> Result<Vec<PortableEntity>> {
+/// A linked file is reported, not silently ignored: an ignored file looks
+/// exactly like a deleted one, and a deletion would propagate.
+fn capture_instructions(
+    scope: CaptureScope<'_>,
+    skipped: &mut Skipped,
+) -> Result<Vec<PortableEntity>> {
     let mut result = Vec::new();
-    if let Some(path) = global_instruction_path() {
-        if let Some(content) = read_instruction_file(&path)? {
-            result.push(entity(
-                DOMAIN_INSTRUCTIONS,
-                "instructions:global",
-                "Global instructions",
-                json!({
-                    "scope": "global",
-                    "content": content,
-                }),
-                true,
-                true,
-                false,
-                Vec::new(),
-            ));
+    if !scope.wants(DOMAIN_INSTRUCTIONS, "instructions:global") {
+        return Ok(result);
+    }
+    let Some(path) = global_instruction_path() else {
+        return Ok(result);
+    };
+    match read_instruction_file(&path) {
+        Ok(Some(content)) => result.push(entity(
+            DOMAIN_INSTRUCTIONS,
+            "instructions:global",
+            "Global instructions",
+            json!({
+                "scope": "global",
+                "content": content,
+            }),
+            false,
+            true,
+            false,
+            Vec::new(),
+        )),
+        Ok(None) => {}
+        Err(error) => {
+            let reason = if error.to_string().contains("symbolic link") {
+                "symlinkRoot"
+            } else {
+                "unreadable"
+            };
+            skipped.add(
+                SkippedEntity::new(DOMAIN_INSTRUCTIONS, "Global instructions", reason)
+                    .with_entity_id("instructions:global"),
+            );
         }
     }
     Ok(result)
@@ -299,11 +502,15 @@ fn global_instruction_path() -> Option<PathBuf> {
     dirs::home_dir().map(|home| home.join(".pi").join("agent").join("AGENTS.md"))
 }
 
+/// The global instruction file, or `None` when it is absent, empty or a link.
 fn read_instruction_file(path: &Path) -> Result<Option<String>> {
     let Ok(metadata) = fs::symlink_metadata(path) else {
         return Ok(None);
     };
-    if metadata.file_type().is_symlink() || !metadata.is_file() {
+    if metadata.file_type().is_symlink() {
+        bail!("CONFIG_SYNC_INVALID: instruction file is a symbolic link");
+    }
+    if !metadata.is_file() {
         return Ok(None);
     }
     let bytes = fs::read(path)?;
@@ -361,13 +568,21 @@ pub(crate) fn remove_instruction_file(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Automations that are not bound to a folder. A task that runs in a project
-/// belongs to that project: it stays on this machine, keeps the user's own
-/// enablement, and travels through a project archive.
-fn capture_automation(st: &mut AppState) -> Result<Vec<PortableEntity>> {
+/// Automations that are not bound to a folder.
+fn capture_automation(
+    st: &mut AppState,
+    scope: CaptureScope<'_>,
+) -> Result<Vec<PortableEntity>> {
     let mut result = Vec::new();
+    if !scope.wants_domain(DOMAIN_AUTOMATION) {
+        return Ok(result);
+    }
     for task in crate::scheduled::list_tasks(&st.db)? {
         if task.workspace_path.is_some() {
+            continue;
+        }
+        let entity_id = format!("automation:{}", task.id);
+        if !scope.wants(DOMAIN_AUTOMATION, &entity_id) {
             continue;
         }
         let mut payload = serde_json::to_value(&task)?;
@@ -384,10 +599,10 @@ fn capture_automation(st: &mut AppState) -> Result<Vec<PortableEntity>> {
         );
         result.push(entity(
             DOMAIN_AUTOMATION,
-            format!("automation:{}", task.id),
+            entity_id,
             task.title,
             payload,
-            true,
+            false,
             true,
             false,
             Vec::new(),
@@ -422,12 +637,21 @@ fn portable_plugin_payload(payload: &Value, fallback_id: &str) -> Value {
 
 fn capture_plugins(
     st: &AppState,
+    scope: CaptureScope<'_>,
     plugin_intents: &BTreeMap<String, Value>,
 ) -> Result<Vec<PortableEntity>> {
     let mut result = Vec::new();
+    if !scope.wants_domain(DOMAIN_PLUGINS) {
+        return Ok(result);
+    }
     let mut seen = BTreeMap::new();
     for plugin in st.plugins.list() {
         if plugin.bundled {
+            continue;
+        }
+        let entity_id = format!("plugin:{}", plugin.id);
+        seen.insert(plugin.id.clone(), ());
+        if !scope.wants(DOMAIN_PLUGINS, &entity_id) {
             continue;
         }
         let mut payload = serde_json::to_value(&plugin)?;
@@ -447,18 +671,21 @@ fn capture_plugins(
         }
         result.push(entity(
             DOMAIN_PLUGINS,
-            format!("plugin:{}", plugin.id),
+            entity_id,
             plugin.name,
             payload,
-            true,
+            false,
             false,
             false,
             Vec::new(),
         ));
-        seen.insert(plugin.id, ());
     }
     for (plugin_id, payload) in plugin_intents {
         if seen.contains_key(plugin_id) {
+            continue;
+        }
+        let entity_id = format!("plugin:{plugin_id}");
+        if !scope.wants(DOMAIN_PLUGINS, &entity_id) {
             continue;
         }
         let label = payload
@@ -468,10 +695,10 @@ fn capture_plugins(
             .to_string();
         result.push(entity(
             DOMAIN_PLUGINS,
-            format!("plugin:{plugin_id}"),
+            entity_id,
             label,
             portable_plugin_payload(payload, plugin_id),
-            true,
+            false,
             false,
             false,
             Vec::new(),
@@ -480,9 +707,11 @@ fn capture_plugins(
     Ok(result)
 }
 
-pub(crate) fn capture(
+#[allow(clippy::too_many_arguments)]
+fn capture_with_scope(
     st: &mut AppState,
     key: &VaultKey,
+    scope: CaptureScope<'_>,
     selection: &CategorySelection,
     include_secrets: bool,
     plugin_intents: &BTreeMap<String, Value>,
@@ -490,9 +719,9 @@ pub(crate) fn capture(
 ) -> Result<LocalSnapshot> {
     let mut snapshot = LocalSnapshot {
         manifest: RevisionManifest {
-            format: "minih-agent-desktop-config-revision".to_string(),
-            version: 1,
-            revision_id: uuid::Uuid::new_v4().to_string(),
+            format: "minih-agent-config-revision".to_string(),
+            version: 2,
+            revision_id: Uuid::new_v4().to_string(),
             parents: Vec::new(),
             created_at: chrono::Utc::now().to_rfc3339(),
             entities: Vec::new(),
@@ -500,12 +729,15 @@ pub(crate) fn capture(
         },
         resources: BTreeMap::new(),
         skipped_packages: Vec::new(),
+        skipped_entities: Vec::new(),
     };
-    if selection.is_selected(DOMAIN_APPLICATION) {
+    let mut skipped = Skipped::default();
+    if selection.is_selected(DOMAIN_APPLICATION) && scope.wants(DOMAIN_APPLICATION, "application")
+    {
         snapshot.manifest.entities.push(capture_application(st)?);
     }
     if selection.is_selected(DOMAIN_PROVIDERS) {
-        for mut provider in capture_providers(st)? {
+        for mut provider in capture_providers(st, scope, &mut skipped)? {
             if selection.include_secrets(include_secrets) {
                 let id = provider
                     .entity_id
@@ -518,16 +750,7 @@ pub(crate) fn capture(
                     if let Some(object) = provider.payload.as_object_mut() {
                         object.insert("portableApiKey".into(), Value::String(secret));
                     }
-                    provider.digest = digest_entity(
-                        &provider.domain,
-                        &provider.entity_id,
-                        provider.deleted,
-                        provider.requires_approval,
-                        provider.secret_bearing,
-                        provider.mapping_required,
-                        &provider.payload,
-                        &provider.resource_ids,
-                    );
+                    refresh_digest(&mut provider);
                 }
             }
             snapshot.manifest.entities.push(provider);
@@ -537,44 +760,62 @@ pub(crate) fn capture(
         snapshot
             .manifest
             .entities
-            .extend(capture_mcp(st, selection, include_secrets)?);
+            .extend(capture_mcp(st, scope, selection, include_secrets)?);
     }
     if selection.is_selected(DOMAIN_SKILLS) {
         let (entities, resources) =
-            capture_skills(st, key, skill_choices, &mut snapshot.skipped_packages)?;
+            capture_skills(st, key, scope, skill_choices, &mut skipped)?;
         snapshot.manifest.entities.extend(entities);
         snapshot.resources.extend(resources);
     }
     if selection.is_selected(DOMAIN_SUBAGENTS) {
-        let (entities, resources) = capture_subagents(st, key)?;
+        let (entities, resources) = capture_subagents(st, key, scope, &mut skipped)?;
         snapshot.manifest.entities.extend(entities);
         snapshot.resources.extend(resources);
     }
     if selection.is_selected(DOMAIN_INSTRUCTIONS) {
-        snapshot.manifest.entities.extend(capture_instructions()?);
+        snapshot
+            .manifest
+            .entities
+            .extend(capture_instructions(scope, &mut skipped)?);
     }
     if selection.is_selected(DOMAIN_PLUGINS) {
         snapshot
             .manifest
             .entities
-            .extend(capture_plugins(st, plugin_intents)?);
+            .extend(capture_plugins(st, scope, plugin_intents)?);
     }
     if selection.is_selected(DOMAIN_PLUGIN_SETTINGS) {
+        match crate::config_sync::plugin_settings::capture(st) {
+            Ok(entities) => snapshot.manifest.entities.extend(
+                entities
+                    .into_iter()
+                    .filter(|entity| scope.wants(DOMAIN_PLUGIN_SETTINGS, &entity.entity_id)),
+            ),
+            Err(error) => {
+                // One plugin's saved settings are not the capture's business to
+                // fail: the vault keeps whatever it already holds for it.
+                skipped.add(
+                    SkippedEntity::new(DOMAIN_PLUGIN_SETTINGS, "Plugin settings", "invalid")
+                        .with_entity_id(format!(
+                            "plugin-settings:{}",
+                            error.to_string().chars().take(64).collect::<String>()
+                        )),
+                );
+            }
+        }
+    }
+    if selection.is_selected(DOMAIN_AUTOMATION) {
         snapshot
             .manifest
             .entities
-            .extend(crate::config_sync::plugin_settings::capture(st)?);
+            .extend(capture_automation(st, scope)?);
     }
-    if selection.is_selected(DOMAIN_AUTOMATION) {
-        snapshot.manifest.entities.extend(capture_automation(st)?);
-    }
-    // DOMAIN_MEMORY (pinned project and group memory) is deliberately not
-    // captured any more: it belongs to folders this machine owns. The domain
-    // stays in the registry so an older device's revision still validates and
-    // is filtered instead of failing the whole sync.
-    if selection.is_selected(crate::config_sync::domains::DOMAIN_LEARNED_MEMORY) {
+    if selection.is_selected(DOMAIN_LEARNED_MEMORY) && scope.wants_domain(DOMAIN_LEARNED_MEMORY) {
         snapshot.manifest.entities.extend(
-            crate::config_sync::learned_memory::capture_learned_memory(st)?,
+            crate::config_sync::learned_memory::capture_learned_memory(st)?
+                .into_iter()
+                .filter(|entity| scope.wants(DOMAIN_LEARNED_MEMORY, &entity.entity_id)),
         );
     }
     snapshot.manifest.entities.sort_by(|left, right| {
@@ -583,5 +824,96 @@ pub(crate) fn capture(
             .then(left.entity_id.cmp(&right.entity_id))
     });
     snapshot.manifest.resource_ids = snapshot.resources.keys().cloned().collect();
+    snapshot.skipped_packages = skipped
+        .entities
+        .iter()
+        .filter(|entity| entity.domain == DOMAIN_SKILLS && entity.limit.is_some())
+        .map(|entity| SkippedSkillPackage {
+            id: entity
+                .entity_id
+                .as_deref()
+                .unwrap_or_default()
+                .to_string(),
+            name: entity.name.clone(),
+            reason: entity.reason.clone(),
+            actual: entity.actual.unwrap_or_default(),
+            limit: entity.limit.unwrap_or_default(),
+            choice: entity.choice.clone(),
+        })
+        .collect();
+    snapshot.skipped_entities = skipped.entities;
     Ok(snapshot)
+}
+
+/// Every key this capture could not read, for the tombstone derivation.
+pub(crate) fn skipped_keys(snapshot: &LocalSnapshot) -> BTreeSet<(String, String)> {
+    snapshot
+        .skipped_entities
+        .iter()
+        .filter_map(|entity| {
+            entity
+                .entity_id
+                .clone()
+                .map(|entity_id| (entity.domain.clone(), entity_id))
+        })
+        .collect()
+}
+
+pub(crate) fn capture(
+    st: &mut AppState,
+    key: &VaultKey,
+    selection: &CategorySelection,
+    include_secrets: bool,
+    plugin_intents: &BTreeMap<String, Value>,
+    skill_choices: &BTreeMap<String, String>,
+) -> Result<LocalSnapshot> {
+    capture_with_scope(
+        st,
+        key,
+        CaptureScope::Everything,
+        selection,
+        include_secrets,
+        plugin_intents,
+        skill_choices,
+    )
+}
+
+/// Read exactly one record, the way apply checks it has not been edited since
+/// the capture it merges.
+///
+/// `None` means this device no longer holds the record at all, which apply
+/// treats as a concurrent local deletion rather than as an unchanged value.
+pub(crate) fn capture_one(
+    st: &mut AppState,
+    key: &VaultKey,
+    selection: &CategorySelection,
+    include_secrets: bool,
+    plugin_intents: &BTreeMap<String, Value>,
+    skill_choices: &BTreeMap<String, String>,
+    domain: &str,
+    entity_id: &str,
+) -> Result<Option<PortableEntity>> {
+    let snapshot = capture_with_scope(
+        st,
+        key,
+        CaptureScope::Only(domain, entity_id),
+        selection,
+        include_secrets,
+        plugin_intents,
+        skill_choices,
+    )?;
+    if snapshot
+        .skipped_entities
+        .iter()
+        .any(|entity| entity.entity_id.as_deref() == Some(entity_id))
+    {
+        // A record this device could not read is reported as absent: apply
+        // leaves it alone instead of overwriting a state it cannot see.
+        return Ok(None);
+    }
+    Ok(snapshot
+        .manifest
+        .entities
+        .into_iter()
+        .find(|entity| entity.domain == domain && entity.entity_id == entity_id))
 }

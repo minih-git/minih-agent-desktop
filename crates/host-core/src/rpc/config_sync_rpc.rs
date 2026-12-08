@@ -23,6 +23,8 @@ pub(crate) async fn handle(
                 .unwrap_or(true);
             engine::pause(state, paused).await
         }
+        "configSync.listResolutions" => engine::list_resolutions(state).await,
+        "configSync.restoreResolution" => engine::restore_resolution(state, params, tx).await,
         "configSync.setSkillChoice" => engine::set_skill_choice(state, params).await,
         "configSync.unlock" => engine::unlock(state, params).await,
         "configSync.approve" => engine::approve(state, params, tx).await,
