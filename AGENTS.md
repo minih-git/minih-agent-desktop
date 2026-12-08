@@ -166,7 +166,7 @@ record why. Clean CI and release runners may install from lockfiles.
 Before candidate validation, refresh against the latest `origin/main`
 (private branch: `git fetch origin main && git rebase origin/main`; shared
 branch: no force-push merely to rebase, use a non-destructive merge or the
-PR integration candidate, § 15). Resolve conflicts in your own worktree,
+PR integration candidate, R6). Resolve conflicts in your own worktree,
 never in the primary checkout. Before opening or updating a PR, run
 `pnpm check:pr-base` (`origin/main` must be an ancestor of `HEAD`). Do not
 open or update a PR that is behind `origin/main`.
@@ -437,8 +437,8 @@ restatement, or partial workaround), and no extra files compensating for an
 incomplete fix. Then preserve the work: never force-push the contributor's
 branch, and treat missing specs, tests, and naming as follow-ups unless they
 are needed to prove the fix (§ 12). Do not merge a draft PR unless
-authorized. The full bar, the landing-blocker list, and the two validation
-stages are R6 in `docs/spec/06-delivery/03-ai-development-workflow.md`.
+authorized. R6 in `docs/spec/06-delivery/03-ai-development-workflow.md` holds
+the landing-blocker list and the two validation stages.
 
 ## 16. E2E Validates Integration Candidates, Not Branch Names
 
@@ -466,7 +466,8 @@ A result applies only to the commit that actually ran. Do not modify local
 
 ### 16.2 PR integration E2E
 
-The final landing decision uses PR integration E2E on the § 15 candidate.
+The final landing decision uses PR integration E2E on the R6 integration
+candidate.
 
 ## 17. Git Hygiene and Commit Messages
 

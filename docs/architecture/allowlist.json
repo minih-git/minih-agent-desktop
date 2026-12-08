@@ -67,8 +67,8 @@
       "reason": "Existing plugin-domain test module retained while production plugin code is split."
     },
     "crates/host-core/src/db/tests.rs": {
-      "maxLoc": 2757,
-      "reason": "Existing database-domain test module retained while production database code is split."
+      "maxLoc": 2761,
+      "reason": "Existing database-domain test module retained while production database code is split. The ceiling moved 2757 -> 2761 when cargo fmt --all split two long lines in the shared-fixture test; the LOC count rose, no test was added."
     },
     "crates/host-core/src/providers/tests.rs": {
       "maxLoc": 2211,

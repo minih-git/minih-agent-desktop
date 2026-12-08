@@ -187,6 +187,33 @@ an unambiguous pull request number for this repository.
 - When both an issue and a pull request are linked, R6 applies to the pull
   request and R5 still applies to the issue after the merged outcome.
 
+**Landing blockers.** A sound idea does not override a failing landing gate. The
+pull request does not land while any of these is true:
+
+- build, typecheck, relevant test, or required E2E failure;
+- merge conflict;
+- the pull request head lacks the latest `origin/main`;
+- data corruption risk;
+- security violation, secret leakage, or privilege / sandbox bypass;
+- an unresolved incompatible protocol change;
+- the root cause is not actually fixed;
+- the change is larger than the smallest coherent fix, with no stated reason.
+
+**Two validation stages.** A candidate is validated twice, and the second one is
+what the landing decision uses:
+
+1. **Task Candidate Validation** — in the request worktree, with the latest
+   `origin/main` incorporated (R4's refresh step), before the pull request is
+   opened or updated.
+2. **PR Integration Validation** — the code about to land: the pull request's
+   merge ref, a merge-queue candidate, an equivalent synthetic merge commit, or
+   another trusted candidate built from the current target `main`. A pull request
+   head equals an integration candidate only if both yield the same executable
+   tree against the target `main`; if `main` moved since the head was validated,
+   the earlier result alone does not prove the integration candidate.
+
+E2E never requires merging the task into local `main` to create either candidate.
+
 #### R6.1 — Temporary pull-request type restriction
 
 > **While this subsection is in force, outside contributions are limited to

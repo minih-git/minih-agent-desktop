@@ -2037,7 +2037,8 @@ fn ensure_project_dedupes_symlinked_spellings() {
 /// both.
 #[test]
 fn normalize_project_path_matches_the_shared_fixture_table() {
-    const FIXTURE: &str = include_str!("../../../../packages/shared/fixtures/project-path.fixture.json");
+    const FIXTURE: &str =
+        include_str!("../../../../packages/shared/fixtures/project-path.fixture.json");
     let parsed: serde_json::Value = serde_json::from_str(FIXTURE).expect("fixture parses");
     let rows = parsed["keys"].as_array().expect("fixture has keys");
     assert!(rows.len() >= 15, "the table must keep its cases");
@@ -2046,7 +2047,10 @@ fn normalize_project_path_matches_the_shared_fixture_table() {
         let expected = row["key"].as_str().map(str::to_string);
         let why = row["why"].as_str().unwrap_or("");
         let actual = input.and_then(normalize_project_path);
-        assert_eq!(actual, expected, "normalize_project_path({input:?}) — {why}");
+        assert_eq!(
+            actual, expected,
+            "normalize_project_path({input:?}) — {why}"
+        );
     }
 }
 
