@@ -29,8 +29,12 @@ export type ByteSizeOptions = {
   /** A BCP 47 tag, for a surface that formats with the user's language. */
   locale?: string;
   /**
-   * The most fraction digits above a megabyte. The default is two, which is what
-   * a size the user compares against a disk figure needs.
+   * The most fraction digits a unit above bytes may show. The default is what each
+   * unit already showed (one for KB, two above it).
+   *
+   * A ceiling, never a floor: bytes always read as whole numbers, and a
+   * locale-formatted number drops the zeros it does not need, which is what every
+   * surface showed before this formatter existed.
    */
   maximumFractionDigits?: number;
   /**
@@ -67,14 +71,12 @@ export function formatByteSize(bytes: number | null | undefined, options: ByteSi
     scaled /= 1024;
     index += 1;
   }
-  const digits = Math.max(0, options.maximumFractionDigits ?? DEFAULT_DIGITS[index]);
+  // A whole byte has no fraction to show, whatever ceiling the caller set.
+  const digits = index === 0 ? 0 : Math.max(0, options.maximumFractionDigits ?? DEFAULT_DIGITS[index]);
   const number =
     options.locale === undefined
       ? withDigits(scaled, digits)
-      : new Intl.NumberFormat(options.locale, {
-          minimumFractionDigits: digits,
-          maximumFractionDigits: digits,
-        }).format(scaled);
+      : new Intl.NumberFormat(options.locale, { maximumFractionDigits: digits }).format(scaled);
   const names = options.units === "iec" ? IEC_UNITS : UNITS;
   return `${number} ${names[index]}`;
 }

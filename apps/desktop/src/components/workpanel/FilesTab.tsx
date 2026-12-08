@@ -373,7 +373,7 @@ export function FilesTab() {
           <span className="file-viewer-path" title={selected}>
             {selected}
           </span>
-          {file && <span className="file-viewer-size">{formatByteSize(file.size, { maximumFractionDigits: 1 })}</span>}
+          {file && <span className="file-viewer-size">{formatByteSize(file.size, { zero: "zero", maximumFractionDigits: 1 })}</span>}
           {!remote ? <TooltipButton
             type="button"
             className="icon-btn icon-btn-square"

@@ -916,6 +916,26 @@ pass. `packages/shared` builds and its 9 new cases pass. `biome lint` 431 files
 clean; `check-canonical-implementations` 7 concepts, no violations and its test 6
 passed; `check-architecture` passes.
 
+## Batch 8 correction — what the one reading actually changed (2026-12-08)
+
+The reviewer ran each surface's old copy against the new formatter and found the
+batch's claim ("nothing else about a reading changed") was false on three
+surfaces. Forcing a minimum fraction count printed `500.0 B` where the copy said
+`500 B`, `1.0 KiB` where the storage card said `1 KiB`, and `1.0 GiB` for a whole
+gigabyte. The file viewer, the tool chips and the remote composer had also lost
+the `0 B` an empty file shows, because they were left on the unknown-size default.
+
+Fixed in `packages/shared/src/byte-size.ts`: a whole byte always reads with no
+fraction, whatever ceiling the caller set, and the locale path sets
+`maximumFractionDigits` without a matching minimum, which is what
+`Intl.NumberFormat` did for the storage card. The three surfaces that know their
+size now pass `zero: "zero"`.
+
+`packages/shared/src/byte-size-legacy.test.ts` replays five deleted
+implementations over a sampled range and asserts equality for every value below
+each surface's old ceiling; the four remaining visible changes are each asserted
+by name (the GB step-up on three surfaces, the MB step-up on the composer).
+
 ## Batch 9 — one relative moment, one wording (2026-12-08)
 
 **Concept before → after.** "Say how long ago or how far ahead a moment is" had

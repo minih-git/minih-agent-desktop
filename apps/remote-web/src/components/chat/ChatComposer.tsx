@@ -272,7 +272,7 @@ export function ChatComposer({
                 </span>
               )}
               <span className="min-w-0 truncate text-[12px] text-[var(--rm-text-secondary)]">{attachment.name}</span>
-              <span className="shrink-0 text-[11px] text-[var(--rm-text-faint)]">{formatByteSize(attachment.size)}</span>
+              <span className="shrink-0 text-[11px] text-[var(--rm-text-faint)]">{formatByteSize(attachment.size, { zero: "zero", maximumFractionDigits: 0 })}</span>
               <button
                 type="button"
                 onClick={() => {

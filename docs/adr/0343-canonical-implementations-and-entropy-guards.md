@@ -445,9 +445,28 @@ and a surface that needs none of them passes nothing.
 **Units are unchanged where they were already right.** The binary base stays, and
 KB/MB/GB stay KB/MB/GB on six surfaces; only the storage card says KiB, as it did.
 
-**Visible change: the bug fix.** A count past a gigabyte now reads in GB on the
-plugin catalog, the plugin task-usage card, tool chips, the file viewer, the plugin
-detail sheet and remote-web's composer. Nothing else about a reading changed.
+**Visible change: only the unit the old copies could not reach, plus the KB
+clamp.** A count below the largest unit a surface had a branch for reads exactly as
+it did, including a trailing zero and the `0 B` an empty file always showed.
+`packages/shared/src/byte-size-legacy.test.ts` replays five of the deleted
+implementations over `0, 1, 500, 1023, 1 KiB, 1536, 10 KiB, 1 MiB, 1.5 MiB, 5 MiB`
+and asserts equality for every value; each surface then records its own step-up:
+
+| Surface | Before | After |
+| --- | --- | --- |
+| plugin catalog | `1024.00 MB` | `1.00 GB` |
+| file viewer, tool chips | `1024.0 MB` | `1.0 GB` |
+| remote composer | `1024 KB`, `2048 KB` | `1 MB`, `2 MB` |
+| sync progress | `1.00 GB` | `1.00 GB` (unchanged) |
+| storage card | `1 GiB`, `1.0 GiB` above | `1 GiB`, `1.0 GiB` (unchanged) |
+
+The first correction to this batch was a defect, not a fix: forcing a minimum
+fraction count printed `500.0 B`, `1.0 KiB` and `1.0 GiB` where the surfaces had
+said `500 B`, `1 KiB` and `1 GiB`. Bytes now always read as whole numbers, and the
+locale path sets a ceiling without a floor, which is what `Intl.NumberFormat` did
+for the storage card before. The file viewer, the tool chips and the remote
+composer also pass `zero: "zero"`: an empty file is a known size, not an unknown
+one, and all three said `0 B` before this batch.
 
 **`plugin-devkit` keeps its copy.** The published CLI declares only
 `@minih-agent/plugin-sdk` and cannot resolve `@minih-agent/shared` at runtime

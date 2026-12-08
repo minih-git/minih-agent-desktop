@@ -576,7 +576,7 @@ export function toolResultChips(message: ToolPresentationMessage): ToolChip[] {
     if (lineRange !== null) chips.push({ role: "lines", text: lineRange });
   } else {
     const bytes = numberAt(details, "bytes") ?? numberAt(details, "fileBytes");
-    if (bytes !== null) chips.push({ role: "size", text: formatByteSize(bytes, { maximumFractionDigits: 1 }) });
+    if (bytes !== null) chips.push({ role: "size", text: formatByteSize(bytes, { zero: "zero", maximumFractionDigits: 1 }) });
   }
   if (details.truncated === true) chips.push({ role: "truncated" });
   if (details.root === "scratch") chips.push({ role: "scratch" });
