@@ -1482,6 +1482,8 @@ sklm: {
         dependency: "Secret or dependency required",
         mapping: "Local folder mapping required",
         conflict: "Conflict needs review",
+        credential: "저장된 자격 증명",
+        pluginInstall: "플러그인 설치",
       },
       previewTitle: "Setup preview",
       previewSupported: "Supported items: {{count}}",

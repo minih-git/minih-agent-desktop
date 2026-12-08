@@ -170,6 +170,8 @@ import type {
   ConfigSyncApprovalInput,
   ConfigSyncChangePasswordInput,
   ConfigSyncHistoryEntry,
+  ConfigSyncResolution,
+  ConfigSyncRestoreResolutionInput,
   ConfigSyncMapProjectInput,
   ConfigSyncSetSkillChoiceInput,
   ConfigSyncConfigureInput,
@@ -973,6 +975,10 @@ export const api = {
     invoke<ConfigSyncState>(IPC.invoke.configSyncSetSkillChoice, input),
   configSyncListHistory: () =>
     invoke<ConfigSyncHistoryEntry[]>(IPC.invoke.configSyncListHistory),
+  configSyncListResolutions: () =>
+    invoke<ConfigSyncResolution[]>(IPC.invoke.configSyncListResolutions),
+  configSyncRestoreResolution: (input: ConfigSyncRestoreResolutionInput) =>
+    invoke<ConfigSyncState>(IPC.invoke.configSyncRestoreResolution, input),
   configSyncRestore: (input: ConfigSyncRestoreInput) =>
     invoke<ConfigSyncState>(IPC.invoke.configSyncRestore, input),
   configSyncChangePassword: (input: ConfigSyncChangePasswordInput) =>

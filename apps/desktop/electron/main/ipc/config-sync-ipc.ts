@@ -24,7 +24,11 @@ export function registerConfigSyncIpc({
       const host = getHost();
       if (!host) throw new Error("host unavailable");
       const result = await fn(...args);
-      if (channel !== IPC.invoke.configSyncTest && channel !== IPC.invoke.configSyncListHistory) {
+      const quiet =
+        channel === IPC.invoke.configSyncTest ||
+        channel === IPC.invoke.configSyncListHistory ||
+        channel === IPC.invoke.configSyncListResolutions;
+      if (!quiet) {
         sendToRenderer(IPC.event.configSyncChanged, result);
       }
       return result;
@@ -66,5 +70,11 @@ export function registerConfigSyncIpc({
   );
   handle(IPC.invoke.configSyncDisconnect, () =>
     callHost("configSync.disconnect"),
+  );
+  handle(IPC.invoke.configSyncListResolutions, () =>
+    callHost("configSync.listResolutions"),
+  );
+  handle(IPC.invoke.configSyncRestoreResolution, (input: unknown) =>
+    callHost("configSync.restoreResolution", input),
   );
 }

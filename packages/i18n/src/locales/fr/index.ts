@@ -1479,6 +1479,8 @@ sklm: {
         dependency: "Secret or dependency required",
         mapping: "Local folder mapping required",
         conflict: "Conflict needs review",
+        credential: "Identifiant enregistré",
+        pluginInstall: "Installation d’extension",
       },
       previewTitle: "Setup preview",
       previewSupported: "Supported items: {{count}}",

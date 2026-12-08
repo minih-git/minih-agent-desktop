@@ -1493,6 +1493,8 @@ sklm: {
         dependency: "需要凭据或依赖",
         mapping: "需要本地文件夹映射",
         conflict: "需要处理冲突",
+        credential: "账户凭据",
+        pluginInstall: "插件安装",
       },
       previewTitle: "设置预览",
       previewSupported: "受支持项目：{{count}}",

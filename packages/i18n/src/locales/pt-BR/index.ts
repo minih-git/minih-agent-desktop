@@ -1873,7 +1873,9 @@ export const ptBR = {
         securityChange: "Alteração com impacto em segurança",
         dependency: "Segredo ou dependência necessária",
         mapping: "Mapeamento de pasta local necessário",
-        conflict: "Conflito requer revisão"
+        conflict: "Conflito requer revisão",
+        credential: "Credencial salva",
+        pluginInstall: "Instalação de plugin",
       },
       previewTitle: "Pré-visualização da configuração",
       previewSupported: "Itens suportados: {{count}}",
