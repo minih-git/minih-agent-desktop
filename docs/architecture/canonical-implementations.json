@@ -317,6 +317,36 @@
           "reason": "Domain-level field validation over an owned string, returning anyhow::Error rather than a JSON-RPC answer."
         }
       ]
+    },
+    {
+      "id": "byte-size",
+      "concept": "Rendering a byte count for a person",
+      "canonical": "packages/shared/src/byte-size.ts",
+      "exports": [
+        "formatByteSize",
+        "ByteSizeOptions"
+      ],
+      "rule": "One reading per count. A value at or past a unit boundary steps up, so a gigabyte never prints as 1024 MB. A count that is absent or unusable has no reading unless the caller says a zero reading is honest; a locale and an IEC unit spelling are options a real surface needs, not modes invented here.",
+      "patterns": [
+        {
+          "regex": "function (formatBytes|formatSize|formatFileSize|humanBytes)\\s*\\(",
+          "message": "Declares a second byte-size formatter; call formatByteSize from @minih-agent/shared."
+        }
+      ],
+      "allow": [
+        {
+          "glob": "packages/shared/src/byte-size.ts",
+          "reason": "The canonical formatter itself."
+        },
+        {
+          "glob": "packages/shared/src/byte-size.test.ts",
+          "reason": "The behaviour table the formatter is defined by."
+        },
+        {
+          "glob": "packages/plugin-devkit/src/cli.ts",
+          "reason": "The published CLI declares only @minih-agent/plugin-sdk and cannot resolve @minih-agent/shared at runtime; its copy stays until the package can depend on shared."
+        }
+      ]
     }
   ]
 }

@@ -11,6 +11,8 @@ import {
   type PendingAttachment,
   prepareAttachment,
 } from "../../lib/composer-attachments.js";
+import { formatByteSize } from "@minih-agent/shared";
+
 import { createIdempotencyKey, createRequestId } from "../../lib/ids.js";
 
 /**
@@ -90,10 +92,6 @@ async function downscaleImage(bytes: Uint8Array, mimeType: string): Promise<{ by
   } finally {
     bitmap.close();
   }
-}
-
-function formatSize(bytes: number): string {
-  return bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} B`;
 }
 
 export function ChatComposer({
@@ -274,7 +272,7 @@ export function ChatComposer({
                 </span>
               )}
               <span className="min-w-0 truncate text-[12px] text-[var(--rm-text-secondary)]">{attachment.name}</span>
-              <span className="shrink-0 text-[11px] text-[var(--rm-text-faint)]">{formatSize(attachment.size)}</span>
+              <span className="shrink-0 text-[11px] text-[var(--rm-text-faint)]">{formatByteSize(attachment.size)}</span>
               <button
                 type="button"
                 onClick={() => {

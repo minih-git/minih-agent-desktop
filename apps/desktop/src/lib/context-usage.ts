@@ -19,12 +19,6 @@ function positiveTokenCount(value: number | undefined): number {
     : 0;
 }
 
-export function usageTokenTotal(usage: MessageUsage): number {
-  const reportedTotal = positiveTokenCount(usage.totalTokens);
-  if (reportedTotal > 0) return reportedTotal;
-  return positiveTokenCount(usage.inputTokens) + positiveTokenCount(usage.outputTokens);
-}
-
 export { contextOccupancyTokens };
 
 export type TurnUsageBreakdown = {

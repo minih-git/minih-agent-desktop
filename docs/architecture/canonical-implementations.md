@@ -7,6 +7,22 @@ Before writing a helper, look it up here. One business concept has one
 canonical implementation; `pnpm lint` fails when a second copy appears in a
 tracked source file without a recorded reason.
 
+## byte-size: Rendering a byte count for a person
+
+- Canonical module: `packages/shared/src/byte-size.ts`
+- Exports: `formatByteSize`, `ByteSizeOptions`
+- Rule: One reading per count. A value at or past a unit boundary steps up, so a gigabyte never prints as 1024 MB. A count that is absent or unusable has no reading unless the caller says a zero reading is honest; a locale and an IEC unit spelling are options a real surface needs, not modes invented here.
+
+Forbidden outside the canonical module:
+
+- `function (formatBytes|formatSize|formatFileSize|humanBytes)\s*\(` — Declares a second byte-size formatter; call formatByteSize from @minih-agent/shared.
+
+Allowed with a reason:
+
+- `packages/shared/src/byte-size.ts` — The canonical formatter itself.
+- `packages/shared/src/byte-size.test.ts` — The behaviour table the formatter is defined by.
+- `packages/plugin-devkit/src/cli.ts` — The published CLI declares only @minih-agent/plugin-sdk and cannot resolve @minih-agent/shared at runtime; its copy stays until the package can depend on shared.
+
 ## host-rpc-error-slot: Building a host RPC error
 
 - Canonical module: `crates/host-core/src/rpc/errors.rs`

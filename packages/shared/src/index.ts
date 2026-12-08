@@ -83,6 +83,7 @@ export * from "./image-dimensions.js";
 export * from "./base64.js";
 export * from "./speech.js";
 export * from "./image-generation.js";
+export * from "./byte-size.js";
 export * from "./font-size.js";
 export * from "./chat-content-width.js";
 export * from "./racp.js";

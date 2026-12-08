@@ -850,3 +850,68 @@ needed the real dependency graph and now pass); `packages/racp` including
 `browser-entry.test.ts` passes. `apps/remote-gateway`'s
 `device-relay.test.ts` "relays a revocation made while the Host was offline" fails
 ~1 run in 3 in isolation, which is the flake the reviewer already recorded.
+
+## Batch 8 — one byte count, one reading (2026-12-08)
+
+**Concept before → after.** "Render a byte count for a person" had seven
+implementations, and they disagreed on two things:
+
+| Surface | Zero | Past 1 GiB |
+| --- | --- | --- |
+| `features/plugins/model.ts` | `—` | **`1024.00 MB`** |
+| `features/settings/config-sync-progress.ts` | `0 B` | `1.00 GB` |
+| `lib/tool-presentation.ts` | `0 B` | **`1024.0 MB`** |
+| `components/workpanel/FilesTab.tsx` | `0 B` | **`1024.0 MB`** |
+| `features/settings/StorageSettingsSection.tsx` | `0 B` | `1.0 GiB` |
+| `apps/remote-web/.../ChatComposer.tsx` | `0 B` | **`2097152 KB`** |
+| `packages/plugin-devkit/src/cli.ts` | `0 B` | **`1024.00 MB`** |
+
+After: `packages/shared/src/byte-size.ts` exports `formatByteSize`, and six of
+the seven call the one implementation.
+
+**Bug B6, reproduced before it was fixed.** A 2 GiB value printed
+`2048.00 MB`, `2048.0 MB` and `2097152 KB` on the three surfaces with no GB
+branch. Every copy now steps up, and `byte-size.test.ts` pins
+`1024 ** 3 → "1.00 GB"`, `2 * 1024 ** 3 → "2.00 GB"` and `1024 ** 4 → "1.00 TB"`.
+
+**Options, and only the ones a caller needs.** Three, each with a caller:
+
+- `zero: "zero"` — sync progress always knows its count, so a phase that moved
+  nothing reads `0 B`; a catalog or file size does not, so the default stays `—`.
+- `locale` — the storage card formats with the user's language.
+- `maximumFractionDigits` — the tool chip, the file viewer and the storage card
+  kept one decimal above a megabyte; MB and above otherwise default to two.
+- `units: "iec"` — the storage card prints KiB/MiB/GiB because the user compares
+  it against a disk utility that does.
+
+**Units unchanged where they were already right.** The binary base (1024) is what
+every copy used, and KB/MB/GB stay KB/MB/GB: renaming them to KiB on six surfaces
+would be a visible change nobody asked for. Only the storage card says KiB, as it
+already did.
+
+**Visible changes, all of them the bug fix.** A count past a gigabyte now reads in
+GB on the plugin catalog, the plugin task-usage card, tool chips, the file viewer,
+the plugin detail sheet and remote-web's composer. Nothing else about a reading
+changed.
+
+**`plugin-devkit` keeps its copy, with a recorded reason.** The published CLI
+declares only `@minih-agent/plugin-sdk`; `@minih-agent/shared` does not resolve
+from that package (`MODULE_NOT_FOUND`, checked), so importing the canonical
+formatter at runtime would break the published binary. The allow entry carries
+that reason.
+
+**Item 13.** `usageTokenTotal` in `apps/desktop/src/lib/context-usage.ts` had no
+production caller — only the test file imported it — so it is deleted and the
+two cases that exercised it are gone with it. The three `positiveTokenCount`
+helpers stay, because their semantics differ: the desktop and `message-usage`
+ones answer `0`, while `model-catalog`'s answers `undefined` to mean "unset".
+
+**Guard.** The `byte-size` concept fails a new
+`formatBytes`/`formatSize`/`formatFileSize`/`humanBytes` declaration outside the
+canonical module, with `plugin-devkit` allowed for the runtime reason above.
+
+**Checks run.** `apps/desktop` builds and typechecks clean; its tests are 5771
+passed / 0 failed. `apps/remote-web` and `packages/plugin-devkit` typecheck and
+pass. `packages/shared` builds and its 9 new cases pass. `biome lint` 431 files
+clean; `check-canonical-implementations` 7 concepts, no violations and its test 6
+passed; `check-architecture` passes.

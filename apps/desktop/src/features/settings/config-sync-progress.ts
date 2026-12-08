@@ -9,6 +9,7 @@
  * lives here rather than in the page that owns the subscription.
  */
 import type { ConfigSyncPhase, ConfigSyncProgress } from "@minih-agent/shared";
+import { formatByteSize } from "@minih-agent/shared";
 
 /** The catalog key naming each phase. */
 export const CONFIG_SYNC_PHASE_KEYS: Record<ConfigSyncPhase, string> = {
@@ -39,16 +40,12 @@ export type ConfigSyncProgressView = {
 };
 
 /**
- * A byte count a person can read. A sync reports the same value as a running
- * count and as a total, so unlike a catalog size this has no "unknown"
- * reading: a phase that has moved nothing has moved zero bytes.
+ * A sync reports the same value as a running count and as a total, so unlike a
+ * catalog size it has no "unknown" reading: a phase that has moved nothing has
+ * moved zero bytes, which is why every reading passes `zero: "zero"`.
  */
-export function formatBytes(bytes: number): string {
-  const value = Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
-  if (value < 1024) return `${Math.round(value)} B`;
-  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
-  if (value < 1024 * 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(2)} MB`;
-  return `${(value / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+function bytesReading(bytes: number): string {
+  return formatByteSize(bytes, { zero: "zero" });
 }
 
 /** A report's own count, or 0 when the host sent nothing usable. */
@@ -78,7 +75,7 @@ export function configSyncProgressView(
 
   const bytes =
     bytesTotal > 0
-      ? { done: formatBytes(bytesDone), total: formatBytes(bytesTotal) }
+      ? { done: bytesReading(bytesDone), total: bytesReading(bytesTotal) }
       : null;
   const objects = unitTotal > 0 ? { done: unitDone, total: unitTotal } : null;
   const percent =

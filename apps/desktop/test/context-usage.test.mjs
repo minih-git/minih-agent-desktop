@@ -13,7 +13,6 @@ import {
   resolveContextWindow,
   toolTokenUsage,
   turnUsageBreakdown,
-  usageTokenTotal,
   settleStoppedAssistantMetrics,
 } from "../src/lib/context-usage.ts";
 
@@ -197,13 +196,6 @@ test("context window does not borrow a sibling route's configured binding", () =
   assert.equal(resolveContextWindow("other-provider", "model", {}, providers), 128_000);
 });
 
-test("context usage falls back to input and output when total is absent", () => {
-  assert.equal(
-    usageTokenTotal({ inputTokens: 12, outputTokens: 8, totalTokens: 0 }),
-    20,
-  );
-});
-
 test("occupancy sums last-request input, output, and cache, not reasoning twice", () => {
   const usage = {
     inputTokens: 10,
@@ -216,7 +208,6 @@ test("occupancy sums last-request input, output, and cache, not reasoning twice"
   // `outputTokens` already includes `reasoningTokens`, so occupancy is 97.
   assert.equal(contextOccupancyTokens(usage), 97);
   assert.equal(calculateContextUsage(usage, 200).usedTokens, 97);
-  assert.equal(usageTokenTotal(usage), 15);
 });
 
 test("turn usage breakdown returns zeros for an absent usage", () => {

@@ -426,6 +426,39 @@ update does.
 the scanned roots; `task_stage.rs` and `plugin_sessions.rs` are allow entries with
 the reason "domain layer, `anyhow::Error` rather than a JSON-RPC answer".
 
+### Batch 8 (2026-12-08)
+
+**Concept changed.** "Render a byte count for a person" had seven copies. They
+agreed on the 1024 base and disagreed on two things: whether zero has a reading,
+and whether a value past a gigabyte steps up. The second was a bug — three copies
+printed `1024.00 MB`, `1024.0 MB` and `2097152 KB` for the same 2 GiB value.
+
+**Canonical.** `packages/shared/src/byte-size.ts` exports `formatByteSize`. Six of
+the seven call it; the seventh is allowed for a reason, below.
+
+**Options are caller-driven, not invented.** `zero` (sync progress knows its count;
+a catalog size does not), `locale` (the storage card formats with the user's
+language), `maximumFractionDigits` (one decimal above a megabyte on three
+surfaces) and `units: "iec"` (the storage card says KiB). No other knob exists,
+and a surface that needs none of them passes nothing.
+
+**Units are unchanged where they were already right.** The binary base stays, and
+KB/MB/GB stay KB/MB/GB on six surfaces; only the storage card says KiB, as it did.
+
+**Visible change: the bug fix.** A count past a gigabyte now reads in GB on the
+plugin catalog, the plugin task-usage card, tool chips, the file viewer, the plugin
+detail sheet and remote-web's composer. Nothing else about a reading changed.
+
+**`plugin-devkit` keeps its copy.** The published CLI declares only
+`@minih-agent/plugin-sdk` and cannot resolve `@minih-agent/shared` at runtime
+(`MODULE_NOT_FOUND`, checked), so the allow entry records that reason rather than
+smuggling a dependency into a published binary.
+
+**Item 13.** `usageTokenTotal` had no production caller and is deleted. The three
+`positiveTokenCount` helpers stay: the desktop and `message-usage` ones answer
+`0`, `model-catalog`'s answers `undefined` to mean "unset", so they are not the
+same function.
+
 ## Consequences
 
 - A new helper that duplicates a registered concept fails `pnpm lint`, with the

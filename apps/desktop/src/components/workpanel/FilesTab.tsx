@@ -8,6 +8,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import type { FsEntry, FsReadResult } from "@minih-agent/shared";
+import { formatByteSize } from "@minih-agent/shared";
 import { useAppStore } from "../../stores/app-store";
 import { api } from "../../lib/api";
 import { Markdown } from "../Markdown";
@@ -79,12 +80,6 @@ function isMp4(path: string, mimeType?: string): boolean {
     /(?:^|[\\/])attachments[\\/][0-9a-f]{64}$/i.test(path) &&
     mimeType?.toLowerCase() === "video/mp4"
   );
-}
-
-function formatSize(size: number): string {
-  if (size < 1024) return `${size} B`;
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
-  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function useThemeMode(): "light" | "dark" {
@@ -378,7 +373,7 @@ export function FilesTab() {
           <span className="file-viewer-path" title={selected}>
             {selected}
           </span>
-          {file && <span className="file-viewer-size">{formatSize(file.size)}</span>}
+          {file && <span className="file-viewer-size">{formatByteSize(file.size, { maximumFractionDigits: 1 })}</span>}
           {!remote ? <TooltipButton
             type="button"
             className="icon-btn icon-btn-square"
