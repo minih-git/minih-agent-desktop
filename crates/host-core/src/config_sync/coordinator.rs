@@ -60,18 +60,34 @@ fn seed_local_join(manifest: &mut RevisionManifest, clock: &mut HlcClock, device
 }
 
 /// Every entity the merge decided to hold for this device's answer.
+///
+/// An entity this device introduced is not a question: the user created it
+/// here. A peer's new entity still asks, and nothing that already had an
+/// acknowledged baseline entry is skipped. Holding a locally created entity
+/// would also keep it out of the baseline forever, so a credential or plugin
+/// installed here could never publish its later deletion.
 fn pending_approvals(
     merged: &RevisionManifest,
     baseline: Option<&Baseline>,
+    device: &str,
     resources: &BTreeMap<String, Vec<u8>>,
 ) -> Vec<PendingApproval> {
     let base_map = manifest_map(baseline.map(|value| &value.shared));
     let mut approvals = Vec::new();
     for entity in &merged.entities {
         let key = entity_key(entity);
+        let introduced_here = !base_map.contains_key(&key)
+            && entity
+                .clock
+                .as_ref()
+                .is_some_and(|clock| clock.device == device);
+        if introduced_here {
+            continue;
+        }
         let Some(reason) = approval_reason(entity, base_map.get(&key)) else {
             continue;
         };
+
         let mut kept = BTreeMap::new();
         for id in &entity.resource_ids {
             if let Some(bytes) = resources.get(id) {
@@ -85,6 +101,22 @@ fn pending_approvals(
         });
     }
     approvals
+}
+
+/// Whether two manifests describe the same content.
+///
+/// Clocks are metadata that every run restamps, so a manifest comparison that
+/// includes them never matches; only the identity, the deletion flag and the
+/// payload digest decide whether this device still looks as it did.
+fn same_content(left: &RevisionManifest, right: &RevisionManifest) -> bool {
+    let index = |manifest: &RevisionManifest| {
+        manifest
+            .entities
+            .iter()
+            .map(|entity| (entity_key(entity), (entity.deleted, entity.digest.clone())))
+            .collect::<BTreeMap<_, _>>()
+    };
+    index(left) == index(right)
 }
 
 
@@ -168,7 +200,7 @@ pub(super) async fn sync_once(
             let publishable = remote_head
                 .as_ref()
                 .is_none_or(|(head, _)| head.revision_id == intent_remote_revision(&intent, &config));
-            let local_unchanged = intent.local_before.entities == capture.manifest.entities;
+            let local_unchanged = same_content(&intent.local_before, &capture.manifest);
             if publishable && local_unchanged {
                 let restored_capture = LocalSnapshot {
                     manifest: intent.target.clone(),
@@ -484,7 +516,12 @@ pub(super) async fn sync_once(
             }
         }
 
-        let approvals = pending_approvals(&candidate.manifest, baseline.as_ref(), &candidate.resources);
+        let approvals = pending_approvals(
+            &candidate.manifest,
+            baseline.as_ref(),
+            &config.device_id,
+            &candidate.resources,
+        );
         let roster = next_devices(
             remote_head
                 .as_ref()

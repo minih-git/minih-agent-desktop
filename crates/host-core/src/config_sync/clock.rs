@@ -168,6 +168,60 @@ fn index(manifest: Option<&super::domains::RevisionManifest>) -> BTreeMap<(Strin
         .unwrap_or_default()
 }
 
+/// The payload fields a credential-excluded capture never carries.
+fn credential_fields(domain: &str) -> &'static [&'static str] {
+    match domain {
+        DOMAIN_PROVIDERS => &["portableApiKey"],
+        DOMAIN_MCP => &["env", "headers", "envKeys", "headerKeys"],
+        _ => &[],
+    }
+}
+
+/// Remove the fields a credential-excluded device never captures.
+///
+/// The acknowledged entity still carries the credential this device never had,
+/// so both sides of a comparison go through this projection first. The
+/// credential-derived metadata flags (`secret_bearing`, `requires_approval`)
+/// describe that same missing credential, so the comparison ignores them and
+/// reads the content itself.
+fn strip_credentials(entity: &mut PortableEntity) {
+    if entity.deleted {
+        return;
+    }
+    let fields = credential_fields(&entity.domain);
+    if fields.is_empty() {
+        return;
+    }
+    let Some(payload) = entity.payload.as_object_mut() else {
+        return;
+    };
+    for field in fields {
+        payload.remove(*field);
+    }
+}
+
+/// Whether a fresh capture still matches the version this device wrote.
+///
+/// Without this projection a credential opt-out would read as a local edit on
+/// every run, restamp its clock each time, and beat a peer's deletion forever.
+pub(super) fn same_capture(
+    current: &PortableEntity,
+    before: &PortableEntity,
+    include_secrets: bool,
+) -> bool {
+    if include_secrets {
+        return same_version(current, before);
+    }
+    let mut current = current.clone();
+    let mut before = before.clone();
+    strip_credentials(&mut current);
+    strip_credentials(&mut before);
+    current.deleted == before.deleted
+        && current.payload == before.payload
+        && current.resource_ids == before.resource_ids
+}
+
+
 /// Restore the fields a credential opt-out keeps out of this device's capture,
 /// so an opted-out device is not read as having removed them.
 ///
@@ -178,11 +232,7 @@ fn carry_credentials(entity: &mut PortableEntity, acknowledged: &PortableEntity)
     if entity.deleted || acknowledged.deleted {
         return;
     }
-    let fields: &[&str] = match entity.domain.as_str() {
-        DOMAIN_PROVIDERS => &["portableApiKey"],
-        DOMAIN_MCP => &["env", "headers", "envKeys", "headerKeys"],
-        _ => &[],
-    };
+    let fields = credential_fields(&entity.domain);
     if fields.is_empty() {
         return;
     }

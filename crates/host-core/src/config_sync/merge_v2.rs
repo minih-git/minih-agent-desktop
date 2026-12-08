@@ -202,6 +202,19 @@ fn newer<'a>(left: &'a PortableEntity, right: &'a PortableEntity) -> (&'a Portab
     }
 }
 
+/// Whether the acknowledged base already supersedes this remote version.
+///
+/// Only a strictly older remote is stale: equal clocks still let the domain's
+/// own merge (fields, instructions) decide, and a missing clock ends the
+/// judgement so the plain three-way comparison applies.
+fn superseded_by_base(remote: &PortableEntity, base: &PortableEntity) -> bool {
+    match (remote.clock.as_ref(), base.clock.as_ref()) {
+        (Some(_), Some(_)) => {
+            clock::compare(remote.clock.as_ref(), base.clock.as_ref()) == std::cmp::Ordering::Less
+        }
+        _ => false,
+    }
+}
 fn record(
     resolutions: &mut Vec<Resolution>,
     local: &PortableEntity,
@@ -401,6 +414,22 @@ fn merge_one(
         (None, Some(remote)) => Some(remote.clone()),
         (Some(local), None) => Some(local.clone()),
         (Some(local), Some(remote)) => {
+            // A remote value whose clock does not supersede the acknowledged
+            // base is already superseded: a local restore or any newer local
+            // write set that base. Reading it as a change would let a stale
+            // head undo the newest decision, so it counts as unchanged here.
+            // Both clocks must exist for that judgement; an entity without one
+            // keeps the plain three-way comparison.
+            let remote = match base {
+                Some(base)
+                    if !same_version(remote, base)
+                        && superseded_by_base(remote, base) =>
+                {
+                    base
+                }
+                _ => remote,
+            };
+
             if same_version(local, remote) {
                 let mut kept = local.clone();
                 kept.clock = clock::max_clock(local.clock.as_ref(), remote.clock.as_ref());
