@@ -59,11 +59,10 @@ fn names_in(payload: &str, prefix: &str) -> BTreeSet<String> {
     let mut stack = vec![valued];
     while let Some(value) = stack.pop() {
         match value {
-            serde_json::Value::String(text) => {
-                if text.contains('/') && text.starts_with(prefix) {
+            serde_json::Value::String(text)
+                if text.contains('/') && text.starts_with(prefix) => {
                     names.insert(text.to_string());
                 }
-            }
             serde_json::Value::Array(items) => stack.extend(items),
             serde_json::Value::Object(object) => stack.extend(object.into_values()),
             _ => {}
@@ -120,11 +119,6 @@ pub(crate) fn collectable(
         })
         .map(|object| object.name.clone())
         .collect()
-}
-
-fn is_unsupported(error: &anyhow::Error) -> bool {
-    let text = error.to_string();
-    text.starts_with("CONFIG_SYNC_NOT_FOUND:") || text.contains("405")
 }
 
 /// Collect one vault's garbage, if the router supports it.

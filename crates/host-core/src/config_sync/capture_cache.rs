@@ -27,7 +27,6 @@ pub(crate) const FINGERPRINT_TTL: Duration = Duration::from_secs(5);
 #[derive(Debug, Clone)]
 pub(crate) struct ConfigSyncCapture {
     pub snapshot: LocalSnapshot,
-    pub taken_at: Instant,
     /// The digest of the snapshot, so the pending-change check does not walk it
     /// again.
     pub digest: String,
@@ -40,7 +39,6 @@ impl ConfigSyncCapture {
         let digest = super::domains::snapshot_digest(&snapshot);
         Self {
             snapshot,
-            taken_at: Instant::now(),
             digest,
             error: None,
         }

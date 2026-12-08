@@ -708,6 +708,8 @@ fn capture_plugins(
     Ok(result)
 }
 
+/// Eight inputs because a capture is one pass over every domain, all of which
+/// share the same configuration; bundling them would hide that.
 #[allow(clippy::too_many_arguments)]
 fn capture_with_scope(
     st: &mut AppState,
@@ -884,6 +886,7 @@ pub(crate) fn capture(
 ///
 /// `None` means this device no longer holds the record at all, which apply
 /// treats as a concurrent local deletion rather than as an unchanged value.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn capture_one(
     st: &mut AppState,
     key: &VaultKey,

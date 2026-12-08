@@ -351,13 +351,13 @@ mod tests {
     fn a_clock_resumes_past_its_own_last_stamp_and_past_a_remote_one() {
         let mut clock = HlcClock::from_stamp(Some("0000000009000-000004"));
         let next = clock.stamp();
-        assert!(next > "0000000009000-000004".to_string(), "{next}");
+        assert!(next.as_str() > "0000000009000-000004", "{next}");
         clock.observe(Some(&clock_at("0000099999000-000002", "peer")));
         let after = clock.stamp();
-        assert!(after > "0000099999000-000002".to_string(), "{after}");
+        assert!(after.as_str() > "0000099999000-000002", "{after}");
         // An unreadable stamp is ignored instead of poisoning the clock.
         clock.observe(Some(&clock_at("nonsense", "peer")));
-        assert!(clock.stamp() > after);
+        assert!(clock.stamp().as_str() > after.as_str());
     }
 
     #[test]

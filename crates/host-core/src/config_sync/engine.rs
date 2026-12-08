@@ -659,7 +659,7 @@ pub(crate) async fn configured_account(
         bail!("CONFIG_SYNC_AUTH: the connected Minih Router account changed; set the backup up again");
     }
     tracing::info!("configuration sync accepted a rotated Minih Router AccessKey");
-    let mut st = state.lock().await;
+    let st = state.lock().await;
     if let Some(mut saved) = load_config(&st)? {
         if saved.vault_id == config.vault_id {
             saved.connection.account = account.fingerprint.clone();
@@ -695,10 +695,6 @@ pub(crate) fn manifest_map(
 /// A logical snapshot digest: entity ids and content, plus the resource ids.
 /// Clocks never enter it, so an unchanged configuration keeps one digest on
 /// every device.
-pub(crate) fn snapshot_digest(snapshot: &LocalSnapshot) -> String {
-    domains::snapshot_digest(snapshot)
-}
-
 /// The device roster after this run: this device touched, the rest kept, the
 /// oldest dropped beyond the bound. `retired` devices are never re-added by this
 /// device because their removal came from an explicit restore.

@@ -343,7 +343,17 @@ fn merge_instructions(
                     clock::max_clock(local.clock.as_ref(), remote.clock.as_ref());
                 refresh_digest(&mut merged);
                 if merged_text != *local_text || merged_text != *remote_text {
-                    let loser = if merged_text == *local_text { remote } else { remote };
+                    // Both sides contributed. The version the merge superseded is
+                    // the older one; the newer one is still represented by the
+                    // merged document, so it is the older side the user may want
+                    // back.
+                    let loser = if clock::compare(local.clock.as_ref(), remote.clock.as_ref())
+                        == std::cmp::Ordering::Greater
+                    {
+                        remote
+                    } else {
+                        local
+                    };
                     record(
                         resolutions,
                         local,

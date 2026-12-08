@@ -688,6 +688,9 @@ fn unchanged_since_capture(
 ///
 /// `local_before` is the capture the merge used, so a record edited after that
 /// capture is left alone here and reconciled on the next run.
+/// Ten inputs because the call describes one whole merge-and-apply step; a
+/// struct would only move the same list one line up.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_merged_locked(
     st: &mut AppState,
     config: &mut StoredConfig,

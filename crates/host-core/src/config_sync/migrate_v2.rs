@@ -39,11 +39,6 @@ pub(crate) struct V1Manifest {
 }
 
 impl V1Manifest {
-    /// Whether a decoded header identifies the superseded revision model.
-    pub(crate) fn is_v1(format: &str, version: u32) -> bool {
-        format == REVISION_FORMAT && version == 1
-    }
-
     pub(crate) fn into_manifest(self) -> RevisionManifest {
         RevisionManifest {
             format: self.format,
@@ -132,11 +127,18 @@ pub(crate) fn fold_v1_revision(
         }
         let local_side = sides.remove(&true).expect("both sides are present");
         let remote_side = sides.remove(&false).expect("both sides are present");
+        // Keep the side this device already has, because that is the version the
+        // local configuration still agrees with; with no match keep the `:local`
+        // side, which is the last writer's own record. The other side is
+        // recorded so it can be brought back.
         let agrees_with_local = local_map
             .get(&key)
             .is_some_and(|entity| entity.digest == local_side.digest);
-        let (kept, lost) = if agrees_with_local {
-            (local_side, remote_side)
+        let agrees_with_remote = local_map
+            .get(&key)
+            .is_some_and(|entity| entity.digest == remote_side.digest);
+        let (kept, lost) = if agrees_with_remote && !agrees_with_local {
+            (remote_side, local_side)
         } else {
             (local_side, remote_side)
         };

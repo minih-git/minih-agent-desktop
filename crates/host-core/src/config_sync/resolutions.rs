@@ -11,7 +11,9 @@
 //! unbounded log would grow into the user's data directory without limit.
 use super::domains::PortableEntity;
 use super::engine::{load_encrypted, persist_encrypted};
-use super::merge_v2::{Resolution, ResolutionOutcome};
+use super::merge_v2::Resolution;
+#[cfg(test)]
+use super::merge_v2::ResolutionOutcome;
 use super::FORMAT_VERSION;
 use crate::state::AppState;
 use super::VaultKey;

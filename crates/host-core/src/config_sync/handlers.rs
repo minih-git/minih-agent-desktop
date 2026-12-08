@@ -146,6 +146,8 @@ pub(crate) async fn test(state: Arc<Mutex<AppState>>, _params: Value) -> Result<
         "conditionalWrites": true,
         "vaultExists": vault_exists,
         "deviceCount": device_count,
+        "usedBytes": probe.used_bytes,
+        "quotaBytes": probe.quota_bytes,
     }))
 }
 
