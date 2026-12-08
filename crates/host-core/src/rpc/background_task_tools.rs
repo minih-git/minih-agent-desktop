@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use tokio::sync::watch;
 
-use super::{rpc_err, AppState, JsonRpcError};
+use super::{host_error, internal, invalid_argument, not_found, AppState, JsonRpcError};
 use crate::background_tasks::{self, BackgroundTaskRegistry, BackgroundTaskState};
 use crate::permissions::Risk;
 use crate::tool_cancellation::wait_for_tool_cancellation;
@@ -116,7 +116,7 @@ async fn execute_inner(
         LIST => list(state, &p.session_id).await,
         OUTPUT => output(state, p, cancellation).await,
         STOP => stop(state, p).await,
-        _ => Err(rpc_err(-32601, "unknown tool", "METHOD_NOT_FOUND")),
+        _ => Err(host_error("METHOD_NOT_FOUND", "unknown tool")),
     }
 }
 
@@ -248,7 +248,7 @@ async fn stop(
         .ok_or_else(task_not_found)?;
     let signalled = background_tasks::stop_task(&st.background_tasks, &id)
         .await
-        .map_err(|message| rpc_err(1000, message, "INTERNAL"))?;
+        .map_err(|message| internal(message))?;
     // Idempotent: a finished task, or one that is already stopping, reports
     // `stopped: false` and the state it is in. The request itself succeeded.
     Ok(json!({
@@ -262,11 +262,7 @@ async fn stop(
 /// One id answers for another session exactly as an unknown id does. Anything
 /// else would let the model enumerate what other conversations are running.
 fn task_not_found() -> JsonRpcError {
-    rpc_err(
-        1007,
-        "task not found in this session; list your own tasks with BackgroundTaskList",
-        "NOT_FOUND",
-    )
+    not_found("task not found in this session; list your own tasks with BackgroundTaskList")
 }
 
 fn id_arg(args: &Value) -> Result<String, JsonRpcError> {
@@ -275,7 +271,7 @@ fn id_arg(args: &Value) -> Result<String, JsonRpcError> {
         .map(str::trim)
         .filter(|id| !id.is_empty())
         .map(str::to_string)
-        .ok_or_else(|| rpc_err(1002, "id required", "INVALID_ARGUMENT"))
+        .ok_or_else(|| invalid_argument("id required"))
 }
 
 /// Absent means "do not wait". A negative or non-numeric value is refused
@@ -283,13 +279,9 @@ fn id_arg(args: &Value) -> Result<String, JsonRpcError> {
 fn wait_seconds_arg(args: &Value) -> Result<u64, JsonRpcError> {
     match args.get("waitSeconds") {
         None | Some(Value::Null) => Ok(0),
-        Some(value) => value.as_u64().ok_or_else(|| {
-            rpc_err(
-                1002,
-                "waitSeconds must be a non-negative integer",
-                "INVALID_ARGUMENT",
-            )
-        }),
+        Some(value) => value
+            .as_u64()
+            .ok_or_else(|| invalid_argument("waitSeconds must be a non-negative integer")),
     }
 }
 

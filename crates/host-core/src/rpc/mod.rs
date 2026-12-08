@@ -2,6 +2,21 @@ mod background_task_tools;
 mod background_tasks_rpc;
 mod config_sync_rpc;
 mod easytier_rpc;
+mod errors;
+#[cfg(test)]
+#[path = "errors_tests.rs"]
+mod errors_tests;
+mod params;
+#[cfg(test)]
+#[path = "params_tests.rs"]
+mod params_tests;
+pub(crate) use errors::{
+    conflict, host_error, host_error_with_data, internal, invalid_argument, invalid_params,
+    not_found, session_not_found, unauthorized, unsupported, PARSE_ERROR_SLOT,
+};
+// Read through `crate::rpc::…` by the sub-dispatchers; the parameter readers a
+// sub-module needs are imported from `params` where it uses them.
+pub(crate) use params::{optional_i64, optional_str, required_str};
 mod memory_rpc;
 mod memory_tools;
 mod notification_ack_rpc;
@@ -394,11 +409,7 @@ pub async fn serve(state: Arc<Mutex<AppState>>) -> Result<()> {
                             jsonrpc: "2.0",
                             id,
                             result: None,
-                            error: Some(rpc_err(
-                                1002,
-                                "request line exceeds 64 MiB",
-                                "LIMIT_EXCEEDED",
-                            )),
+                            error: Some(host_error("LIMIT_EXCEEDED", "request line exceeds 64 MiB")),
                         };
                         if let Ok(raw) = serde_json::to_string(&response) {
                             let _ = tx.send(format!("{raw}\n"));
@@ -424,7 +435,7 @@ pub async fn serve(state: Arc<Mutex<AppState>>) -> Result<()> {
                             id: Value::Null,
                             result: None,
                             error: Some(JsonRpcError {
-                                code: -32700,
+                                code: PARSE_ERROR_SLOT,
                                 message: format!("parse error: {e}"),
                                 data: None,
                             }),
@@ -450,11 +461,7 @@ pub async fn serve(state: Arc<Mutex<AppState>>) -> Result<()> {
                             jsonrpc: "2.0",
                             id,
                             result: None,
-                            error: Some(rpc_err(
-                                -32029,
-                                "host RPC capacity is exhausted",
-                                "HOST_OVERLOADED",
-                            )),
+                            error: Some(host_error("HOST_OVERLOADED", "host RPC capacity is exhausted")),
                         };
                         if let Ok(raw) = serde_json::to_string(&response) {
                             let _ = tx.send(format!("{raw}\n"));
@@ -551,7 +558,7 @@ fn session_id_param(params: &Value) -> Result<&str, JsonRpcError> {
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|id| !id.is_empty() && id.len() <= 256)
-        .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))
+        .ok_or_else(|| invalid_params("sessionId required"))
 }
 
 /// A read-only session method must name an existing session. A missing id is
@@ -559,10 +566,10 @@ fn session_id_param(params: &Value) -> Result<&str, JsonRpcError> {
 /// deleted session as "no subagents ever ran".
 fn require_session(db: &crate::db::Database, session_id: &str) -> Result<(), JsonRpcError> {
     if sessions::session_summary(db, session_id)
-        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+        .map_err(|e| internal(e.to_string()))?
         .is_none()
     {
-        return Err(rpc_err(1007, "session not found", "NOT_FOUND"));
+        return Err(not_found("session not found"));
     }
     Ok(())
 }
@@ -640,20 +647,11 @@ where
                 budget_ms = budget,
                 "rpc request exceeded its wall-clock budget; slot released"
             );
-            Err(JsonRpcError {
-                code: -32030,
-                message: format!("host rpc budget of {budget}ms exceeded"),
-                data: Some(json!({ "errorCode": "HOST_RPC_TIMEOUT" })),
-            })
+            Err(host_error(
+                "HOST_RPC_TIMEOUT",
+                format!("host rpc budget of {budget}ms exceeded"),
+            ))
         }
-    }
-}
-
-pub(super) fn rpc_err(code: i64, message: impl Into<String>, error_code: &str) -> JsonRpcError {
-    JsonRpcError {
-        code,
-        message: message.into(),
-        data: Some(json!({ "errorCode": error_code })),
     }
 }
 
@@ -678,7 +676,7 @@ fn response_for(
                 error: None,
             }
         }
-        (Ok(_), Err(device)) => rpc_err(1000, device.to_string(), "INTERNAL"),
+        (Ok(_), Err(device)) => internal(device.to_string()),
         (Err(error), Ok(())) => error,
         (Err(error), Err(device)) => {
             tracing::error!(
@@ -703,27 +701,17 @@ fn config_sync_rpc_err(error: impl ToString) -> JsonRpcError {
         .map(|(code, _)| code.trim())
         .unwrap_or("INTERNAL")
         .to_string();
-    let code = match error_code.as_str() {
-        "CONFIG_SYNC_INVALID" | "CONFIG_SYNC_LIMIT_EXCEEDED" => 1002,
-        "CONFIG_SYNC_LOCKED" => 1001,
-        "CONFIG_SYNC_CONFLICT" => 1008,
-        "CONFIG_SYNC_UNSUPPORTED" => 1002,
-        "CONFIG_SYNC_SECURITY" => 1003,
-        "CONFIG_SYNC_CRYPTO" | "CONFIG_SYNC_MAPPING_REQUIRED" => 1002,
-        "CONFIG_SYNC_REMOTE" => 1000,
-        _ => 1000,
-    };
-    rpc_err(code, message, &error_code)
+    host_error(&error_code, message)
 }
 
 fn provider_rpc_err(error: impl ToString) -> JsonRpcError {
     let message = error.to_string();
     for error_code in ["MODEL_ALIAS_TOO_LONG", "MODEL_BINDINGS_DEGRADED"] {
         if message.starts_with(&format!("{error_code}:")) {
-            return rpc_err(1002, message, error_code);
+            return host_error(error_code, message);
         }
     }
-    rpc_err(1000, message, "INTERNAL")
+    internal(message)
 }
 
 /// True for the row whose AccessKey the network center's bootstrap uses.
@@ -764,22 +752,28 @@ fn refresh_network_center_identity(
 fn project_group_rpc_err(error: impl ToString) -> JsonRpcError {
     let message = error.to_string();
     if message.starts_with(&format!("{PROJECT_MEMORY_TOO_LARGE}:")) {
-        return rpc_err(1002, message, PROJECT_MEMORY_TOO_LARGE);
+        return host_error(PROJECT_MEMORY_TOO_LARGE, message);
     }
-    rpc_err(1002, message, "INVALID_PARAMS")
+    invalid_params(message)
 }
 
 fn session_collaboration_rpc_err(error: impl ToString) -> JsonRpcError {
     let message = error.to_string();
     let code = message.split(':').next().unwrap_or("INTERNAL").trim();
-    let rpc_code = match code {
-        "INVALID_ARGUMENT" | "INVALID_PARAMS" | "LIMIT_EXCEEDED" => 1002,
-        "PERMISSION_DENIED" => 1003,
-        "NOT_FOUND" => 1007,
-        "CONFLICT" | "IDEMPOTENCY_CONFLICT" | "AGENT_BUSY" => 1008,
-        _ => return rpc_err(1000, message, "INTERNAL"),
-    };
-    rpc_err(rpc_code, message.clone(), code)
+    if !matches!(
+        code,
+        "INVALID_ARGUMENT"
+            | "INVALID_PARAMS"
+            | "LIMIT_EXCEEDED"
+            | "PERMISSION_DENIED"
+            | "NOT_FOUND"
+            | "CONFLICT"
+            | "IDEMPOTENCY_CONFLICT"
+            | "AGENT_BUSY"
+    ) {
+        return internal(message);
+    }
+    host_error(code, &message)
 }
 
 fn plugin_session_rpc_err(error: impl ToString) -> JsonRpcError {
@@ -788,14 +782,7 @@ fn plugin_session_rpc_err(error: impl ToString) -> JsonRpcError {
         .split_once(':')
         .map(|(code, _)| code.to_string())
         .unwrap_or_else(|| "INTERNAL".to_string());
-    let rpc_code = match code.as_str() {
-        "INVALID_PARAMS" | "LIMIT_EXCEEDED" => 1002,
-        "NOT_FOUND" => 1007,
-        "CONFLICT" => 1008,
-        "RATE_LIMITED" => 1006,
-        _ => 1000,
-    };
-    rpc_err(rpc_code, message, &code)
+    host_error(&code, message)
 }
 
 /// Project archives are one host-owned file operation each. Their failures name
@@ -803,15 +790,15 @@ fn plugin_session_rpc_err(error: impl ToString) -> JsonRpcError {
 fn project_archive_rpc_err(error: anyhow::Error) -> JsonRpcError {
     let message = error.to_string();
     if message.starts_with("PROJECT_ARCHIVE_INVALID") {
-        return rpc_err(1002, message, "INVALID_PARAMS");
+        return invalid_params(message);
     }
     if message.starts_with("PROJECT_ARCHIVE_CONFLICT") {
-        return rpc_err(1008, message, "CONFLICT");
+        return conflict(message);
     }
     if message.starts_with("PROJECT_ARCHIVE_LIMIT_EXCEEDED") {
-        return rpc_err(1002, message, "LIMIT_EXCEEDED");
+        return host_error("LIMIT_EXCEEDED", message);
     }
-    rpc_err(1000, message, "INTERNAL")
+    internal(message)
 }
 
 /// One archive operation may copy an arbitrarily large folder. The Host owns
@@ -842,21 +829,13 @@ fn thinking_level_param(params: &Value) -> Result<Option<String>, JsonRpcError> 
         return Ok(None);
     }
     let Some(level) = value.as_str() else {
-        return Err(rpc_err(
-            1002,
-            "thinkingLevel must be a string",
-            "INVALID_PARAMS",
-        ));
+        return Err(invalid_params("thinkingLevel must be a string"));
     };
     if !sessions::is_valid_thinking_level(level) {
-        return Err(rpc_err(
-            1002,
-            format!(
-                "thinkingLevel must be one of {}",
-                sessions::THINKING_LEVELS.join(", ")
-            ),
-            "INVALID_PARAMS",
-        ));
+        return Err(invalid_params(format!(
+            "thinkingLevel must be one of {}",
+            sessions::THINKING_LEVELS.join(", ")
+        )));
     }
     Ok(Some(level.to_string()))
 }
@@ -872,17 +851,13 @@ fn permission_parent_param(params: &Value) -> Result<Option<String>, JsonRpcErro
         return Ok(None);
     }
     let Some(parent_id) = value.as_str() else {
-        return Err(rpc_err(
-            1002,
+        return Err(invalid_params(
             "inheritPermissionFromSessionId must be a string",
-            "INVALID_PARAMS",
         ));
     };
     if parent_id.trim().is_empty() {
-        return Err(rpc_err(
-            1002,
+        return Err(invalid_params(
             "inheritPermissionFromSessionId must not be empty",
-            "INVALID_PARAMS",
         ));
     }
     Ok(Some(parent_id.to_string()))
@@ -1111,30 +1086,22 @@ fn validate_settings_value(value: &Value) -> Result<(), JsonRpcError> {
     };
     if let Some(policy) = object.get("networkPolicy").filter(|v| !v.is_null()) {
         let Some(policy) = policy.as_object() else {
-            return Err(rpc_err(
-                1002,
-                "networkPolicy must be an object",
-                "INVALID_PARAMS",
-            ));
+            return Err(invalid_params("networkPolicy must be an object"));
         };
         if policy
             .get("mode")
             .is_some_and(|mode| !matches!(mode.as_str(), Some("relaxed") | Some("strict")))
         {
-            return Err(rpc_err(
-                1002,
+            return Err(invalid_params(
                 "networkPolicy.mode must be relaxed or strict",
-                "INVALID_PARAMS",
             ));
         }
         if policy
             .get("insecureNoticeAcknowledged")
             .is_some_and(|flag| !flag.is_boolean())
         {
-            return Err(rpc_err(
-                1002,
+            return Err(invalid_params(
                 "insecureNoticeAcknowledged must be a boolean",
-                "INVALID_PARAMS",
             ));
         }
     }
@@ -1149,11 +1116,7 @@ fn validate_settings_value(value: &Value) -> Result<(), JsonRpcError> {
                 .and_then(Value::as_str)
                 .is_some_and(|s| !s.trim().is_empty() && s.len() <= max)
             {
-                return Err(rpc_err(
-                    1002,
-                    "invalid session create model binding",
-                    "INVALID_PARAMS",
-                ));
+                return Err(invalid_params("invalid session create model binding"));
             }
         }
         thinking_level_param(binding)?;
@@ -1172,19 +1135,13 @@ fn validate_settings_value(value: &Value) -> Result<(), JsonRpcError> {
                         .and_then(Value::as_str)
                         .is_some_and(|s| !s.trim().is_empty() && s.len() <= max)
                     {
-                        return Err(rpc_err(
-                            1002,
-                            "invalid compaction model binding",
-                            "INVALID_PARAMS",
-                        ));
+                        return Err(invalid_params("invalid compaction model binding"));
                     }
                 }
             }
             _ => {
-                return Err(rpc_err(
-                    1002,
+                return Err(invalid_params(
                     "compactionModel.mode must be follow_current, previous_on_switch, or specific",
-                    "INVALID_PARAMS",
                 ))
             }
         }
@@ -1196,27 +1153,17 @@ fn validate_settings_value(value: &Value) -> Result<(), JsonRpcError> {
                 .and_then(Value::as_str)
                 .is_some_and(|s| !s.trim().is_empty() && s.len() <= max)
             {
-                return Err(rpc_err(
-                    1002,
-                    "invalid image generation binding",
-                    "INVALID_PARAMS",
-                ));
+                return Err(invalid_params("invalid image generation binding"));
             }
         }
     }
     if let Some(candidates) = object.get("imageGenerationModels").filter(|v| !v.is_null()) {
         let Some(candidates) = candidates.as_array() else {
-            return Err(rpc_err(
-                1002,
-                "imageGenerationModels must be an array",
-                "INVALID_PARAMS",
-            ));
+            return Err(invalid_params("imageGenerationModels must be an array"));
         };
         if candidates.len() > 128 {
-            return Err(rpc_err(
-                1002,
+            return Err(invalid_params(
                 "imageGenerationModels contains too many models",
-                "INVALID_PARAMS",
             ));
         }
         for binding in candidates {
@@ -1226,11 +1173,7 @@ fn validate_settings_value(value: &Value) -> Result<(), JsonRpcError> {
                     .and_then(Value::as_str)
                     .is_some_and(|s| !s.trim().is_empty() && s.len() <= max)
                 {
-                    return Err(rpc_err(
-                        1002,
-                        "invalid image generation candidate",
-                        "INVALID_PARAMS",
-                    ));
+                    return Err(invalid_params("invalid image generation candidate"));
                 }
             }
         }
@@ -1239,31 +1182,25 @@ fn validate_settings_value(value: &Value) -> Result<(), JsonRpcError> {
         if let Some(message) =
             prompt_enhancement_template_error("promptEnhancementUserTemplate", template_value)
         {
-            return Err(rpc_err(1002, message, "INVALID_PARAMS"));
+            return Err(invalid_params(message));
         }
     }
     if let Some(preference) = object.get("updatePreference") {
         if !matches!(preference.as_str(), Some("automatic") | Some("manual")) {
-            return Err(rpc_err(
-                1002,
+            return Err(invalid_params(
                 "updatePreference must be automatic or manual",
-                "INVALID_PARAMS",
             ));
         }
     }
     if let Some(version) = object.get("lastNotifiedUpdateVersion") {
         let Some(version) = version.as_str() else {
-            return Err(rpc_err(
-                1002,
+            return Err(invalid_params(
                 "lastNotifiedUpdateVersion must be a non-empty string",
-                "INVALID_PARAMS",
             ));
         };
         if version.trim().is_empty() || version.len() > 128 {
-            return Err(rpc_err(
-                1002,
+            return Err(invalid_params(
                 "lastNotifiedUpdateVersion must contain 1 to 128 characters",
-                "INVALID_PARAMS",
             ));
         }
     }
@@ -1272,82 +1209,60 @@ fn validate_settings_value(value: &Value) -> Result<(), JsonRpcError> {
             serde_json::Value::Null => {}
             serde_json::Value::String(version) => {
                 if version.trim().is_empty() || version.len() > 128 {
-                    return Err(rpc_err(
-                        1002,
+                    return Err(invalid_params(
                         "updateDismissedVersion must contain 1 to 128 characters",
-                        "INVALID_PARAMS",
                     ));
                 }
             }
             _ => {
-                return Err(rpc_err(
-                    1002,
+                return Err(invalid_params(
                     "updateDismissedVersion must be a string or null",
-                    "INVALID_PARAMS",
                 ));
             }
         }
     }
     if let Some(infinite_retry) = object.get("infiniteProviderRetry") {
         if !infinite_retry.is_boolean() {
-            return Err(rpc_err(
-                1002,
-                "infiniteProviderRetry must be a boolean",
-                "INVALID_PARAMS",
-            ));
+            return Err(invalid_params("infiniteProviderRetry must be a boolean"));
         }
     }
     if let Some(keep_awake) = object.get("keepAwakeWhileRunning") {
         if !keep_awake.is_boolean() {
-            return Err(rpc_err(
-                1002,
-                "keepAwakeWhileRunning must be a boolean",
-                "INVALID_PARAMS",
-            ));
+            return Err(invalid_params("keepAwakeWhileRunning must be a boolean"));
         }
     }
     if let Some(threshold_value) = object.get("largePasteThreshold") {
         let Some(threshold) = threshold_value.as_i64() else {
-            return Err(rpc_err(
-                1002,
-                "largePasteThreshold must be an integer",
-                "INVALID_PARAMS",
-            ));
+            return Err(invalid_params("largePasteThreshold must be an integer"));
         };
         if !(MIN_LARGE_PASTE_THRESHOLD..=MAX_LARGE_PASTE_THRESHOLD).contains(&threshold) {
-            return Err(rpc_err(
-                1002,
-                format!(
+            return Err(invalid_params(format!(
                     "largePasteThreshold must be between {MIN_LARGE_PASTE_THRESHOLD} and {MAX_LARGE_PASTE_THRESHOLD}"
-                ),
-                "INVALID_PARAMS",
-            ));
+                )));
         }
     }
     if let Err(message) = crate::network_proxy::validate_network_proxy(value) {
-        return Err(rpc_err(1002, message, "INVALID_PARAMS"));
+        return Err(invalid_params(message));
     }
     if let Err(message) = crate::browser_proxy_routing::validate_browser_proxy_routing(value) {
-        return Err(rpc_err(1002, message, "INVALID_PARAMS"));
+        return Err(invalid_params(message));
     }
     if let Err(message) = crate::easytier_net::validate_easytier_settings(value) {
-        return Err(rpc_err(1002, message, "INVALID_PARAMS"));
+        return Err(invalid_params(message));
     }
     let Some(shell_value) = object.get("defaultCommandShell") else {
         return Ok(());
     };
     let Some(shell_id) = shell_value.as_str() else {
-        return Err(rpc_err(
-            1002,
-            "defaultCommandShell must be a supported command shell ID",
+        return Err(host_error(
             "COMMAND_SHELL_INVALID",
+            "defaultCommandShell must be a supported command shell ID",
         ));
     };
     if !tools::shell::is_known_shell_id(shell_id) {
-        return Err(rpc_err(
-            1002,
-            format!("unknown command shell ID '{shell_id}'"),
+        return Err(host_error(
             "COMMAND_SHELL_INVALID",
+            format!("unknown command shell ID '{shell_id}'"),
         ));
     }
     let catalog = tools::shell::catalog(None);
@@ -1356,18 +1271,16 @@ fn validate_settings_value(value: &Value) -> Result<(), JsonRpcError> {
         .iter()
         .any(|choice| choice.id == shell_id && choice.available)
     {
-        return Err(rpc_err(
-            1002,
-            format!("command shell ID '{shell_id}' is unavailable on this platform"),
+        return Err(host_error(
             "COMMAND_SHELL_INVALID",
+            format!("command shell ID '{shell_id}' is unavailable on this platform"),
         ));
     }
     Ok(())
 }
 
 fn gate_default_command_shell_setting(state: &AppState) -> Result<(), JsonRpcError> {
-    plans::expire_pending_approvals(&state.db)
-        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+    plans::expire_pending_approvals(&state.db).map_err(|e| internal(e.to_string()))?;
     let blocked: bool = state
         .db
         .conn()
@@ -1383,12 +1296,11 @@ fn gate_default_command_shell_setting(state: &AppState) -> Result<(), JsonRpcErr
             [],
             |row| row.get(0),
         )
-        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+        .map_err(|e| internal(e.to_string()))?;
     if blocked {
-        return Err(rpc_err(
-            1008,
-            "defaultCommandShell can only change while all sessions are idle",
+        return Err(host_error(
             "PLAN_CONFIGURATION_BLOCKED",
+            "defaultCommandShell can only change while all sessions are idle",
         ));
     }
     Ok(())
@@ -1398,7 +1310,7 @@ fn command_shell_catalog(state: &AppState) -> Result<tools::shell::ShellCatalog,
     let settings = state
         .db
         .get_setting("app")
-        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+        .map_err(|e| internal(e.to_string()))?
         .unwrap_or_else(|| json!({}));
     let configured_id = settings.get("defaultCommandShell").and_then(Value::as_str);
     Ok(tools::shell::catalog(configured_id))
@@ -1472,7 +1384,7 @@ fn plan_rpc_err(error: impl ToString) -> JsonRpcError {
         .filter(|code| code.starts_with("PLAN_"))
         .unwrap_or("PLAN_INTERNAL")
         .to_string();
-    rpc_err(1015, message, &error_code)
+    host_error(&error_code, message)
 }
 
 fn resolve_persisted_project_workspace(
@@ -1485,13 +1397,12 @@ fn resolve_persisted_project_workspace(
                 if state
                     .db
                     .remote_workspace_for_path(path)
-                    .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?
+                    .map_err(|e| invalid_params(e.to_string()))?
                     .is_some()
                 {
                     let scratch = scratch::session_dir(&state.data_dir, session_id)
-                        .ok_or_else(|| rpc_err(1002, "invalid session id", "INVALID_PARAMS"))?;
-                    std::fs::create_dir_all(&scratch)
-                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                        .ok_or_else(|| invalid_params("invalid session id"))?;
+                    std::fs::create_dir_all(&scratch).map_err(|e| internal(e.to_string()))?;
                     return Ok(Some(scratch.to_string_lossy().into_owned()));
                 }
             }
@@ -1499,8 +1410,8 @@ fn resolve_persisted_project_workspace(
         }
         // A tool request must name a persisted session: an unknown id never
         // inherits the mutable global workspace.
-        Ok(None) => Err(rpc_err(1007, "session not found", "SESSION_NOT_FOUND")),
-        Err(error) => Err(rpc_err(1000, error.to_string(), "INTERNAL")),
+        Ok(None) => Err(session_not_found("session not found")),
+        Err(error) => Err(internal(error.to_string())),
     }
 }
 
@@ -1521,15 +1432,14 @@ fn resolve_tool_workspace(
                 return Ok(Some(project_path));
             }
             let scratch = scratch::session_dir(&state.data_dir, session_id)
-                .ok_or_else(|| rpc_err(1000, "temporary session has an invalid id", "INTERNAL"))?;
-            std::fs::create_dir_all(&scratch)
-                .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?;
+                .ok_or_else(|| internal("temporary session has an invalid id"))?;
+            std::fs::create_dir_all(&scratch).map_err(|error| internal(error.to_string()))?;
             Ok(Some(scratch.to_string_lossy().into_owned()))
         }
         // A tool request must name a persisted session: an unknown id never
         // inherits the mutable global workspace.
-        Ok(None) => Err(rpc_err(1007, "session not found", "SESSION_NOT_FOUND")),
-        Err(error) => Err(rpc_err(1000, error.to_string(), "INTERNAL")),
+        Ok(None) => Err(session_not_found("session not found")),
+        Err(error) => Err(internal(error.to_string())),
     }
 }
 
@@ -1552,8 +1462,8 @@ fn resolve_tool_workspace_for_call(
         let remote = state
             .db
             .remote_workspace_for_path(primary_path)
-            .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?
-            .ok_or_else(|| rpc_err(1002, "remote workspace binding missing", "INVALID_PARAMS"))?;
+            .map_err(|e| invalid_params(e.to_string()))?
+            .ok_or_else(|| invalid_params("remote workspace binding missing"))?;
         return Ok(Some(remote.path));
     }
     let Some(raw_path) = args.get("path").and_then(Value::as_str) else {
@@ -1565,7 +1475,7 @@ fn resolve_tool_workspace_for_call(
     let group = state
         .db
         .project_group_for_path(primary_path)
-        .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?;
+        .map_err(|error| internal(error.to_string()))?;
     // Resolve the spelling before containment. macOS can expose the same
     // directory as `/var` and `/private/var`, while the database stores the
     // canonical spelling. Non-existent leaves are still supported by the
@@ -1618,7 +1528,7 @@ fn resolve_plan_workspace(state: &AppState, session_id: &str) -> Result<PathBuf,
     match sessions::session_summary(&state.db, session_id) {
         Ok(Some(_)) => {}
         Ok(None) => return Err(plan_rpc_err("PLAN_SESSION_NOT_FOUND")),
-        Err(error) => return Err(rpc_err(1000, error.to_string(), "INTERNAL")),
+        Err(error) => return Err(internal(error.to_string())),
     }
     resolve_persisted_project_workspace(state, session_id)?
         .map(PathBuf::from)
@@ -1632,7 +1542,7 @@ fn resolve_plan_workspace_if_available(
     match sessions::session_summary(&state.db, session_id) {
         Ok(Some(_)) => {}
         Ok(None) => return Err(plan_rpc_err("PLAN_SESSION_NOT_FOUND")),
-        Err(error) => return Err(rpc_err(1000, error.to_string(), "INTERNAL")),
+        Err(error) => return Err(internal(error.to_string())),
     }
     Ok(resolve_persisted_project_workspace(state, session_id)?.map(PathBuf::from))
 }
@@ -1833,30 +1743,30 @@ async fn execute_plugin_tool(
 fn plugin_err(err: impl ToString) -> JsonRpcError {
     let msg = err.to_string();
     if msg.contains("PLUGIN_INVALID") {
-        rpc_err(1009, msg, "PLUGIN_INVALID")
+        host_error("PLUGIN_INVALID", msg)
     } else if msg.contains("PLUGIN_LOAD_FAILED") {
-        rpc_err(1010, msg, "PLUGIN_LOAD_FAILED")
+        host_error("PLUGIN_LOAD_FAILED", msg)
     } else if msg.contains("PLUGIN_INTEGRITY") {
-        rpc_err(1012, msg, "PLUGIN_INTEGRITY")
+        host_error("PLUGIN_INTEGRITY", msg)
     } else if msg.contains("PLUGIN_PERMISSION_DENIED") {
-        rpc_err(1013, msg, "PLUGIN_PERMISSION_DENIED")
+        host_error("PLUGIN_PERMISSION_DENIED", msg)
     } else if msg.contains("PLUGIN_NOT_FOUND") {
-        rpc_err(1003, msg, "NOT_FOUND")
+        not_found(msg)
     } else if msg.contains("PLUGIN_CANCELLED") {
         // The user's own action rather than a failure: the surface closes the
         // dialog quietly instead of reporting an error.
-        rpc_err(1019, msg, "PLUGIN_CANCELLED")
+        host_error("PLUGIN_CANCELLED", msg)
     } else if msg.contains("PLUGIN_NETWORK") {
-        rpc_err(1014, msg, "PLUGIN_NETWORK")
+        host_error("PLUGIN_NETWORK", msg)
     } else {
-        rpc_err(1000, msg, "INTERNAL")
+        internal(msg)
     }
 }
 
 /// Capability query failures have their own code so callers can distinguish
 /// a missing project context from a malformed MCP or skill document.
-fn capability_err(message: impl Into<String>) -> JsonRpcError {
-    rpc_err(1018, message, "CAPABILITY_INVALID")
+fn capability_err(message: impl ToString) -> JsonRpcError {
+    host_error("CAPABILITY_INVALID", message)
 }
 
 /// Validation failures from the user-owned MCP registry are the user's typo,
@@ -1866,9 +1776,9 @@ fn scope_err(err: impl ToString) -> JsonRpcError {
     if msg.contains("CAPABILITY_INVALID") {
         capability_err(msg)
     } else if msg.contains("MCP_INVALID") {
-        rpc_err(1015, msg, "MCP_INVALID")
+        host_error("MCP_INVALID", msg)
     } else {
-        rpc_err(1000, msg, "INTERNAL")
+        internal(msg)
     }
 }
 
@@ -1877,9 +1787,9 @@ fn skill_err(err: impl ToString) -> JsonRpcError {
     if msg.contains("CAPABILITY_INVALID") {
         capability_err(msg)
     } else if msg.contains("SKILL_INVALID") {
-        rpc_err(1016, msg, "SKILL_INVALID")
+        host_error("SKILL_INVALID", msg)
     } else {
-        rpc_err(1000, msg, "INTERNAL")
+        internal(msg)
     }
 }
 
@@ -1890,15 +1800,15 @@ fn parse_skill_input(params: &Value) -> Result<crate::user_skills::UserSkillInpu
         .get("skill")
         .cloned()
         .unwrap_or_else(|| params.clone());
-    serde_json::from_value(raw).map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))
+    serde_json::from_value(raw).map_err(|e| invalid_params(e.to_string()))
 }
 
 fn subagent_err(err: impl ToString) -> JsonRpcError {
     let msg = err.to_string();
     if msg.contains("SUBAGENT_INVALID") {
-        rpc_err(1017, msg, "SUBAGENT_INVALID")
+        host_error("SUBAGENT_INVALID", msg)
     } else {
-        rpc_err(1000, msg, "INTERNAL")
+        internal(msg)
     }
 }
 
@@ -1911,7 +1821,7 @@ fn parse_subagent_input(
         .get("subagent")
         .cloned()
         .unwrap_or_else(|| params.clone());
-    serde_json::from_value(raw).map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))
+    serde_json::from_value(raw).map_err(|e| invalid_params(e.to_string()))
 }
 
 fn require_id(params: &Value) -> Result<String, JsonRpcError> {
@@ -1919,7 +1829,7 @@ fn require_id(params: &Value) -> Result<String, JsonRpcError> {
         .get("id")
         .and_then(|v| v.as_str())
         .map(str::to_string)
-        .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))
+        .ok_or_else(|| invalid_params("id required"))
 }
 
 /// Read an `ActivationScope` from request params, accepting either a nested
@@ -1932,7 +1842,7 @@ fn parse_scope(params: &Value) -> Result<crate::activation::ActivationScope, Jso
             "projects": params.get("projects").cloned().unwrap_or(json!([])),
         }),
     };
-    serde_json::from_value(raw).map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))
+    serde_json::from_value(raw).map_err(|e| invalid_params(e.to_string()))
 }
 
 fn parse_capability_query(
@@ -1966,16 +1876,14 @@ fn parse_capability_target(
 ) -> Result<crate::agent_capabilities::CapabilityTarget, JsonRpcError> {
     let source = params
         .get(key)
-        .ok_or_else(|| rpc_err(1002, format!("{key} required"), "INVALID_PARAMS"))?;
+        .ok_or_else(|| invalid_params(format!("{key} required")))?;
     let level = match source.get("level") {
         Some(Value::String(level)) => CapabilityLevel::parse(Some(level))
             .map_err(|error| capability_err(error.to_string()))?,
         _ => {
-            return Err(rpc_err(
-                1002,
-                format!("{key}.level must be 'global' or 'project'"),
-                "INVALID_PARAMS",
-            ))
+            return Err(invalid_params(format!(
+                "{key}.level must be 'global' or 'project'"
+            )))
         }
     };
     let project_path = source
@@ -1996,10 +1904,10 @@ async fn handle_request(
     if method != "app.handshake" {
         let st = state.lock().await;
         if !st.handshook {
-            return Err(rpc_err(1001, "handshake required", "UNAUTHORIZED"));
+            return Err(unauthorized("handshake required"));
         }
         if st.shutting_down {
-            return Err(rpc_err(1001, "host is shutting down", "HOST_SHUTTING_DOWN"));
+            return Err(host_error("HOST_SHUTTING_DOWN", "host is shutting down"));
         }
     }
 
@@ -2083,10 +1991,9 @@ async fn handle_request(
                 .and_then(|v| v.as_u64())
                 .unwrap_or(0) as u32;
             if client_version != PROTOCOL_VERSION {
-                return Err(rpc_err(
-                    1011,
-                    format!("protocol mismatch: client={client_version} host={PROTOCOL_VERSION}"),
+                return Err(host_error(
                     "PROTOCOL_MISMATCH",
+                    format!("protocol mismatch: client={client_version} host={PROTOCOL_VERSION}"),
                 ));
             }
             let mut st = state.lock().await;
@@ -2161,10 +2068,7 @@ async fn handle_request(
         }
         "projects.list" => {
             let st = state.lock().await;
-            let projects = st
-                .db
-                .list_projects()
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            let projects = st.db.list_projects().map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "projects": projects }))
         }
         "project.groups.list" => {
@@ -2172,33 +2076,33 @@ async fn handle_request(
             let groups = st
                 .db
                 .list_project_groups()
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "groups": groups }))
         }
         "project.group.createRemote" => {
             let name = params
                 .get("name")
                 .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "name required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("name required"))?;
             let remote: crate::db::RemoteWorkspace =
                 serde_json::from_value(params.get("remote").cloned().unwrap_or(Value::Null))
-                    .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+                    .map_err(|e| invalid_params(e.to_string()))?;
             let st = state.lock().await;
             let group = st
                 .db
                 .create_remote_project_group(name, remote)
-                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+                .map_err(|e| invalid_params(e.to_string()))?;
             Ok(json!({ "group": group }))
         }
         "project.group.create" => {
             let name = params
                 .get("name")
                 .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "name required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("name required"))?;
             let folders = params
                 .get("folders")
                 .and_then(Value::as_array)
-                .ok_or_else(|| rpc_err(1002, "folders required", "INVALID_PARAMS"))?
+                .ok_or_else(|| invalid_params("folders required"))?
                 .iter()
                 .filter_map(Value::as_str)
                 .map(str::to_string)
@@ -2214,15 +2118,15 @@ async fn handle_request(
             let group_id = params
                 .get("groupId")
                 .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "groupId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("groupId required"))?;
             let name = params
                 .get("name")
                 .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "name required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("name required"))?;
             let folders = params
                 .get("folders")
                 .and_then(Value::as_array)
-                .ok_or_else(|| rpc_err(1002, "folders required", "INVALID_PARAMS"))?
+                .ok_or_else(|| invalid_params("folders required"))?
                 .iter()
                 .filter_map(Value::as_str)
                 .map(str::to_string)
@@ -2239,100 +2143,100 @@ async fn handle_request(
             let id = params
                 .get("groupId")
                 .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "groupId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("groupId required"))?;
             let name = params
                 .get("name")
                 .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "name required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("name required"))?;
             let st = state.lock().await;
             let group = st
                 .db
                 .rename_project_group(id, name)
-                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+                .map_err(|e| invalid_params(e.to_string()))?;
             Ok(json!({ "group": group }))
         }
         "project.group.memory.get" => {
             let id = params
                 .get("groupId")
                 .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "groupId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("groupId required"))?;
             let st = state.lock().await;
             let memory = st
                 .db
                 .get_project_group_memory(id)
-                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+                .map_err(|e| invalid_params(e.to_string()))?;
             Ok(json!({ "memory": memory }))
         }
         "project.group.memory.set" => {
             let id = params
                 .get("groupId")
                 .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "groupId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("groupId required"))?;
             let entries = params
                 .get("entries")
-                .ok_or_else(|| rpc_err(1002, "entries required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("entries required"))?;
             let st = state.lock().await;
             let memory = st
                 .db
                 .set_project_group_memory(id, entries)
-                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+                .map_err(|e| invalid_params(e.to_string()))?;
             Ok(json!({ "memory": memory }))
         }
         "project.group.instructions.get" => {
             let id = params
                 .get("groupId")
                 .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "groupId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("groupId required"))?;
             let st = state.lock().await;
             let content = st
                 .db
                 .get_project_group_instructions(id)
-                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+                .map_err(|e| invalid_params(e.to_string()))?;
             Ok(json!({ "content": content }))
         }
         "project.group.instructions.set" => {
             let id = params
                 .get("groupId")
                 .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "groupId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("groupId required"))?;
             let content = params
                 .get("content")
                 .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "content required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("content required"))?;
             let st = state.lock().await;
             let content = st
                 .db
                 .set_project_group_instructions(id, content)
-                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+                .map_err(|e| invalid_params(e.to_string()))?;
             Ok(json!({ "content": content }))
         }
         "project.group.context" => {
             let path = params
                 .get("path")
                 .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "path required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("path required"))?;
             let st = state.lock().await;
             let context = st
                 .db
                 .project_group_context_for_path(path)
-                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+                .map_err(|e| invalid_params(e.to_string()))?;
             Ok(json!({ "context": context }))
         }
         "projects.create" => {
             let path = params
                 .get("path")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "path required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("path required"))?;
             let st = state.lock().await;
             let id = st
                 .db
                 .ensure_project(path, false)
-                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+                .map_err(|e| invalid_params(e.to_string()))?;
             let project = st
                 .db
                 .get_project(id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-                .ok_or_else(|| rpc_err(1000, "project disappeared after creation", "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?
+                .ok_or_else(|| internal("project disappeared after creation"))?;
             Ok(json!({ "project": project }))
         }
 
@@ -2353,7 +2257,7 @@ async fn handle_request(
                 crate::project_archive::export_write(&plan, &progress)
             })
             .await
-            .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?
+            .map_err(|error| internal(error.to_string()))?
             .map_err(project_archive_rpc_err)?;
             Ok(result)
         }
@@ -2369,7 +2273,7 @@ async fn handle_request(
                 Ok::<_, anyhow::Error>(staged)
             })
             .await
-            .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?
+            .map_err(|error| internal(error.to_string()))?
             .map_err(project_archive_rpc_err)?;
             let mut st = state.lock().await;
             let progress = archive_progress(&tx);
@@ -2381,34 +2285,30 @@ async fn handle_request(
             let path = params
                 .get("path")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "path required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("path required"))?;
             let st = state.lock().await;
             let path = st
                 .db
                 .stored_project_path(path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-                .ok_or_else(|| rpc_err(1002, "path required", "INVALID_PARAMS"))?;
+                .map_err(|e| internal(e.to_string()))?
+                .ok_or_else(|| invalid_params("path required"))?;
             if crate::scheduled::project::has_running_tasks(&st.db, &path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+                .map_err(|e| internal(e.to_string()))?
             {
-                return Err(rpc_err(
-                    1008,
-                    "project has running scheduled tasks",
-                    "CONFLICT",
-                ));
+                return Err(conflict("project has running scheduled tasks"));
             }
             let session_ids = st
                 .db
                 .project_session_ids(&path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             // A running turn still owns its session's tools and working
             // directory and is still writing to that session's transcript, so
             // the bulk delete waits until every attached session is idle.
             for id in &session_ids {
                 if sessions::session_has_running_turn(&st.db, id)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+                    .map_err(|e| internal(e.to_string()))?
                 {
-                    return Err(rpc_err(1008, "project has running sessions", "CONFLICT"));
+                    return Err(conflict("project has running sessions"));
                 }
             }
             // Check for a running session before changing group membership.
@@ -2422,92 +2322,89 @@ async fn handle_request(
             if let Some(group) = st
                 .db
                 .stored_project_group_for_path(&path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+                .map_err(|e| internal(e.to_string()))?
             {
                 if group.roots.len() > 1 {
                     st.db
                         .remove_project_from_group(&group.id, &path)
-                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                        .map_err(|e| internal(e.to_string()))?;
                 } else {
                     st.db
                         .delete_project_group_record(&group.id)
-                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                        .map_err(|e| internal(e.to_string()))?;
                 }
             }
-            crate::scheduled::project::pause(&st.db, &path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            crate::scheduled::project::pause(&st.db, &path).map_err(|e| internal(e.to_string()))?;
             let mut sessions_removed = 0;
             for id in &session_ids {
-                if sessions::delete_session(&st.db, id)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-                {
+                if sessions::delete_session(&st.db, id).map_err(|e| internal(e.to_string()))? {
                     drop_session_side_data(&st, id);
                     sessions_removed += 1;
                 }
             }
             st.db
                 .delete_project_memory(&path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             // Learned memory of this project goes with it. A stored group's
             // learned memory is keyed by the group id and stays with the group.
             st.db
                 .delete_project_learned_memory(&path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             let removed = st
                 .db
                 .delete_project(&path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "removed": removed, "sessionsRemoved": sessions_removed }))
         }
         "project.memory.get" => {
             let path = params
                 .get("path")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "path required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("path required"))?;
             let st = state.lock().await;
             let memory = st
                 .db
                 .get_project_memory(path)
-                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+                .map_err(|e| invalid_params(e.to_string()))?;
             Ok(json!({ "memory": memory }))
         }
         "project.memory.set" => {
             let path = params
                 .get("path")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "path required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("path required"))?;
             let st = state.lock().await;
             if let Some(entries) = params.get("entries") {
                 let memory = st
                     .db
                     .set_project_memory_entries(path, entries)
-                    .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+                    .map_err(|e| invalid_params(e.to_string()))?;
                 return Ok(json!({ "memory": memory }));
             }
             let content = params
                 .get("content")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "content required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("content required"))?;
             let memory = st
                 .db
                 .set_project_memory(path, content)
-                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+                .map_err(|e| invalid_params(e.to_string()))?;
             Ok(json!({ "memory": memory }))
         }
         "workspace.set" => {
             let path = params
                 .get("path")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "path required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("path required"))?;
             let mut st = state.lock().await;
             st.hashline.drop_all();
             let ws = if path.starts_with(crate::db::REMOTE_PROJECT_PREFIX) {
                 let group = st
                     .db
                     .project_group_for_path(path)
-                    .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?
+                    .map_err(|e| invalid_params(e.to_string()))?
                     .filter(|group| group.remote.is_some())
-                    .ok_or_else(|| rpc_err(1007, "remote project not found", "NOT_FOUND"))?;
+                    .ok_or_else(|| not_found("remote project not found"))?;
                 st.workspace.set_remote(&group)
             } else {
                 st.workspace.set(PathBuf::from(path))
@@ -2515,10 +2412,10 @@ async fn handle_request(
             let pid = st
                 .db
                 .ensure_project(&ws.path, true)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             st.db
                 .kv_set("app", "currentProjectId", &json!(pid))
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "workspace": ws }))
         }
         "workspace.clear" => {
@@ -2527,24 +2424,23 @@ async fn handle_request(
             st.workspace.clear();
             st.db
                 .kv_delete("app", "currentProjectId")
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "ok": true }))
         }
         "review.rollback" => {
             let session_id = params
                 .get("sessionId")
                 .and_then(|value| value.as_str())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("sessionId required"))?;
             let snapshot_id = params
                 .get("snapshotId")
                 .and_then(|value| value.as_str())
-                .ok_or_else(|| rpc_err(1002, "snapshotId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("snapshotId required"))?;
             let st = state.lock().await;
             if remote_tools::session_remote_workspace(&st, session_id)?.is_some() {
-                return Err(rpc_err(
-                    1002,
-                    "remote workspace rollback is unavailable",
+                return Err(host_error(
                     "CAPABILITY_UNAVAILABLE",
+                    "remote workspace rollback is unavailable",
                 ));
             }
             let workspace_root = resolve_tool_workspace(&st, session_id)?;
@@ -2554,7 +2450,7 @@ async fn handle_request(
                 snapshot_id,
                 workspace_root.as_deref().map(std::path::Path::new),
             )
-            .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?;
+            .map_err(|error| internal(error.to_string()))?;
             if matches!(outcome.status, "rolledBack" | "alreadyRolledBack") {
                 if let Some(root) = workspace_root.as_deref() {
                     let resolved = std::path::Path::new(root).join(&outcome.path);
@@ -2570,10 +2466,9 @@ async fn handle_request(
                     snapshot_id,
                     "rolledBack",
                 )
-                .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?;
+                .map_err(|error| internal(error.to_string()))?;
             }
-            Ok(serde_json::to_value(outcome)
-                .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?)
+            Ok(serde_json::to_value(outcome).map_err(|error| internal(error.to_string()))?)
         }
 
         "settings.get" => {
@@ -2581,7 +2476,7 @@ async fn handle_request(
             let stored = st
                 .db
                 .get_setting("app")
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             let mut settings = normalize_settings_value(stored.unwrap_or_else(|| {
                 json!({
                     "defaultMode": "agent",
@@ -2602,11 +2497,11 @@ async fn handle_request(
             // synced bundle — is dropped here and the store is corrected, so
             // the shell never presents a default the runtime must reject.
             if prune_unresolvable_image_bindings(&st.db, &mut settings)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+                .map_err(|e| internal(e.to_string()))?
             {
                 st.db
                     .set_setting("app", &settings)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                    .map_err(|e| internal(e.to_string()))?;
             }
             Ok(settings)
         }
@@ -2616,7 +2511,7 @@ async fn handle_request(
             let stored = st
                 .db
                 .get_setting("app")
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             let incoming_shell = params.get("defaultCommandShell").and_then(Value::as_str);
             let current_effective_shell = effective_command_shell_id(stored.as_ref());
             if incoming_shell.is_some_and(|shell| current_effective_shell.as_deref() != Some(shell))
@@ -2627,10 +2522,10 @@ async fn handle_request(
             let incoming_has_easytier = params.get("easytier").is_some();
             let mut settings = normalize_settings_value(merge_settings_value(stored, params));
             prune_unresolvable_image_bindings(&st.db, &mut settings)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             st.db
                 .set_setting("app", &settings)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             // Keep the marketplace channel in memory aligned with settings.
             // Legacy source values are ignored, so this remains the official
             // channel; the renderer owns remote refresh timing.
@@ -2667,41 +2562,41 @@ async fn handle_request(
         "commandShells.list" => {
             let st = state.lock().await;
             let catalog = command_shell_catalog(&st)?;
-            serde_json::to_value(catalog).map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))
+            serde_json::to_value(catalog).map_err(|e| internal(e.to_string()))
         }
 
         "secrets.set" => {
             let secret_ref = params
                 .get("secretRef")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "secretRef required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("secretRef required"))?;
             let value = params
                 .get("value")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "value required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("value required"))?;
             let st = state.lock().await;
             let backend = st
                 .secrets
                 .set(secret_ref, value)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "ok": true, "backend": backend }))
         }
         "secrets.delete" => {
             let secret_ref = params
                 .get("secretRef")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "secretRef required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("secretRef required"))?;
             let st = state.lock().await;
             st.secrets
                 .delete(secret_ref)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "ok": true }))
         }
         "secrets.has" => {
             let secret_ref = params
                 .get("secretRef")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "secretRef required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("secretRef required"))?;
             let st = state.lock().await;
             Ok(json!({ "has": st.secrets.has(secret_ref) }))
         }
@@ -2709,12 +2604,12 @@ async fn handle_request(
             let secret_ref = params
                 .get("secretRef")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "secretRef required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("secretRef required"))?;
             let st = state.lock().await;
             let value = st
                 .secrets
                 .get(secret_ref)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "value": value }))
         }
 
@@ -2725,27 +2620,23 @@ async fn handle_request(
                 .unwrap_or(true);
             let st = state.lock().await;
             let list = providers::list_providers(&st.db, &st.secrets, include_disabled)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "providers": list }))
         }
         "providers.reorder" => {
-            let input: providers::ProviderReorderInput = serde_json::from_value(params)
-                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+            let input: providers::ProviderReorderInput =
+                serde_json::from_value(params).map_err(|e| invalid_params(e.to_string()))?;
             let st = state.lock().await;
             let moved = providers::reorder_providers(&st.db, &st.secrets, input)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             if !moved {
-                return Err(rpc_err(
-                    1002,
-                    "provider or reorder target not found",
-                    "INVALID_PARAMS",
-                ));
+                return Err(invalid_params("provider or reorder target not found"));
             }
             Ok(json!({ "ok": true }))
         }
         "providers.create" => {
-            let input: ProviderCreateInput = serde_json::from_value(params)
-                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+            let input: ProviderCreateInput =
+                serde_json::from_value(params).map_err(|e| invalid_params(e.to_string()))?;
             let st = state.lock().await;
             let provider =
                 providers::create_provider(&st.db, &st.secrets, input).map_err(provider_rpc_err)?;
@@ -2755,8 +2646,8 @@ async fn handle_request(
             Ok(json!({ "provider": provider }))
         }
         "providers.update" => {
-            let input: ProviderUpdateInput = serde_json::from_value(params)
-                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+            let input: ProviderUpdateInput =
+                serde_json::from_value(params).map_err(|e| invalid_params(e.to_string()))?;
             let st = state.lock().await;
             // Compared before and after the write: only a changed endpoint, key,
             // or vendor touches the channel. Editing models or the name must not
@@ -2777,7 +2668,7 @@ async fn handle_request(
             let id = params
                 .get("id")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("id required"))?;
             let st = state.lock().await;
             // The row is gone after the delete, so its vendor is read first.
             let was_router = providers::get_provider(&st.db, &st.secrets, id)
@@ -2785,7 +2676,7 @@ async fn handle_request(
                 .flatten()
                 .is_some_and(|row| is_network_center_row(&row.vendor_key));
             let ok = providers::delete_provider(&st.db, &st.secrets, id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             if ok && was_router {
                 refresh_network_center_identity(&state, &st);
             }
@@ -2795,20 +2686,20 @@ async fn handle_request(
             let id = params
                 .get("id")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("id required"))?;
             let st = state.lock().await;
             let provider = providers::get_provider(&st.db, &st.secrets, id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "provider": provider }))
         }
         "providers.getSecret" => {
             let id = params
                 .get("id")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("id required"))?;
             let st = state.lock().await;
             let value = providers::get_secret_for_provider(&st.db, &st.secrets, id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "value": value }))
         }
         // The credential of a plugin-declared provider. `providers.update`
@@ -2818,13 +2709,13 @@ async fn handle_request(
             let id = params
                 .get("id")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("id required"))?;
             let secret_value = params.get("secretValue").and_then(|v| v.as_str());
             let st = state.lock().await;
             let before =
                 crate::easytier_net::credentials::router_row_identity(&st.db, &st.secrets, id);
             let provider = providers::set_provider_secret(&st.db, &st.secrets, id, secret_value)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             let after =
                 crate::easytier_net::credentials::router_row_identity(&st.db, &st.secrets, id);
             if before != after {
@@ -2835,30 +2726,30 @@ async fn handle_request(
         "providers.listModels" => {
             let provider_id = params.get("providerId").and_then(|v| v.as_str());
             let st = state.lock().await;
-            let models = providers::list_models(&st.db, provider_id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            let models =
+                providers::list_models(&st.db, provider_id).map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "models": models }))
         }
         "providers.cacheModels" => {
-            let input: CacheModelsParams = serde_json::from_value(params)
-                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+            let input: CacheModelsParams =
+                serde_json::from_value(params).map_err(|e| invalid_params(e.to_string()))?;
             let st = state.lock().await;
             let cached =
                 providers::cache_discovered_models(&st.db, &input.provider_id, &input.models)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                    .map_err(|e| internal(e.to_string()))?;
             let models = providers::list_models(&st.db, Some(&input.provider_id))
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "cached": cached, "models": models }))
         }
         "providers.testConnection" => {
             let id = params
                 .get("id")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("id required"))?;
             let st = state.lock().await;
             let provider = providers::get_provider(&st.db, &st.secrets, id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-                .ok_or_else(|| rpc_err(1007, "provider not found", "NOT_FOUND"))?;
+                .map_err(|e| internal(e.to_string()))?
+                .ok_or_else(|| not_found("provider not found"))?;
             Ok(json!({
                 "ok": provider.has_secret || provider.auth_kind == "none",
                 "provider": provider
@@ -2867,8 +2758,7 @@ async fn handle_request(
 
         "session.list" => {
             let st = state.lock().await;
-            let sessions = sessions::list_sessions(&st.db)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            let sessions = sessions::list_sessions(&st.db).map_err(|e| internal(e.to_string()))?;
             let sessions = sessions
                 .into_iter()
                 .map(|summary| remote_tools::session_value(&st.db, summary))
@@ -2883,7 +2773,7 @@ async fn handle_request(
             // handler drops these keys, and the RACP catalog builds its own
             // payload. Omitted means an ordinary conversation.
             let origin = crate::session_origin::SessionOriginFields::from_params(&params)
-                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+                .map_err(|e| invalid_params(e.to_string()))?;
             // ADR 0329: an isolated session gets its own git worktree.
             let isolated = params
                 .get("isolated")
@@ -2895,13 +2785,7 @@ async fn handle_request(
                         .get("projectPath")
                         .and_then(|v| v.as_str())
                         .map(str::to_string)
-                        .ok_or_else(|| {
-                            rpc_err(
-                                1002,
-                                "an isolated session needs a projectPath",
-                                "INVALID_PARAMS",
-                            )
-                        })?,
+                        .ok_or_else(|| invalid_params("an isolated session needs a projectPath"))?,
                 )
             } else {
                 None
@@ -2929,8 +2813,8 @@ async fn handle_request(
             // second `session.configure` call.
             let permission_mode = if let Some(parent_id) = permission_parent {
                 let ceiling = sessions::session_permission_mode(&st.db, &parent_id)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-                    .ok_or_else(|| rpc_err(1007, "parent session not found", "NOT_FOUND"))?;
+                    .map_err(|e| internal(e.to_string()))?
+                    .ok_or_else(|| not_found("parent session not found"))?;
                 let requested = params
                     .get("permissionMode")
                     .map(|value| {
@@ -2938,10 +2822,8 @@ async fn handle_request(
                             .as_str()
                             .filter(|mode| sessions::is_valid_permission_mode(mode))
                             .ok_or_else(|| {
-                                rpc_err(
-                                    1002,
+                                invalid_params(
                                     "permissionMode must be inherit, ask, accept-edits or auto",
-                                    "INVALID_PARAMS",
                                 )
                             })
                     })
@@ -2952,7 +2834,7 @@ async fn handle_request(
                         let effective = crate::session_collaboration::permissions::effective_mode(
                             &st.db, &parent_id,
                         )
-                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                        .map_err(|e| internal(e.to_string()))?;
                         // Only a real reduction replaces the inherited row value;
                         // a request that is wider than, or equal to, the effective
                         // ceiling leaves the row exactly as it was.
@@ -2967,7 +2849,7 @@ async fn handle_request(
                 None
             };
             let agent_name = crate::session_agent_role::from_params(&params)
-                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+                .map_err(|e| invalid_params(e.to_string()))?;
             let session = sessions::create_session_with_origin(
                 &st.db,
                 sessions::SessionCreateOptions {
@@ -3004,12 +2886,11 @@ async fn handle_request(
                 },
                 origin,
             )
-            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            .map_err(|e| internal(e.to_string()))?;
             let Some(project) = isolated_project else {
                 let session = remote_tools::decorate_session(
                     &st.db,
-                    serde_json::to_value(session)
-                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?,
+                    serde_json::to_value(session).map_err(|e| internal(e.to_string()))?,
                 )?;
                 return Ok(json!({ "session": session }));
             };
@@ -3017,8 +2898,8 @@ async fn handle_request(
             let created = worktree_rpc::isolate_new_session(&state, &session.id, &project).await?;
             let st = state.lock().await;
             let session = sessions::session_summary(&st.db, &session.id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-                .ok_or_else(|| rpc_err(1007, "session not found", "NOT_FOUND"))?;
+                .map_err(|e| internal(e.to_string()))?
+                .ok_or_else(|| not_found("session not found"))?;
             let session = remote_tools::session_value(&st.db, session)?;
             Ok(json!({ "session": session, "worktree": created }))
         }
@@ -3026,26 +2907,25 @@ async fn handle_request(
             let session_id = params
                 .get("sessionId")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("sessionId required"))?;
             let title = params.get("title").and_then(|v| v.as_str());
             let through_message_id = params.get("throughMessageId").and_then(|v| v.as_str());
             let st = state.lock().await;
             let session =
                 match sessions::fork_session_through(&st.db, session_id, title, through_message_id)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+                    .map_err(|e| internal(e.to_string()))?
                 {
                     sessions::ForkSessionResult::Created(session) => session,
                     sessions::ForkSessionResult::NotFound => {
-                        return Err(rpc_err(1007, "session not found", "NOT_FOUND"))
+                        return Err(not_found("session not found"))
                     }
                     sessions::ForkSessionResult::Busy => {
-                        return Err(rpc_err(1008, "session is running", "CONFLICT"))
+                        return Err(conflict("session is running"))
                     }
                 };
             let session = remote_tools::decorate_session(
                 &st.db,
-                serde_json::to_value(session)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?,
+                serde_json::to_value(session).map_err(|e| internal(e.to_string()))?,
             )?;
             Ok(json!({ "session": session }))
         }
@@ -3055,17 +2935,17 @@ async fn handle_request(
                 .and_then(|v| v.as_str())
                 .map(str::trim)
                 .filter(|value| !value.is_empty())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("sessionId required"))?;
             let project_path = params
                 .get("projectPath")
                 .and_then(|v| v.as_str())
                 .map(str::trim)
                 .filter(|value| !value.is_empty())
-                .ok_or_else(|| rpc_err(1002, "projectPath required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("projectPath required"))?;
             let st = state.lock().await;
             // An isolated session's worktree belongs to its project's repository.
             let isolated = crate::session_worktrees::registry::for_owner(&st.db, session_id, None)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+                .map_err(|e| internal(e.to_string()))?
                 .is_some();
             if isolated {
                 return Err(worktree_rpc::to_rpc(
@@ -3076,20 +2956,19 @@ async fn handle_request(
                 ));
             }
             let session = match sessions::move_session_project(&st.db, session_id, project_path)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+                .map_err(|e| internal(e.to_string()))?
             {
                 sessions::MoveSessionProjectResult::Moved(session) => session,
                 sessions::MoveSessionProjectResult::NotFound => {
-                    return Err(rpc_err(1007, "session not found", "NOT_FOUND"))
+                    return Err(not_found("session not found"))
                 }
                 sessions::MoveSessionProjectResult::Busy => {
-                    return Err(rpc_err(1008, "session is running", "CONFLICT"))
+                    return Err(conflict("session is running"))
                 }
             };
             let session = remote_tools::decorate_session(
                 &st.db,
-                serde_json::to_value(session)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?,
+                serde_json::to_value(session).map_err(|e| internal(e.to_string()))?,
             )?;
             Ok(json!({ "session": session }))
         }
@@ -3097,7 +2976,7 @@ async fn handle_request(
             let id = params
                 .get("id")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("id required"))?;
             let message_before = params.get("messageBefore").and_then(|v| v.as_i64());
             let message_around = params
                 .get("messageAround")
@@ -3117,11 +2996,7 @@ async fn handle_request(
                 || (message_before_id.is_some()
                     && (message_before.is_some() || message_limit.is_none()))
             {
-                return Err(rpc_err(
-                    1002,
-                    "session read window takes one of messageAround, messageBeforeId, or messageBefore, with a positive messageLimit",
-                    "INVALID_PARAMS",
-                ));
+                return Err(invalid_params("session read window takes one of messageAround, messageBeforeId, or messageBefore, with a positive messageLimit"));
             }
             let content_limit = params
                 .get("contentLimit")
@@ -3132,11 +3007,7 @@ async fn handle_request(
                 .and_then(|value| value.as_u64())
                 .is_some_and(|value| value == 0)
             {
-                return Err(rpc_err(
-                    1002,
-                    "session contentLimit must be positive",
-                    "INVALID_PARAMS",
-                ));
+                return Err(invalid_params("session contentLimit must be positive"));
             }
             let st = state.lock().await;
             let session = sessions::get_session_with_options(
@@ -3150,11 +3021,10 @@ async fn handle_request(
                     content_limit,
                 },
             )
-            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            .map_err(|e| internal(e.to_string()))?;
             let session = remote_tools::decorate_session(
                 &st.db,
-                serde_json::to_value(session)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?,
+                serde_json::to_value(session).map_err(|e| internal(e.to_string()))?,
             )?;
             Ok(json!({ "session": session }))
         }
@@ -3162,7 +3032,7 @@ async fn handle_request(
             let session_id = params
                 .get("sessionId")
                 .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_ARGUMENT"))?;
+                .ok_or_else(|| invalid_argument("sessionId required"))?;
             let st = state.lock().await;
             todos::get_from(&st, session_id)
         }
@@ -3171,11 +3041,11 @@ async fn handle_request(
             let id = params
                 .get("id")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("id required"))?;
             let mode = params
                 .get("mode")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "mode required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("mode required"))?;
             let thinking_level = thinking_level_param(&params)?;
             let st = state.lock().await;
             let session = sessions::configure_session_with_thinking(
@@ -3192,14 +3062,13 @@ async fn handle_request(
                 if message.starts_with("PLAN_") {
                     plan_rpc_err(message)
                 } else {
-                    rpc_err(1002, message, "INVALID_PARAMS")
+                    invalid_params(message)
                 }
             })?
-            .ok_or_else(|| rpc_err(1007, "session not found", "NOT_FOUND"))?;
+            .ok_or_else(|| not_found("session not found"))?;
             let session = remote_tools::decorate_session(
                 &st.db,
-                serde_json::to_value(session)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?,
+                serde_json::to_value(session).map_err(|e| internal(e.to_string()))?,
             )?;
             Ok(json!({ "session": session }))
         }
@@ -3207,13 +3076,12 @@ async fn handle_request(
             let id = params
                 .get("id")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("id required"))?;
             // Delete = discard for isolated sessions (ADR 0329); a git failure
             // keeps the session.
             worktree_rpc::remove_before_delete(&state, id).await?;
             let st = state.lock().await;
-            let ok = sessions::delete_session(&st.db, id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            let ok = sessions::delete_session(&st.db, id).map_err(|e| internal(e.to_string()))?;
             if ok {
                 drop_session_side_data(&st, id);
             }
@@ -3225,64 +3093,64 @@ async fn handle_request(
             let id = params
                 .get("id")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("id required"))?;
             let title = params
                 .get("title")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "title required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("title required"))?;
             let title = sessions::normalize_session_title(title)
-                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+                .map_err(|e| invalid_params(e.to_string()))?;
             let st = state.lock().await;
             let ok = sessions::rename_session(&st.db, id, &title)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "ok": ok }))
         }
         "session.autoTitle" => {
             let id = params
                 .get("id")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("id required"))?;
             let expected_title = params
                 .get("expectedTitle")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "expectedTitle required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("expectedTitle required"))?;
             let title = params
                 .get("title")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "title required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("title required"))?;
             let title = sessions::normalize_session_title(title)
-                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+                .map_err(|e| invalid_params(e.to_string()))?;
             let st = state.lock().await;
             // Main-process built-in title generation shares the plugin CAS:
             // the write lands only while the expected default/fallback title
             // is still current, so a manual rename always wins the race.
             let updated = sessions::set_automatic_session_title(&st.db, id, expected_title, &title)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "updated": updated }))
         }
         "session.autoTitleContext" => {
             let id = params
                 .get("id")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("id required"))?;
             let st = state.lock().await;
             // Built-in title generation asks once whether the session is still
             // eligible: None means a manual or generated title already won, so
             // the caller must not spend a model call or rename it again.
-            let context = sessions::auto_title_context(&st.db, id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            let context =
+                sessions::auto_title_context(&st.db, id).map_err(|e| internal(e.to_string()))?;
             Ok(context.map(|context| json!(context)).unwrap_or(Value::Null))
         }
         "session.retitleContext" => {
             let id = params
                 .get("id")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("id required"))?;
             let st = state.lock().await;
             // Post-compaction re-titling reads the current title and model key
             // before composing; null means a manual rename owns the session.
-            let context = sessions::retitle_context(&st.db, id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            let context =
+                sessions::retitle_context(&st.db, id).map_err(|e| internal(e.to_string()))?;
             Ok(match context {
                 Some((expected_title, model_key)) => {
                     let mut value = json!({ "expectedTitle": expected_title });
@@ -3298,75 +3166,75 @@ async fn handle_request(
             let id = params
                 .get("id")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("id required"))?;
             let expected_title = params
                 .get("expectedTitle")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "expectedTitle required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("expectedTitle required"))?;
             let title = params
                 .get("title")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "title required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("title required"))?;
             let title = sessions::normalize_session_title(title)
-                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+                .map_err(|e| invalid_params(e.to_string()))?;
             let st = state.lock().await;
             // Post-compaction re-titling refreshes a generated title when the
             // conversation's subject moved on; a manual rename is never
             // replaced, and the compare-and-set serializes concurrent writers.
             let updated =
                 sessions::retitle_session_after_compaction(&st.db, id, expected_title, &title)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                    .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "updated": updated }))
         }
         "session.deriveTitle" => {
             let id = params
                 .get("id")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("id required"))?;
             let title = params
                 .get("title")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "title required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("title required"))?;
             let title = sessions::normalize_session_title(title)
-                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+                .map_err(|e| invalid_params(e.to_string()))?;
             let st = state.lock().await;
             let updated = sessions::derive_session_title(&st.db, id, &title)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "updated": updated }))
         }
         "session.appendMessage" => {
             let session_id = params
                 .get("sessionId")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("sessionId required"))?;
             let message: UiMessage = serde_json::from_value(
                 params
                     .get("message")
                     .cloned()
-                    .ok_or_else(|| rpc_err(1002, "message required", "INVALID_PARAMS"))?,
+                    .ok_or_else(|| invalid_params("message required"))?,
             )
-            .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+            .map_err(|e| invalid_params(e.to_string()))?;
             let turn_id = params
                 .get("turnId")
                 .and_then(|v| v.as_str())
                 .map(str::to_string);
             let st = state.lock().await;
             sessions::append_message(&st.db, session_id, &message, turn_id.as_deref())
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "ok": true }))
         }
         "session.saveInflightMessage" => {
             let session_id = params
                 .get("sessionId")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("sessionId required"))?;
             let message: UiMessage = serde_json::from_value(
                 params
                     .get("message")
                     .cloned()
-                    .ok_or_else(|| rpc_err(1002, "message required", "INVALID_PARAMS"))?,
+                    .ok_or_else(|| invalid_params("message required"))?,
             )
-            .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+            .map_err(|e| invalid_params(e.to_string()))?;
             let turn_id = params
                 .get("turnId")
                 .and_then(|v| v.as_str())
@@ -3374,47 +3242,47 @@ async fn handle_request(
             let st = state.lock().await;
             let saved =
                 sessions::save_inflight_message(&st.db, session_id, turn_id.as_deref(), &message)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                    .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "ok": true, "saved": saved }))
         }
         "session.recoverInflightMessages" => {
             let st = state.lock().await;
             let recovered = sessions::recover_inflight_messages(&st.db, true)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "ok": true, "count": recovered.len() }))
         }
         "session.appendCompaction" => {
             let session_id = params
                 .get("sessionId")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("sessionId required"))?;
             let compaction: CompactionRecord = serde_json::from_value(
                 params
                     .get("compaction")
                     .cloned()
-                    .ok_or_else(|| rpc_err(1002, "compaction required", "INVALID_PARAMS"))?,
+                    .ok_or_else(|| invalid_params("compaction required"))?,
             )
-            .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+            .map_err(|e| invalid_params(e.to_string()))?;
             let st = state.lock().await;
             sessions::append_compaction(&st.db, session_id, &compaction)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "ok": true }))
         }
         "session.replaceMessages" => {
             let session_id = params
                 .get("sessionId")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("sessionId required"))?;
             let messages: Vec<UiMessage> = serde_json::from_value(
                 params
                     .get("messages")
                     .cloned()
-                    .ok_or_else(|| rpc_err(1002, "messages required", "INVALID_PARAMS"))?,
+                    .ok_or_else(|| invalid_params("messages required"))?,
             )
-            .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+            .map_err(|e| invalid_params(e.to_string()))?;
             let st = state.lock().await;
             sessions::replace_messages(&st.db, session_id, &messages)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "ok": true }))
         }
         "session.deleteMessage" | "session.retractPendingPrompt" => {
@@ -3422,7 +3290,7 @@ async fn handle_request(
                 .get("sessionId")
                 .and_then(Value::as_str)
                 .filter(|id| !id.trim().is_empty())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("sessionId required"))?;
             let target_key = if method == "session.deleteMessage" {
                 "messageId"
             } else {
@@ -3432,17 +3300,11 @@ async fn handle_request(
                 .get(target_key)
                 .and_then(Value::as_str)
                 .filter(|id| !id.trim().is_empty())
-                .ok_or_else(|| rpc_err(1002, format!("{target_key} required"), "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params(format!("{target_key} required")))?;
             let turn_id = match params.get("turnId") {
                 None | Some(Value::Null) => None,
                 Some(Value::String(id)) if !id.trim().is_empty() => Some(id.as_str()),
-                Some(_) => {
-                    return Err(rpc_err(
-                        1002,
-                        "turnId must be a nonempty string",
-                        "INVALID_PARAMS",
-                    ))
-                }
+                Some(_) => return Err(invalid_params("turnId must be a nonempty string")),
             };
             let st = state.lock().await;
             let result = if method == "session.deleteMessage" {
@@ -3463,14 +3325,14 @@ async fn handle_request(
                 } else {
                     "INTERNAL"
                 };
-                rpc_err(if code == "NOT_FOUND" { 1007 } else { 1000 }, message, code)
+                host_error(code, message)
             })
         }
         "session.truncateFrom" => {
             let session_id = params
                 .get("sessionId")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("sessionId required"))?;
             let from_message_id = params
                 .get("fromMessageId")
                 .and_then(|v| v.as_str())
@@ -3483,32 +3345,32 @@ async fn handle_request(
                     .map_err(|e| {
                         let message = e.to_string();
                         if message.starts_with("NOT_FOUND") {
-                            rpc_err(1007, message, "NOT_FOUND")
+                            not_found(message)
                         } else if message.starts_with("INVALID_PARAMS") {
-                            rpc_err(1002, message, "INVALID_PARAMS")
+                            invalid_params(message)
                         } else {
-                            rpc_err(1000, message, "INTERNAL")
+                            internal(message)
                         }
                     })?;
-            serde_json::to_value(truncated).map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))
+            serde_json::to_value(truncated).map_err(|e| internal(e.to_string()))
         }
 
         "session.saveRevision" => {
             let session_id = params
                 .get("sessionId")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("sessionId required"))?;
             let root_user_id = params
                 .get("rootUserId")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "rootUserId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("rootUserId required"))?;
             let messages: Vec<UiMessage> = serde_json::from_value(
                 params
                     .get("messages")
                     .cloned()
-                    .ok_or_else(|| rpc_err(1002, "messages required", "INVALID_PARAMS"))?,
+                    .ok_or_else(|| invalid_params("messages required"))?,
             )
-            .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+            .map_err(|e| invalid_params(e.to_string()))?;
             let make_active = params
                 .get("makeActive")
                 .and_then(|v| v.as_bool())
@@ -3532,60 +3394,54 @@ async fn handle_request(
                     make_active,
                 ),
             }
-            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "revision": revision }))
         }
         "session.saveActiveRevision" => {
             let session_id = params
                 .get("sessionId")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("sessionId required"))?;
             let st = state.lock().await;
             let saved = sessions::save_active_branch_revision(&st.db, session_id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "saved": saved }))
         }
         "session.listRevisions" => {
             let session_id = params
                 .get("sessionId")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("sessionId required"))?;
             let root_user_id = params
                 .get("rootUserId")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "rootUserId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("rootUserId required"))?;
             let st = state.lock().await;
             let revisions = sessions::list_message_revisions(&st.db, session_id, root_user_id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "revisions": revisions }))
         }
         "session.activateRevision" => {
             let session_id = params
                 .get("sessionId")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("sessionId required"))?;
             let root_user_id = params
                 .get("rootUserId")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "rootUserId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("rootUserId required"))?;
             let revision_index = params
                 .get("revisionIndex")
                 .and_then(|v| v.as_i64())
-                .ok_or_else(|| rpc_err(1002, "revisionIndex required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("revisionIndex required"))?;
             let prefix: Vec<UiMessage> =
                 serde_json::from_value(params.get("prefix").cloned().unwrap_or_else(|| json!([])))
-                    .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+                    .map_err(|e| invalid_params(e.to_string()))?;
             let st = state.lock().await;
             let require_canonical = match params.get("requireCanonicalPrefix") {
                 None => false,
                 Some(Value::Bool(required)) => *required,
-                Some(_) => {
-                    return Err(rpc_err(
-                        1002,
-                        "requireCanonicalPrefix must be a boolean",
-                        "INVALID_PARAMS",
-                    ))
-                }
+                Some(_) => return Err(invalid_params("requireCanonicalPrefix must be a boolean")),
             };
             let messages = if require_canonical {
                 sessions::activate_message_revision_canonical(
@@ -3603,17 +3459,17 @@ async fn handle_request(
                     &prefix,
                 )
             }
-            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "messages": messages }))
         }
         "session.getScratchPath" => {
             let session_id = params
                 .get("sessionId")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("sessionId required"))?;
             let st = state.lock().await;
             let path = scratch::session_dir(&st.data_dir, session_id)
-                .ok_or_else(|| rpc_err(1002, "invalid session id", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("invalid session id"))?;
             Ok(json!({ "path": path.to_string_lossy() }))
         }
 
@@ -3625,7 +3481,7 @@ async fn handle_request(
             let st = state.lock().await;
             require_session(&st.db, session_id)?;
             let messages = delegations::read_session_delegation_rows(&st.db, session_id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "sessionId": session_id, "messages": messages }))
         }
 
@@ -3639,12 +3495,12 @@ async fn handle_request(
                 .and_then(|v| v.as_str())
                 .map(str::trim)
                 .filter(|id| !id.is_empty() && id.len() <= 256)
-                .ok_or_else(|| rpc_err(1002, "delegationId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("delegationId required"))?;
             let st = state.lock().await;
             require_session(&st.db, session_id)?;
             let detail =
                 delegations::read_session_delegation_detail(&st.db, session_id, delegation_id)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                    .map_err(|e| internal(e.to_string()))?;
             Ok(match detail {
                 Some(detail) => json!({
                     "sessionId": session_id,
@@ -3666,19 +3522,19 @@ async fn handle_request(
                 params
                     .get("session")
                     .cloned()
-                    .ok_or_else(|| rpc_err(1002, "session required", "INVALID_PARAMS"))?,
+                    .ok_or_else(|| invalid_params("session required"))?,
             )
-            .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+            .map_err(|e| invalid_params(e.to_string()))?;
             let messages: Vec<UiMessage> = serde_json::from_value(
                 params
                     .get("messages")
                     .cloned()
-                    .ok_or_else(|| rpc_err(1002, "messages required", "INVALID_PARAMS"))?,
+                    .ok_or_else(|| invalid_params("messages required"))?,
             )
-            .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+            .map_err(|e| invalid_params(e.to_string()))?;
             let st = state.lock().await;
             let imported = sessions::import_session(&st.db, &summary, &messages)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "ok": true, "imported": imported, "skipped": !imported }))
         }
 
@@ -3689,10 +3545,10 @@ async fn handle_request(
             let plugin_id = params
                 .get("pluginId")
                 .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "pluginId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("pluginId required"))?;
             let mut st = state.lock().await;
             if !st.allow_plugin_import(plugin_id, false) {
-                return Err(rpc_err(1006, "plugin import rate exceeded", "RATE_LIMITED"));
+                return Err(host_error("RATE_LIMITED", "plugin import rate exceeded"));
             }
             let result = plugin_sessions::import(&st.db, plugin_id, &params)
                 .map_err(plugin_session_rpc_err)?;
@@ -3702,13 +3558,12 @@ async fn handle_request(
             let plugin_id = params
                 .get("pluginId")
                 .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "pluginId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("pluginId required"))?;
             let mut st = state.lock().await;
             if !st.allow_plugin_import(plugin_id, true) {
-                return Err(rpc_err(
-                    1006,
-                    "plugin batch import rate exceeded",
+                return Err(host_error(
                     "RATE_LIMITED",
+                    "plugin batch import rate exceeded",
                 ));
             }
             let result = plugin_sessions::import_batch(&st.db, plugin_id, &params)
@@ -3719,7 +3574,7 @@ async fn handle_request(
             let plugin_id = params
                 .get("pluginId")
                 .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "pluginId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("pluginId required"))?;
             let st = state.lock().await;
             plugin_sessions::list(&st.db, plugin_id, &params).map_err(plugin_session_rpc_err)
         }
@@ -3727,7 +3582,7 @@ async fn handle_request(
             let plugin_id = params
                 .get("pluginId")
                 .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "pluginId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("pluginId required"))?;
             let st = state.lock().await;
             plugin_sessions::get(&st.db, plugin_id, &params).map_err(plugin_session_rpc_err)
         }
@@ -3735,7 +3590,7 @@ async fn handle_request(
             let plugin_id = params
                 .get("pluginId")
                 .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "pluginId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("pluginId required"))?;
             let st = state.lock().await;
             plugin_sessions::list_messages(&st.db, plugin_id, &params)
                 .map_err(plugin_session_rpc_err)
@@ -3744,7 +3599,7 @@ async fn handle_request(
             let plugin_id = params
                 .get("pluginId")
                 .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "pluginId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("pluginId required"))?;
             let st = state.lock().await;
             plugin_sessions::auto_title_context(&st.db, plugin_id, &params)
                 .map_err(plugin_session_rpc_err)
@@ -3753,7 +3608,7 @@ async fn handle_request(
             let plugin_id = params
                 .get("pluginId")
                 .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "pluginId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("pluginId required"))?;
             let st = state.lock().await;
             plugin_sessions::set_auto_title(&st.db, plugin_id, &params)
                 .map_err(plugin_session_rpc_err)
@@ -3762,7 +3617,7 @@ async fn handle_request(
             let plugin_id = params
                 .get("pluginId")
                 .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "pluginId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("pluginId required"))?;
             let st = state.lock().await;
             plugin_sessions::rename(&st.db, plugin_id, &params).map_err(plugin_session_rpc_err)
         }
@@ -3770,10 +3625,10 @@ async fn handle_request(
             let plugin_id = params
                 .get("pluginId")
                 .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "pluginId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("pluginId required"))?;
             let mut st = state.lock().await;
             if !st.allow_plugin_delete(plugin_id) {
-                return Err(rpc_err(1006, "plugin delete rate exceeded", "RATE_LIMITED"));
+                return Err(host_error("RATE_LIMITED", "plugin delete rate exceeded"));
             }
             plugin_sessions::delete(&st.db, plugin_id, &params).map_err(plugin_session_rpc_err)
         }
@@ -3787,7 +3642,7 @@ async fn handle_request(
             let plugin_id = params
                 .get("pluginId")
                 .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "pluginId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("pluginId required"))?;
             let st = state.lock().await;
             let page =
                 plugin_usage::list_turns_page(&st.db, &params).map_err(plugin_session_rpc_err)?;
@@ -3822,7 +3677,7 @@ async fn handle_request(
             let plugin_id = params
                 .get("pluginId")
                 .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "pluginId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("pluginId required"))?;
             let st = state.lock().await;
             let page = memory_rpc::plugin_list_page(&st.db, &params)?;
             tracing::debug!(
@@ -3838,7 +3693,7 @@ async fn handle_request(
             let session_id = params
                 .get("sessionId")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("sessionId required"))?;
             let st = state.lock().await;
             let provider = params.get("providerId").and_then(Value::as_str);
             let model = params.get("modelId").and_then(Value::as_str);
@@ -3855,24 +3710,24 @@ async fn handle_request(
             let session_id = params
                 .get("sessionId")
                 .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("sessionId required"))?;
             let turn_id = params
                 .get("turnId")
                 .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "turnId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("turnId required"))?;
             let usage = params
                 .get("usage")
-                .ok_or_else(|| rpc_err(1002, "usage required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("usage required"))?;
             let st = state.lock().await;
             let recorded = sessions::record_usage(&st.db, session_id, turn_id, usage)
-                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+                .map_err(|e| invalid_params(e.to_string()))?;
             Ok(json!({ "ok": recorded }))
         }
         "session.endTurn" => {
             let turn_id = params
                 .get("turnId")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "turnId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("turnId required"))?;
             let status = params
                 .get("status")
                 .and_then(|v| v.as_str())
@@ -3893,7 +3748,7 @@ async fn handle_request(
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false),
             )
-            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            .map_err(|e| internal(e.to_string()))?;
             let mut response = json!({ "ok": result.updated });
             if let Some(notification) = result.notification {
                 response["notification"] = json!(notification);
@@ -3909,18 +3764,18 @@ async fn handle_request(
         // starts, never the store.
         "session.queuePush" => {
             let input: turn_queue::QueuedTurnInput = serde_json::from_value(params.clone())
-                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+                .map_err(|e| invalid_params(e.to_string()))?;
             let st = state.lock().await;
             let entry = turn_queue::push(&st.db, input).map_err(|e| {
                 let message = e.to_string();
                 if message == "QUEUE_FULL" {
-                    rpc_err(1008, message, "AGENT_BUSY")
+                    host_error("AGENT_BUSY", message)
                 } else if message == "IDEMPOTENCY_CONFLICT" {
-                    rpc_err(1008, message, "IDEMPOTENCY_CONFLICT")
+                    host_error("IDEMPOTENCY_CONFLICT", message)
                 } else if message.starts_with("session not found") {
-                    rpc_err(1007, message, "SESSION_NOT_FOUND")
+                    session_not_found(message)
                 } else {
-                    rpc_err(1000, message, "INTERNAL")
+                    internal(message)
                 }
             })?;
             Ok(json!({ "entry": entry }))
@@ -3928,61 +3783,54 @@ async fn handle_request(
         "session.queueList" => {
             let session_id = params.get("sessionId").and_then(|v| v.as_str());
             let st = state.lock().await;
-            let entries = turn_queue::list(&st.db, session_id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            let entries =
+                turn_queue::list(&st.db, session_id).map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "entries": entries }))
         }
         "session.queueRemove" => {
             let id = params
                 .get("id")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("id required"))?;
             let st = state.lock().await;
-            let removed = turn_queue::remove(&st.db, id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            let removed = turn_queue::remove(&st.db, id).map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "removed": removed }))
         }
         "session.queuePrioritize" => {
             let id = params
                 .get("id")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("id required"))?;
             let st = state.lock().await;
             let entry = turn_queue::prioritize(&st.db, id)
                 .map_err(|e| {
                     let message = e.to_string();
                     if message == "ALREADY_PRIORITIZED" {
-                        rpc_err(1008, message, "CONFLICT")
+                        conflict(message)
                     } else {
-                        rpc_err(1000, message, "INTERNAL")
+                        internal(message)
                     }
                 })?
-                .ok_or_else(|| rpc_err(1007, "queue entry not found", "NOT_FOUND"))?;
+                .ok_or_else(|| not_found("queue entry not found"))?;
             Ok(json!({ "entry": entry }))
         }
         "session.queueReorder" => {
             let id = params
                 .get("id")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("id required"))?;
             let direction = params
                 .get("direction")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "direction required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("direction required"))?;
             let direction = match direction {
                 "up" => turn_queue::ReorderDirection::Up,
                 "down" => turn_queue::ReorderDirection::Down,
-                other => {
-                    return Err(rpc_err(
-                        1002,
-                        format!("unknown direction: {other}"),
-                        "INVALID_PARAMS",
-                    ))
-                }
+                other => return Err(invalid_params(format!("unknown direction: {other}"))),
             };
             let st = state.lock().await;
-            let moved = turn_queue::reorder(&st.db, id, direction)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            let moved =
+                turn_queue::reorder(&st.db, id, direction).map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "moved": moved }))
         }
 
@@ -3997,7 +3845,7 @@ async fn handle_request(
                 .unwrap_or(crate::db::NOTIFICATION_KEEP);
             let st = state.lock().await;
             let (notifications, unread_count) = notifications::list(&st.db, unread_only, limit)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             Ok(json!({
                 "notifications": notifications,
                 "unreadCount": unread_count
@@ -4015,17 +3863,17 @@ async fn handle_request(
                 .get("sessionId")
                 .and_then(|value| value.as_str())
                 .filter(|value| !value.trim().is_empty())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("sessionId required"))?;
             let request_id = params
                 .get("requestId")
                 .and_then(|value| value.as_str())
                 .filter(|value| !value.trim().is_empty())
-                .ok_or_else(|| rpc_err(1002, "requestId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("requestId required"))?;
             let kind = match params.get("kind").and_then(|value| value.as_str()) {
                 Some("ask") => "prompt.ask",
                 Some("permission") => "prompt.permission",
                 Some("plan") => "prompt.plan",
-                _ => return Err(rpc_err(1002, "unknown prompt kind", "INVALID_PARAMS")),
+                _ => return Err(invalid_params("unknown prompt kind")),
             };
             let tool_name = params.get("toolName").and_then(|value| value.as_str());
             let turn_id = params.get("turnId").and_then(|value| value.as_str());
@@ -4033,23 +3881,19 @@ async fn handle_request(
             let notification = notifications::insert_for_prompt(
                 &st.db, kind, session_id, request_id, tool_name, turn_id,
             )
-            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "notification": notification }))
         }
         "notification.clear" => {
             let st = state.lock().await;
-            notifications::clear(&st.db).map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            notifications::clear(&st.db).map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "ok": true }))
         }
 
         "search.sessions" => {
             let query = params.get("query").and_then(|v| v.as_str()).unwrap_or("");
             if query.chars().count() > 500 {
-                return Err(rpc_err(
-                    1001,
-                    "query exceeds 500 characters",
-                    "INVALID_ARGUMENT",
-                ));
+                return Err(invalid_argument("query exceeds 500 characters"));
             }
             let offset = params.get("offset").and_then(|v| v.as_i64()).unwrap_or(0);
             // The desktop merges this cursor with the sidecar's cursorless
@@ -4063,7 +3907,7 @@ async fn handle_request(
                 .unwrap_or(crate::session_search::SEARCH_PAGE_SIZE);
             let st = state.lock().await;
             let page = crate::session_search::search(&st.db, query, offset, limit)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             Ok(json!(page))
         }
         "search.context" => {
@@ -4085,13 +3929,13 @@ async fn handle_request(
                 || query.chars().count() > 500
                 || !matches!(direction, "around" | "before" | "after")
             {
-                return Err(rpc_err(1001, "invalid search context", "INVALID_ARGUMENT"));
+                return Err(invalid_argument("invalid search context"));
             }
             let st = state.lock().await;
             let context =
                 crate::session_search::context(&st.db, session_id, message_id, direction, query)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-                    .ok_or_else(|| rpc_err(1007, "message not found", "NOT_FOUND"))?;
+                    .map_err(|e| internal(e.to_string()))?
+                    .ok_or_else(|| not_found("message not found"))?;
             Ok(json!(context))
         }
 
@@ -4104,7 +3948,7 @@ async fn handle_request(
             let limit = params.get("limit").and_then(|v| v.as_i64()).unwrap_or(20);
             let st = state.lock().await;
             let hits = sessions::search_messages(&st.db, query, limit)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "hits": hits }))
         }
 
@@ -4117,7 +3961,7 @@ async fn handle_request(
             let session_id = params
                 .get("sessionId")
                 .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("sessionId required"))?;
             let text = |key: &str| params.get(key).and_then(Value::as_str);
             let count = |key: &str| params.get(key).and_then(Value::as_i64).unwrap_or(0);
             let input = sessions::KeepWarmRecordInput {
@@ -4136,7 +3980,7 @@ async fn handle_request(
             };
             let st = state.lock().await;
             let recorded = sessions::record_keep_warm(&st.db, &input, crate::db::now_ms())
-                .map_err(|error| rpc_err(1002, error.to_string(), "INVALID_PARAMS"))?;
+                .map_err(|error| invalid_params(error.to_string()))?;
             Ok(json!({ "recorded": recorded }))
         }
 
@@ -4144,7 +3988,7 @@ async fn handle_request(
             let session_id = params
                 .get("sessionId")
                 .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("sessionId required"))?;
             let now = crate::db::now_ms();
             let from_ms = params
                 .get("fromMs")
@@ -4153,7 +3997,7 @@ async fn handle_request(
             let to_ms = params.get("toMs").and_then(Value::as_i64).unwrap_or(now);
             let st = state.lock().await;
             sessions::keep_warm_session_totals(&st.db, session_id, from_ms, to_ms)
-                .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))
+                .map_err(|error| internal(error.to_string()))
         }
 
         "stats.getTokenUsageHistory" => {
@@ -4169,7 +4013,7 @@ async fn handle_request(
                 params.get("endDate").and_then(|v| v.as_i64()),
                 bucket,
             )
-            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            .map_err(|e| internal(e.to_string()))?;
             Ok(history)
         }
 
@@ -4177,8 +4021,8 @@ async fn handle_request(
             let session_id = params.get("sessionId").and_then(|v| v.as_str());
             let limit = params.get("limit").and_then(|v| v.as_i64()).unwrap_or(200);
             let st = state.lock().await;
-            let artifacts = artifacts::list(&st.db, session_id, limit)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            let artifacts =
+                artifacts::list(&st.db, session_id, limit).map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "artifacts": artifacts }))
         }
 
@@ -4210,24 +4054,24 @@ async fn handle_request(
                 .get("sessionId")
                 .and_then(|v| v.as_str())
                 .filter(|id| !id.trim().is_empty())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("sessionId required"))?;
             let turn_id = params
                 .get("turnId")
                 .and_then(|id| id.as_str())
                 .filter(|id| !id.trim().is_empty())
-                .ok_or_else(|| rpc_err(1002, "turnId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("turnId required"))?;
             let tool_call_id = params
                 .get("toolCallId")
                 .and_then(|id| id.as_str())
                 .filter(|id| !id.trim().is_empty())
-                .ok_or_else(|| rpc_err(1002, "toolCallId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("toolCallId required"))?;
             // Older sidecars only knew Plan; absent means Plan (D198).
             let kind = params
                 .get("kind")
                 .and_then(|v| v.as_str())
                 .unwrap_or(plans::KIND_PLAN);
             let kind = plans::normalize_kind(kind)
-                .ok_or_else(|| rpc_err(1002, "kind must be 'plan' or 'goal'", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("kind must be 'plan' or 'goal'"))?;
             let st = state.lock().await;
             let planning_state = {
                 let crate::state::AppState { db, plans, .. } = &*st;
@@ -4255,35 +4099,35 @@ async fn handle_request(
                 .get("sessionId")
                 .and_then(|v| v.as_str())
                 .filter(|id| !id.trim().is_empty())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("sessionId required"))?;
             let title = params
                 .get("title")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "title required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("title required"))?;
             let markdown = params
                 .get("markdown")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "markdown required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("markdown required"))?;
             let question = params
                 .get("question")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "question required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("question required"))?;
             let turn_id = params
                 .get("turnId")
                 .and_then(|v| v.as_str())
                 .filter(|id| !id.trim().is_empty())
-                .ok_or_else(|| rpc_err(1002, "turnId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("turnId required"))?;
             let tool_call_id = params
                 .get("toolCallId")
                 .and_then(|v| v.as_str())
                 .filter(|id| !id.trim().is_empty())
-                .ok_or_else(|| rpc_err(1002, "toolCallId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("toolCallId required"))?;
             let kind = params
                 .get("kind")
                 .and_then(|v| v.as_str())
                 .unwrap_or(plans::KIND_PLAN);
             let kind = plans::normalize_kind(kind)
-                .ok_or_else(|| rpc_err(1002, "kind must be 'plan' or 'goal'", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("kind must be 'plan' or 'goal'"))?;
             let proposal = {
                 let guard = state.lock().await;
                 let st = &*guard;
@@ -4323,22 +4167,22 @@ async fn handle_request(
                 .get("proposalId")
                 .and_then(|v| v.as_str())
                 .filter(|id| !id.trim().is_empty())
-                .ok_or_else(|| rpc_err(1002, "proposalId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("proposalId required"))?;
             let session_id = params
                 .get("sessionId")
                 .and_then(|v| v.as_str())
                 .filter(|id| !id.trim().is_empty())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("sessionId required"))?;
             let turn_id = params
                 .get("turnId")
                 .and_then(|v| v.as_str())
                 .filter(|id| !id.trim().is_empty())
-                .ok_or_else(|| rpc_err(1002, "turnId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("turnId required"))?;
             let tool_call_id = params
                 .get("toolCallId")
                 .and_then(|v| v.as_str())
                 .filter(|id| !id.trim().is_empty())
-                .ok_or_else(|| rpc_err(1002, "toolCallId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("toolCallId required"))?;
             let action = params.get("action").and_then(|v| v.as_str()).unwrap_or("");
             let version = params.get("version").and_then(|v| v.as_i64());
             let target = params.get("targetPermissionMode").and_then(|v| v.as_str());
@@ -4409,7 +4253,7 @@ async fn handle_request(
                 .get("executionId")
                 .and_then(|v| v.as_str())
                 .filter(|id| !id.trim().is_empty())
-                .ok_or_else(|| rpc_err(1002, "executionId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("executionId required"))?;
             let execution = {
                 let st = state.lock().await;
                 st.plans
@@ -4435,11 +4279,11 @@ async fn handle_request(
                 .get("executionId")
                 .and_then(|v| v.as_str())
                 .filter(|id| !id.trim().is_empty())
-                .ok_or_else(|| rpc_err(1002, "executionId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("executionId required"))?;
             let status = params
                 .get("status")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "status required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("status required"))?;
             let execution = {
                 let st = state.lock().await;
                 st.plans
@@ -4470,7 +4314,7 @@ async fn handle_request(
                 .get("sessionId")
                 .and_then(|v| v.as_str())
                 .filter(|id| !id.trim().is_empty())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("sessionId required"))?;
             let (changed, kind) = {
                 let st = state.lock().await;
                 let changed = st
@@ -4521,7 +4365,7 @@ async fn handle_request(
         "tools.execute" => {
             let call_started = std::time::Instant::now();
             let p: ToolsExecuteParams = serde_json::from_value(params.clone())
-                .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+                .map_err(|e| invalid_params(e.to_string()))?;
             let execution_timeout_ms = tools::effective_timeout_ms(&p.tool_name, p.timeout_ms);
 
             let remote_workspace = {
@@ -4547,8 +4391,7 @@ async fn handle_request(
                         shell_id,
                         call_started,
                     );
-                    return serde_json::to_value(result)
-                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"));
+                    return serde_json::to_value(result).map_err(|e| internal(e.to_string()));
                 };
                 let Some(expected) = p.expected_command_shell_id.as_deref() else {
                     let result = shell_failure_result(
@@ -4558,8 +4401,7 @@ async fn handle_request(
                         Some(effective.id.clone()),
                         call_started,
                     );
-                    return serde_json::to_value(result)
-                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"));
+                    return serde_json::to_value(result).map_err(|e| internal(e.to_string()));
                 };
                 let expected_dialect = p.expected_command_shell_dialect.as_deref();
                 if expected_dialect != Some(effective.dialect.as_str()) || expected != effective.id
@@ -4572,8 +4414,7 @@ async fn handle_request(
                         Some(effective.dialect.as_str()),
                         call_started,
                     );
-                    return serde_json::to_value(result)
-                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"));
+                    return serde_json::to_value(result).map_err(|e| internal(e.to_string()));
                 }
                 effective_id
             } else {
@@ -4583,11 +4424,11 @@ async fn handle_request(
             let durable_mode = {
                 let st = state.lock().await;
                 if st.shutting_down {
-                    return Err(rpc_err(1001, "host is shutting down", "HOST_SHUTTING_DOWN"));
+                    return Err(host_error("HOST_SHUTTING_DOWN", "host is shutting down"));
                 }
                 sessions::session_mode(&st.db, &p.session_id)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-                    .ok_or_else(|| rpc_err(1007, "session not found", "SESSION_NOT_FOUND"))?
+                    .map_err(|e| internal(e.to_string()))?
+                    .ok_or_else(|| session_not_found("session not found"))?
             };
 
             // Register before permission evaluation so tools.abort can cancel
@@ -4612,10 +4453,10 @@ async fn handle_request(
                 ) {
                     Ok(receiver) => Some(receiver),
                     Err(error_code) if error_code == "HOST_SHUTTING_DOWN" => {
-                        return Err(rpc_err(1001, "host is shutting down", &error_code));
+                        return Err(host_error(&error_code, "host is shutting down"));
                     }
                     Err(error_code) => {
-                        return Err(rpc_err(1008, "tool already executing", &error_code));
+                        return Err(host_error(&error_code, "tool already executing"));
                     }
                 }
             } else if matches!(p.tool_name.as_str(), "Bash" | "GenerateImages") {
@@ -4636,8 +4477,7 @@ async fn handle_request(
                             command_shell_id.clone(),
                             call_started,
                         );
-                        return serde_json::to_value(result)
-                            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"));
+                        return serde_json::to_value(result).map_err(|e| internal(e.to_string()));
                     }
                 }
             } else {
@@ -4651,10 +4491,10 @@ async fn handle_request(
                 ) {
                     Ok(receiver) => Some(receiver),
                     Err(error_code) if error_code == "HOST_SHUTTING_DOWN" => {
-                        return Err(rpc_err(1001, "host is shutting down", &error_code));
+                        return Err(host_error(&error_code, "host is shutting down"));
                     }
                     Err(error_code) => {
-                        return Err(rpc_err(1008, "tool already executing", &error_code));
+                        return Err(host_error(&error_code, "tool already executing"));
                     }
                 }
             };
@@ -4671,14 +4511,14 @@ async fn handle_request(
                 ) = {
                     let mut st = state.lock().await;
                     if st.shutting_down {
-                        return Err(rpc_err(1001, "host is shutting down", "HOST_SHUTTING_DOWN"));
+                        return Err(host_error("HOST_SHUTTING_DOWN", "host is shutting down"));
                     }
                     // Runtime safety policy of a task a plugin created
                     // (`permissions::plugin_task_policy`): the task row is the
                     // only authority, and every call below is resolved against
                     // it instead of the plugin's own declarations.
                     let plugin_task = PluginTaskPolicy::for_session(&st.db, &p.session_id)
-                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                        .map_err(|e| internal(e.to_string()))?;
                     let declared_risk = match plugin_task.as_ref() {
                         Some(policy) => {
                             policy.declared_risk(&p.tool_name, p.declared_risk.as_deref())
@@ -4692,7 +4532,7 @@ async fn handle_request(
                     // instead; external-path gating and the contract modes'
                     // hard deny are untouched by the override.
                     let session_pm = sessions::session_permission_mode(&st.db, &p.session_id)
-                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+                        .map_err(|e| internal(e.to_string()))?
                         .filter(|m| m != "inherit");
                     let effective_pm = match session_pm {
                         Some(m) => m,
@@ -5044,7 +4884,7 @@ async fn handle_request(
                     } => result,
                     _ = wait_for_tool_cancellation(&mut admission_cancellation) => {
                         return serde_json::to_value(tool_aborted_result(&p, call_started))
-                            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"));
+                            .map_err(|e| internal(e.to_string()));
                     }
                 };
                 let _tool_permit = match admitted {
@@ -5123,7 +4963,7 @@ async fn handle_request(
                         review::discard_change(pending);
                     }
                     return serde_json::to_value(tool_aborted_result(&p, call_started))
-                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"));
+                        .map_err(|e| internal(e.to_string()));
                 }
                 let mut bash_options = None;
                 if p.tool_name == "Bash" && remote_workspace.is_none() {
@@ -5139,7 +4979,7 @@ async fn handle_request(
                                 call_started,
                             );
                             return serde_json::to_value(result)
-                                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"));
+                                .map_err(|e| internal(e.to_string()));
                         };
                         let Some(expected) = p.expected_command_shell_id.as_deref() else {
                             let result = shell_failure_result(
@@ -5150,7 +4990,7 @@ async fn handle_request(
                                 call_started,
                             );
                             return serde_json::to_value(result)
-                                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"));
+                                .map_err(|e| internal(e.to_string()));
                         };
                         let expected_dialect = p.expected_command_shell_dialect.as_deref();
                         if expected_dialect != Some(effective.dialect.as_str())
@@ -5165,7 +5005,7 @@ async fn handle_request(
                                 call_started,
                             );
                             return serde_json::to_value(result)
-                                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"));
+                                .map_err(|e| internal(e.to_string()));
                         }
                         (effective.id.clone(), cancellation_receiver.clone())
                     };
@@ -5264,9 +5104,8 @@ async fn handle_request(
                                 if let Some(object) = result.content.as_object_mut() {
                                     object.insert(
                                         "review".to_string(),
-                                        serde_json::to_value(change).map_err(|error| {
-                                            rpc_err(1000, error.to_string(), "INTERNAL")
-                                        })?,
+                                        serde_json::to_value(change)
+                                            .map_err(|error| internal(error.to_string()))?,
                                     );
                                 }
                             }
@@ -5352,7 +5191,7 @@ async fn handle_request(
                 }
                 let _ = audit::append(&st.db, "tool_execute", Some(&p.session_id), execute_audit);
 
-                serde_json::to_value(result).map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))
+                serde_json::to_value(result).map_err(|e| internal(e.to_string()))
             }
             .await;
             clear_bash_cancellation(&state, &p).await;
@@ -5363,11 +5202,11 @@ async fn handle_request(
             let session_id = params
                 .get("sessionId")
                 .and_then(|value| value.as_str())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("sessionId required"))?;
             let tool_call_id = params
                 .get("toolCallId")
                 .and_then(|value| value.as_str())
-                .ok_or_else(|| rpc_err(1002, "toolCallId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("toolCallId required"))?;
             let mut st = state.lock().await;
             // Optional toolName keeps the request backwards compatible: an
             // older caller's untyped abort falls back to the legacy Bash
@@ -5403,7 +5242,7 @@ async fn handle_request(
                 }
             };
             let remote = match sessions::session_summary(&st.db, session_id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+                .map_err(|e| internal(e.to_string()))?
             {
                 Some(_) => remote_tools::session_remote_workspace(&st, session_id)?.is_some(),
                 None => false,
@@ -5445,13 +5284,13 @@ async fn handle_request(
                 })
                 .filter(|items: &Vec<String>| !items.is_empty());
             let st = state.lock().await;
-            let Some(mode) = sessions::session_mode(&st.db, session_id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+            let Some(mode) =
+                sessions::session_mode(&st.db, session_id).map_err(|e| internal(e.to_string()))?
             else {
-                return Err(rpc_err(1007, "session not found", "SESSION_NOT_FOUND"));
+                return Err(session_not_found("session not found"));
             };
             let session_pm = sessions::session_permission_mode(&st.db, session_id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+                .map_err(|e| internal(e.to_string()))?
                 .filter(|value| value != "inherit");
             let effective_pm = session_pm
                 .or_else(|| {
@@ -5491,7 +5330,7 @@ async fn handle_request(
             // The preview the renderer shows is the same gate: a task a plugin
             // created resolves its calls under its own policy here too.
             let plugin_task = PluginTaskPolicy::for_session(&st.db, session_id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             let declared_risk = match plugin_task.as_ref() {
                 Some(policy) => policy.declared_risk(tool_name, declared_risk),
                 None => declared_risk,
@@ -5537,7 +5376,7 @@ async fn handle_request(
             let request_id = params
                 .get("requestId")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "requestId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("requestId required"))?;
             let decision_raw = params
                 .get("decision")
                 .and_then(|v| v.as_str())
@@ -5549,10 +5388,7 @@ async fn handle_request(
             };
             let mut st = state.lock().await;
             st.resolve_permission(request_id, decision)
-                .map_err(|code| {
-                    let c = if code == "NOT_FOUND" { 1007 } else { 1000 };
-                    rpc_err(c, code.clone(), &code)
-                })?;
+                .map_err(|code| host_error(&code, code.clone()))?;
             Ok(json!({ "ok": true }))
         }
         "permissions.listSessionGrants" => {
@@ -5603,7 +5439,7 @@ async fn handle_request(
             let execution_id = params
                 .get("executionId")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "executionId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("executionId required"))?;
             let sender = {
                 let mut st = state.lock().await;
                 st.plugin_execs.remove(execution_id)
@@ -5613,21 +5449,21 @@ async fn handle_request(
                     let _ = sender.send(params.clone());
                     Ok(json!({ "ok": true }))
                 }
-                None => Err(rpc_err(1003, "unknown executionId", "NOT_FOUND")),
+                None => Err(not_found("unknown executionId")),
             }
         }
         "plugins.loadDev" => {
             let path = params
                 .get("path")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "path required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("path required"))?;
             let mut st = state.lock().await;
             let plugin = st.plugins.load_dev(path).map_err(|e| {
                 let msg = e.to_string();
                 if msg.contains("PLUGIN_INVALID") {
-                    rpc_err(1009, msg, "PLUGIN_INVALID")
+                    host_error("PLUGIN_INVALID", msg)
                 } else {
-                    rpc_err(1010, msg, "PLUGIN_LOAD_FAILED")
+                    host_error("PLUGIN_LOAD_FAILED", msg)
                 }
             })?;
             // A development plugin owns its declared provider rows the same way
@@ -5643,12 +5479,12 @@ async fn handle_request(
             let id = params
                 .get("id")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("id required"))?;
             let mut st = state.lock().await;
             let plugin = st
                 .plugins
                 .set_enabled(id, true)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             if let Some(current) = plugin.as_ref() {
                 if let Err(error) = crate::plugins::reconcile_plugin(
                     &st.db,
@@ -5666,12 +5502,12 @@ async fn handle_request(
             let id = params
                 .get("id")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("id required"))?;
             let mut st = state.lock().await;
             let plugin = st
                 .plugins
                 .set_enabled(id, false)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             // The declaration still exists, so the rows stay and are turned
             // off: a re-enable restores the credential the user already gave.
             if plugin.is_some() {
@@ -5686,7 +5522,7 @@ async fn handle_request(
             let id = params
                 .get("id")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("id required"))?;
             // Hold the configuration-sync lock while the intent is cleared: a
             // running sync captured the settings before awaiting the remote and
             // would otherwise save that stale copy afterwards, resurrecting the
@@ -5696,7 +5532,7 @@ async fn handle_request(
             let ok = st
                 .plugins
                 .uninstall(id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             if ok {
                 if let Err(error) = crate::plugins::remove_plugin_providers(&st.db, &st.secrets, id)
                 {
@@ -5720,7 +5556,7 @@ async fn handle_request(
             let id = params
                 .get("id")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("id required"))?;
             let st = state.lock().await;
             let plugin = st.plugins.list().into_iter().find(|p| p.id == id);
             Ok(json!({
@@ -5731,7 +5567,7 @@ async fn handle_request(
             let path = params
                 .get("path")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "path required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("path required"))?;
             let enable = params
                 .get("enable")
                 .and_then(|v| v.as_bool())
@@ -5761,7 +5597,7 @@ async fn handle_request(
             let path = params
                 .get("path")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "path required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("path required"))?;
             let enable = params
                 .get("enable")
                 .and_then(|v| v.as_bool())
@@ -5798,7 +5634,7 @@ async fn handle_request(
             let path = params
                 .get("path")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "path required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("path required"))?;
             let st = state.lock().await;
             let inspection = st.plugins.inspect_package(path).map_err(plugin_err)?;
             Ok(json!({ "inspection": inspection }))
@@ -5807,7 +5643,7 @@ async fn handle_request(
             let id = params
                 .get("id")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("id required"))?;
             let permissions = params
                 .get("permissions")
                 .cloned()
@@ -5817,14 +5653,14 @@ async fn handle_request(
             let plugin = st
                 .plugins
                 .grant_permissions(id, permissions)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "plugin": plugin }))
         }
         "plugins.revokePermissions" => {
             let id = params
                 .get("id")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("id required"))?;
             let permissions = params
                 .get("permissions")
                 .cloned()
@@ -5834,14 +5670,14 @@ async fn handle_request(
             let plugin = st
                 .plugins
                 .revoke_permissions(id, permissions)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "plugin": plugin }))
         }
         "plugins.setAutoUpdate" => {
             let id = params
                 .get("id")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("id required"))?;
             let enabled = params
                 .get("enabled")
                 .and_then(|v| v.as_bool())
@@ -5850,20 +5686,20 @@ async fn handle_request(
             let plugin = st
                 .plugins
                 .set_auto_update(id, enabled)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "plugin": plugin }))
         }
         "plugins.setScope" => {
             let id = params
                 .get("id")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("id required"))?;
             let scope = parse_scope(&params)?;
             let mut st = state.lock().await;
             let plugin = st
                 .plugins
                 .set_scope(id, scope)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "plugin": plugin }))
         }
 
@@ -5885,7 +5721,7 @@ async fn handle_request(
         "mcp.upsert" => {
             let input: crate::mcp_servers::McpServerInput =
                 serde_json::from_value(params.get("server").cloned().unwrap_or(params.clone()))
-                    .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+                    .map_err(|e| invalid_params(e.to_string()))?;
             let mut st = state.lock().await;
             let server = st.mcp_servers.upsert(input).map_err(scope_err)?;
             Ok(json!({ "server": server }))
@@ -5975,7 +5811,7 @@ async fn handle_request(
             let source = params
                 .get("path")
                 .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "path required", "INVALID_PARAMS"))?
+                .ok_or_else(|| invalid_params("path required"))?
                 .to_string();
             let input = parse_skill_input(&params)?;
             let mut st = state.lock().await;
@@ -5996,7 +5832,7 @@ async fn handle_request(
                 .and_then(Value::as_str)
                 .map(|value| CapabilityLevel::parse(Some(value)))
                 .transpose()
-                .map_err(|error| rpc_err(1002, error.to_string(), "INVALID_PARAMS"))?;
+                .map_err(|error| invalid_params(error.to_string()))?;
             let project_path = params.get("projectPath").and_then(Value::as_str);
             let mut st = state.lock().await;
             match st
@@ -6015,7 +5851,7 @@ async fn handle_request(
                 .and_then(Value::as_str)
                 .map(|value| CapabilityLevel::parse(Some(value)))
                 .transpose()
-                .map_err(|error| rpc_err(1002, error.to_string(), "INVALID_PARAMS"))?;
+                .map_err(|error| invalid_params(error.to_string()))?;
             let project_path = params.get("projectPath").and_then(Value::as_str);
             let mut st = state.lock().await;
             let ok = st
@@ -6140,9 +5976,9 @@ async fn handle_request(
             let url = params
                 .get("url")
                 .and_then(Value::as_str)
-                .ok_or_else(|| rpc_err(1002, "url required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("url required"))?;
             crate::network_proxy::set_system_proxy_relay(url)
-                .map_err(|message| rpc_err(1002, message, "INVALID_PARAMS"))?;
+                .map_err(|message| invalid_params(message))?;
             Ok(json!({ "ok": true }))
         }
         "market.refresh" => {
@@ -6161,7 +5997,7 @@ async fn handle_request(
             let plugins = st
                 .plugins
                 .market_search(query, category)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             Ok(json!({
                 "plugins": plugins,
                 "providerId": "official",
@@ -6172,7 +6008,7 @@ async fn handle_request(
             let id = params
                 .get("id")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("id required"))?;
             let st = state.lock().await;
             let plugin = st.plugins.market_get(id).map_err(plugin_err)?;
             Ok(json!({ "plugin": plugin }))
@@ -6181,7 +6017,7 @@ async fn handle_request(
             let id = params
                 .get("id")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("id required"))?;
             let version = params.get("version").and_then(|v| v.as_str());
             let enable = params
                 .get("enable")
@@ -6231,7 +6067,7 @@ async fn handle_request(
             let id = params
                 .get("id")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("id required"))?;
             // Do not take AppState: the install holds that lock while bytes
             // arrive, and waiting on it would make cancel a no-op.
             let cancelled = crate::plugins::progress::cancel_active_install();
@@ -6246,7 +6082,7 @@ async fn handle_request(
             let updates = st
                 .plugins
                 .check_updates(refresh_remote)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "updates": updates, "plugins": st.plugins.list() }))
         }
         "market.applyUpdates" => {
@@ -6264,19 +6100,19 @@ async fn handle_request(
             let settings = st
                 .db
                 .get_setting("app")
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+                .map_err(|e| internal(e.to_string()))?
                 .unwrap_or_else(|| json!({}));
             let dismissed = settings
                 .get("onboardingDismissed")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
             let providers = providers::list_providers(&st.db, &st.secrets, true)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             let has_provider = !providers.is_empty();
             let has_secret = providers.iter().any(|p| p.has_secret);
             let has_project = st.workspace.get().is_some();
-            let session_count = sessions::session_count(&st.db)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            let session_count =
+                sessions::session_count(&st.db).map_err(|e| internal(e.to_string()))?;
             let has_session = session_count > 0;
             let steps = vec![
                 json!({"id":"provider","title":"Add a model provider","done": has_provider, "action":"settings.providers"}),
@@ -6301,15 +6137,11 @@ async fn handle_request(
             let payload = params.get("payload").cloned().unwrap_or(json!({}));
             let st = state.lock().await;
             audit::append(&st.db, kind, session_id, payload)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "ok": true }))
         }
 
-        _ => Err(rpc_err(
-            -32601,
-            format!("method not found: {method}"),
-            "NOT_FOUND",
-        )),
+        _ => Err(not_found(format!("method not found: {method}"))),
     }
 }
 
@@ -6331,9 +6163,9 @@ mod tests {
     use tokio::sync::{mpsc, Mutex};
 
     use super::{
-        capability_err, handle_request, parse_capability_query, parse_capability_target,
+        capability_err, handle_request, internal, parse_capability_query, parse_capability_target,
         peek_jsonrpc_id, provider_rpc_err, request_budget_ms, resolve_plan_workspace,
-        resolve_tool_workspace, resolve_tool_workspace_for_call, response_for, rpc_err, scope_err,
+        resolve_tool_workspace, resolve_tool_workspace_for_call, response_for, scope_err,
         skill_err, with_request_budget, JsonRpcError, RPC_REQUEST_BUDGET_MS,
     };
     use crate::agent_capabilities::CapabilityLevel;
@@ -7343,7 +7175,7 @@ mod tests {
         );
         assert_eq!(unflushed.error.unwrap().code, 1000);
 
-        let handler_error = || rpc_err(1000, "db is locked", "INTERNAL");
+        let handler_error = || internal("db is locked");
         let handler_failed = response_for(Value::Null, Err(handler_error()), Ok(()));
         assert_eq!(handler_failed.error.unwrap().message, "db is locked");
 

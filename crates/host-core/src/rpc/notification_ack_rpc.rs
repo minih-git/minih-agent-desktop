@@ -4,7 +4,7 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
-use super::{rpc_err, AppState, JsonRpcError};
+use super::{internal, invalid_params, AppState, JsonRpcError};
 use crate::{db::NOTIFICATION_KEEP, notifications};
 
 fn timestamp(value: &Value, field: &str) -> Result<i64, JsonRpcError> {
@@ -12,13 +12,7 @@ fn timestamp(value: &Value, field: &str) -> Result<i64, JsonRpcError> {
         .as_str()
         .and_then(|raw| chrono::DateTime::parse_from_rfc3339(raw).ok())
         .map(|stamp| stamp.timestamp_millis())
-        .ok_or_else(|| {
-            rpc_err(
-                1002,
-                format!("{field} must be an RFC3339 timestamp"),
-                "INVALID_PARAMS",
-            )
-        })
+        .ok_or_else(|| invalid_params(format!("{field} must be an RFC3339 timestamp")))
 }
 
 pub(super) async fn mark_read(
@@ -29,14 +23,14 @@ pub(super) async fn mark_read(
         .get("id")
         .and_then(Value::as_str)
         .filter(|id| !id.trim().is_empty())
-        .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+        .ok_or_else(|| invalid_params("id required"))?;
     let expected = match params.get("expectedCreatedAt") {
         None | Some(Value::Null) => None,
         Some(value) => Some(timestamp(value, "expectedCreatedAt")?),
     };
     let st = state.lock().await;
     let ok = notifications::mark_read_versioned(&st.db, id, expected)
-        .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?;
+        .map_err(|error| internal(error.to_string()))?;
     Ok(json!({ "ok": ok }))
 }
 
@@ -49,13 +43,9 @@ pub(super) async fn mark_all_read(
         Some(value) => {
             let rows = value
                 .as_array()
-                .ok_or_else(|| rpc_err(1002, "pluginRows must be an array", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("pluginRows must be an array"))?;
             if rows.len() > NOTIFICATION_KEEP as usize {
-                return Err(rpc_err(
-                    1002,
-                    "pluginRows exceeds the inbox limit",
-                    "INVALID_PARAMS",
-                ));
+                return Err(invalid_params("pluginRows exceeds the inbox limit"));
             }
             let mut versions = Vec::with_capacity(rows.len());
             for row in rows {
@@ -63,9 +53,7 @@ pub(super) async fn mark_all_read(
                     .get("id")
                     .and_then(Value::as_str)
                     .filter(|id| !id.trim().is_empty())
-                    .ok_or_else(|| {
-                        rpc_err(1002, "pluginRows entries need an id", "INVALID_PARAMS")
-                    })?;
+                    .ok_or_else(|| invalid_params("pluginRows entries need an id"))?;
                 let created_at = timestamp(
                     row.get("createdAt").unwrap_or(&Value::Null),
                     "pluginRows createdAt",
@@ -77,6 +65,6 @@ pub(super) async fn mark_all_read(
     };
     let st = state.lock().await;
     notifications::mark_all_read_versioned(&st.db, versions.as_deref())
-        .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?;
+        .map_err(|error| internal(error.to_string()))?;
     Ok(json!({ "ok": true }))
 }

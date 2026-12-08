@@ -323,7 +323,7 @@ async fn get_needs_tasks_manage_while_roster_and_list_need_tasks_read() {
     )
     .await
     .expect_err("tasks.read does not reach get");
-    assert_eq!(refused.code, 1003);
+    assert_eq!(refused.code, 1013);
     assert_eq!(error_code(&refused), "PERMISSION_DENIED");
 
     // The read surface itself is open to the same plugin.

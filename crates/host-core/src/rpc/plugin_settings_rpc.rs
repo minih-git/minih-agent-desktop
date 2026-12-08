@@ -1,6 +1,6 @@
 //! Internal Electron-to-Host settings persistence. Plugins cannot choose an RPC
 //! method or another identity: the runtime binds pluginId to the loaded plugin.
-use super::{rpc_err, AppState, JsonRpcError};
+use super::{host_error, AppState, JsonRpcError};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::sync::Arc;
@@ -18,12 +18,12 @@ pub(super) async fn update(
     params: Value,
 ) -> Result<Value, JsonRpcError> {
     let input: Request = serde_json::from_value(params)
-        .map_err(|_| rpc_err(-32602, "invalid plugin settings update", "PLUGIN_INVALID"))?;
+        .map_err(|_| host_error("PLUGIN_INVALID", "invalid plugin settings update"))?;
     let st = state.lock().await;
     let plugin = st
         .plugins
         .get(&input.plugin_id)
-        .ok_or_else(|| rpc_err(-32602, "plugin is not installed", "PLUGIN_NOT_FOUND"))?;
+        .ok_or_else(|| host_error("PLUGIN_NOT_FOUND", "plugin is not installed"))?;
     let defaults = plugin
         .settings
         .iter()
@@ -36,5 +36,5 @@ pub(super) async fn update(
         .collect();
     crate::plugins::settings::update(&st.data_dir, &input.plugin_id, defaults, input.patch)
         .map(|_| serde_json::json!({"updated": true}))
-        .map_err(|error| rpc_err(-32000, error.to_string(), "PLUGIN_INVALID"))
+        .map_err(|error| host_error("PLUGIN_INVALID", error.to_string()))
 }

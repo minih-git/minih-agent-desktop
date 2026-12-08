@@ -16,24 +16,12 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
+use super::params::required_str;
 use super::worktree_rpc::to_rpc;
-use super::{rpc_err, session_collaboration_rpc_err, JsonRpcError};
+use super::{internal, not_found, session_collaboration_rpc_err, JsonRpcError};
 use crate::session_worktrees::git::GitRunner;
 use crate::state::AppState;
 use crate::task_workspace;
-
-fn internal(error: impl ToString) -> JsonRpcError {
-    rpc_err(1000, error.to_string(), "INTERNAL")
-}
-
-fn param<'a>(params: &'a Value, name: &str) -> Result<&'a str, JsonRpcError> {
-    params
-        .get(name)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| rpc_err(1002, format!("{name} required"), "INVALID_PARAMS"))
-}
 
 /// Read one task back after the workspace work changed it.
 async fn read_task(state: &Arc<Mutex<AppState>>, task_id: &str) -> Result<Value, JsonRpcError> {
@@ -86,14 +74,14 @@ pub(super) async fn handle(
             }))
         }
         "task.workspace.retry" => {
-            let task_id = param(&params, "taskId")?;
+            let task_id = required_str(&params, "taskId")?;
             task_workspace::prepare(state, &git, task_id)
                 .await
                 .map_err(to_rpc)?;
             Ok(json!({ "task": read_task(state, task_id).await? }))
         }
         "task.archive" => {
-            let task_id = param(&params, "taskId")?;
+            let task_id = required_str(&params, "taskId")?;
             // The person's second click on a refusal; absent means "not yet".
             let discard = params
                 .get("discard")
@@ -110,14 +98,14 @@ pub(super) async fn handle(
         // steps. `gh` is constructed here so the domain keeps its injectable
         // reader and every test drives a scripted one.
         "task.delivery.check" => {
-            let task_id = param(&params, "taskId")?;
+            let task_id = required_str(&params, "taskId")?;
             let gh = crate::task_delivery::GhCli::default();
             crate::task_delivery::check(state, &git, &gh, task_id)
                 .await
                 .map_err(session_collaboration_rpc_err)
         }
         "task.delivery.merge" => {
-            let task_id = param(&params, "taskId")?;
+            let task_id = required_str(&params, "taskId")?;
             let gh = crate::task_delivery::GhCli::default();
             crate::task_delivery::merge(state, &git, &gh, task_id)
                 .await
@@ -238,7 +226,7 @@ fn experience(
             Ok(json!({ "tasks": db.experience_pending(limit).map_err(internal)? }))
         }
         "task.experience.claim" => {
-            let task_id = param(params, "taskId")?;
+            let task_id = required_str(params, "taskId")?;
             let lease = params
                 .get("leaseMs")
                 .and_then(Value::as_i64)
@@ -247,14 +235,14 @@ fn experience(
             Ok(json!({ "claimed": claimed.is_some(), "state": claimed }))
         }
         "task.experience.input" => {
-            let task_id = param(params, "taskId")?;
+            let task_id = required_str(params, "taskId")?;
             // A task the person already deleted is not an error for the drain: it
             // answers with no input and the caller moves on.
             let input = db.experience_input(task_id).map_err(internal)?;
             Ok(json!({ "input": input }))
         }
         "task.experience.complete" => {
-            let task_id = param(params, "taskId")?;
+            let task_id = required_str(params, "taskId")?;
             let entries = params
                 .get("entries")
                 .and_then(Value::as_array)
@@ -276,7 +264,7 @@ fn experience(
             Ok(json!({ "result": result }))
         }
         "task.experience.fail" => {
-            let task_id = param(params, "taskId")?;
+            let task_id = required_str(params, "taskId")?;
             let code = params
                 .get("code")
                 .and_then(Value::as_str)
@@ -287,15 +275,15 @@ fn experience(
             Ok(json!({ "state": state }))
         }
         "task.experience.skip" => {
-            let task_id = param(params, "taskId")?;
+            let task_id = required_str(params, "taskId")?;
             let state = db.experience_skip(task_id).map_err(internal)?;
             Ok(json!({ "state": state }))
         }
         "task.experience.list" => {
-            let employee = param(params, "employeeSessionId")?;
+            let employee = required_str(params, "employeeSessionId")?;
             let entries = db.experience_list(employee).map_err(internal)?;
             Ok(json!({ "entries": entries }))
         }
-        _ => Err(rpc_err(1007, "unknown experience method", "NOT_FOUND")),
+        _ => Err(not_found("unknown experience method")),
     }
 }

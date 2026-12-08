@@ -11,7 +11,9 @@ use std::time::Instant;
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, Mutex};
 
-use super::{emit_notification, rpc_err, AppState, JsonRpcError};
+use super::{
+    emit_notification, host_error, internal, invalid_argument, not_found, AppState, JsonRpcError,
+};
 use crate::todos::{self, TodoRefusal, TodoSnapshot, TodoWriteError};
 use crate::tools::{ToolsExecuteParams, ToolsExecuteResult};
 
@@ -27,20 +29,18 @@ const CURRENT_CONTENT_PREVIEW_CHARS: usize = 80;
 pub fn get_from(state: &AppState, session_id: &str) -> Result<Value, JsonRpcError> {
     validate_session_id(session_id)?;
     let snapshot = todos::get(&state.db, session_id)
-        .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?
-        .ok_or_else(|| rpc_err(1007, "session not found", "NOT_FOUND"))?;
-    serde_json::to_value(snapshot).map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))
+        .map_err(|error| internal(error.to_string()))?
+        .ok_or_else(|| not_found("session not found"))?;
+    serde_json::to_value(snapshot).map_err(|error| internal(error.to_string()))
 }
 
 fn validate_session_id(session_id: &str) -> Result<(), JsonRpcError> {
     if session_id.trim().is_empty() {
-        return Err(rpc_err(1002, "sessionId required", "INVALID_ARGUMENT"));
+        return Err(invalid_argument("sessionId required"));
     }
     if session_id.starts_with(NATIVE_PI_SESSION_PREFIX) {
-        return Err(rpc_err(
-            1002,
+        return Err(invalid_argument(
             "native Pi sessions keep no Desktop checklist",
-            "INVALID_ARGUMENT",
         ));
     }
     Ok(())
@@ -88,7 +88,7 @@ pub async fn execute_write(
     let committed = {
         let st = state.lock().await;
         if st.shutting_down {
-            return Err(rpc_err(1001, "host is shutting down", "HOST_SHUTTING_DOWN"));
+            return Err(host_error("HOST_SHUTTING_DOWN", "host is shutting down"));
         }
         todos::replace_for_turn(&st.db, &p.session_id, p.turn_id.as_deref(), &normalized)
     };
@@ -98,13 +98,10 @@ pub async fn execute_write(
             let (code, message, denied) = refusal_wire(refusal);
             return Ok(refused(p, code, message, denied, started));
         }
-        Err(TodoWriteError::Internal(error)) => {
-            return Err(rpc_err(1000, error.to_string(), "INTERNAL"))
-        }
+        Err(TodoWriteError::Internal(error)) => return Err(internal(error.to_string())),
     };
 
-    let payload = serde_json::to_value(&snapshot)
-        .map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?;
+    let payload = serde_json::to_value(&snapshot).map_err(|error| internal(error.to_string()))?;
     emit_notification(tx, "todos.changed", payload).await;
 
     let summary = summary_of(&snapshot);
@@ -731,7 +728,7 @@ mod tests {
             .call("todos.set", json!({"sessionId": second, "todos": []}))
             .await
             .unwrap_err();
-        assert_eq!(set.code, -32601);
+        assert_eq!(set.code, 1007);
         assert_eq!(set.data.unwrap()["errorCode"], "NOT_FOUND");
         // Drain the two committed snapshots, then prove the unknown method
         // added nothing.

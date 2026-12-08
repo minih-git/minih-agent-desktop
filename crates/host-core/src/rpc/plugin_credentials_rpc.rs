@@ -11,7 +11,7 @@
 //! disabled or unloaded — the metadata comes from the installed manifest, not
 //! from the plugin process.
 
-use super::{rpc_err, AppState, JsonRpcError};
+use super::{host_error, internal, invalid_params, not_found, AppState, JsonRpcError};
 use crate::plugins::credentials::{self, CredentialError};
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -132,11 +132,7 @@ pub(super) async fn handle(
                 .map_err(credential_err)?;
             Ok(serde_json::json!({ "fields": fields }))
         }
-        other => Err(rpc_err(
-            -32601,
-            format!("method not found: {other}"),
-            "NOT_FOUND",
-        )),
+        other => Err(not_found(format!("method not found: {other}"))),
     }
 }
 
@@ -144,7 +140,7 @@ fn parse<T: serde::de::DeserializeOwned>(
     params: Value,
     message: &'static str,
 ) -> Result<T, JsonRpcError> {
-    serde_json::from_value(params).map_err(|_| rpc_err(-32602, message, "INVALID_PARAMS"))
+    serde_json::from_value(params).map_err(|_| invalid_params(message))
 }
 
 /// A slot belongs to a plugin this host has registered. A disabled plugin
@@ -154,28 +150,25 @@ fn installed(
     plugin_id: &str,
 ) -> Result<crate::plugins::PluginSummary, JsonRpcError> {
     st.plugins.get(plugin_id).ok_or_else(|| {
-        rpc_err(
-            1007,
-            format!("plugin {plugin_id} is not installed"),
+        host_error(
             "PLUGIN_NOT_FOUND",
+            format!("plugin {plugin_id} is not installed"),
         )
     })
 }
 fn credential_err(error: CredentialError) -> JsonRpcError {
     match error {
-        CredentialError::PluginInvalid(message) => rpc_err(1009, message, "PLUGIN_INVALID"),
+        CredentialError::PluginInvalid(message) => host_error("PLUGIN_INVALID", message),
         CredentialError::SlotNotDeclared(message) => {
-            rpc_err(1002, message, "CREDENTIAL_SLOT_NOT_DECLARED")
+            host_error("CREDENTIAL_SLOT_NOT_DECLARED", message)
         }
-        CredentialError::Invalid(message) => rpc_err(1002, message, "CREDENTIAL_INVALID"),
+        CredentialError::Invalid(message) => host_error("CREDENTIAL_INVALID", message),
         CredentialError::InstanceRequired(message) => {
-            rpc_err(1002, message, "CREDENTIAL_INSTANCE_REQUIRED")
+            host_error("CREDENTIAL_INSTANCE_REQUIRED", message)
         }
-        CredentialError::Limit(message) => rpc_err(1002, message, "CREDENTIAL_LIMIT"),
-        CredentialError::NotConfigured(message) => {
-            rpc_err(1007, message, "CREDENTIAL_NOT_CONFIGURED")
-        }
-        CredentialError::Storage(message) => rpc_err(1000, message, "INTERNAL"),
+        CredentialError::Limit(message) => host_error("CREDENTIAL_LIMIT", message),
+        CredentialError::NotConfigured(message) => host_error("CREDENTIAL_NOT_CONFIGURED", message),
+        CredentialError::Storage(message) => internal(message),
     }
 }
 

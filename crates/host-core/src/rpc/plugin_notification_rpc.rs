@@ -51,7 +51,7 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
-use super::{json, rpc_err, AppState, JsonRpcError, Value};
+use super::{host_error, internal, invalid_argument, json, AppState, JsonRpcError, Value};
 use crate::db::{ms_to_ts, now_ms, Database, NOTIFICATION_KEEP};
 use crate::notifications::Notification;
 
@@ -109,13 +109,8 @@ struct Delivery {
 
 impl Delivery {
     fn parse(params: Value) -> Result<Self, JsonRpcError> {
-        let input: CreateRequest = serde_json::from_value(params).map_err(|_| {
-            rpc_err(
-                -32602,
-                "pluginNotification.create parameters are invalid",
-                "INVALID_ARGUMENT",
-            )
-        })?;
+        let input: CreateRequest = serde_json::from_value(params)
+            .map_err(|_| invalid_argument("pluginNotification.create parameters are invalid"))?;
         let kind = match input.kind.trim() {
             "alert" => ALERT_KIND,
             "digest" => DIGEST_KIND,
@@ -133,7 +128,7 @@ impl Delivery {
 }
 
 fn boundary_err(field: &str, rule: &str) -> JsonRpcError {
-    rpc_err(-32602, format!("{field} {rule}"), "INVALID_ARGUMENT")
+    invalid_argument(format!("{field} {rule}"))
 }
 
 fn too_long(field: &str, unit: &str, max: usize) -> JsonRpcError {
@@ -242,14 +237,10 @@ pub(super) async fn create(
     // holds, so a delivery cannot land between "plugin removed" and "its rows
     // deleted" and leave an orphan in the inbox.
     if st.plugins.get(&delivery.plugin_id).is_none() {
-        return Err(rpc_err(
-            -32602,
-            "plugin is not installed",
-            "PLUGIN_NOT_FOUND",
-        ));
+        return Err(host_error("PLUGIN_NOT_FOUND", "plugin is not installed"));
     }
     let (id, notification) =
-        store(&st.db, &delivery).map_err(|error| rpc_err(1000, error.to_string(), "INTERNAL"))?;
+        store(&st.db, &delivery).map_err(|error| internal(error.to_string()))?;
     Ok(json!({ "id": id, "notification": notification }))
 }
 
@@ -264,11 +255,7 @@ pub(super) fn delete_for_plugin(db: &Database, plugin_id: &str) -> Result<(), Js
         .map(|_| ())
         .map_err(|error| {
             tracing::error!(plugin = plugin_id, %error, "plugin notification cleanup failed");
-            rpc_err(
-                1000,
-                format!("plugin notifications were not removed: {error}"),
-                "INTERNAL",
-            )
+            internal(format!("plugin notifications were not removed: {error}"))
         })
 }
 

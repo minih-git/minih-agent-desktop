@@ -1077,24 +1077,67 @@ JSON-RPC 错误携带一个数字 `code` 以及 `data.errorCode`，后者是来�
 | 代码 | 错误代码 | 意义 |
 |---|---|---|
 | 1000 | INTERNAL | 意外主机故障 |
+| 1000 | CONFIG_SYNC_AUTH | sync authentication failed |
+| 1000 | CONFIG_SYNC_DEPENDENCY | a dependency of the sync operation failed |
+| 1000 | CONFIG_SYNC_IO | local sync file read or write failed |
+| 1000 | CONFIG_SYNC_NETWORK | the sync transport failed before a status was available |
+| 1000 | CONFIG_SYNC_RATE_LIMIT | the sync endpoint throttled the call |
+| 1000 | CONFIG_SYNC_REDIRECT | the sync endpoint redirected the call |
+| 1000 | CONFIG_SYNC_REMOTE | router backup object, authentication, quota, or availability failure |
+| 1000 | CONFIG_SYNC_SERVER | the sync endpoint answered with a server fault |
+| 1000 | CONFIG_SYNC_TIMEOUT | the sync call did not finish in time |
+| 1000 | TURN_RUNNING | the session has a turn running; the history mutation is refused |
 | 1001 | UNAUTHORIZED | missing/invalid 握手或功能 |
 | 1001 | HOST_SHUTTING_DOWN | 主机在 EOF 后正在排空，拒绝了该调用 |
+| 1001 | CONFIG_SYNC_LOCKED | the local encrypted sync vault is not unlocked |
 | 1002 | INVALID_PARAMS | 架构验证失败 |
 | 1002 | MODEL_ALIAS_TOO_LONG | 提供商行别名超过 60 个码点 |
 | 1002 | MODEL_BINDINGS_DEGRADED | 存储模型绑定不可读；拒绝显式替换模型数组 |
+| 1002 | LIMIT_EXCEEDED | 超过 64 MiB 的 NDJSON 请求行；Electron 在写入管道前拒绝；若主机仍读到该行，则读完余下部分、尽量从截断前缀取出请求 id 再应答，stdin 读取器继续运行 |
+| 1002 | INVALID_ARGUMENT | request schema/args invalid where the call has no narrower code |
+| 1002 | SCHEDULE_NOT_DUE | the automation's next occurrence has not arrived |
+| 1002 | SCHEDULE_ALREADY_RUNNING | this automation already has a run in flight |
+| 1002 | TOOL_DISABLED_IN_PLAN | the tool is not available while a plan drives the turn |
+| 1002 | SHELL_NOT_FOUND | no effective platform shell is available after catalog fallback |
+| 1002 | CREDENTIAL_SLOT_NOT_DECLARED | the plugin manifest declares no such credential slot |
+| 1002 | CREDENTIAL_INVALID | the stored or submitted credential value is malformed |
+| 1002 | CREDENTIAL_INSTANCE_REQUIRED | a multi-instance slot needs the instance id |
+| 1002 | CREDENTIAL_LIMIT | the slot already holds its ceiling of instances |
+| 1002 | PROJECT_MEMORY_TOO_LARGE | merging the folders' pinned memory would pass the 32 KiB cap |
+| 1002 | COMMAND_SHELL_INVALID | the requested command shell id is unknown |
+| 1002 | CAPABILITY_UNAVAILABLE | the operation needs a capability this surface does not have |
+| 1002 | CONFIG_SYNC_INVALID | invalid sync configuration, password, path, request, or approval input |
+| 1002 | CONFIG_SYNC_LIMIT_EXCEEDED | encrypted sync state exceeded an entity, object, resource, archive, or decompression bound |
+| 1002 | CONFIG_SYNC_UNSUPPORTED | the vault format or router backup conditional-write capability is unsupported |
+| 1002 | CONFIG_SYNC_CRYPTO | authenticated encryption, object identity, or ciphertext validation failed |
+| 1002 | CONFIG_SYNC_MAPPING_REQUIRED | imported project-scoped configuration needs an explicit local folder or group mapping |
 | 1003 | NOT_FOUND | 实体缺失（遗留槽位，为旧调用方保留） |
+| 1004 | UNSUPPORTED | the operation has no implementation on this platform |
+| 1004 | TOOL_DENIED | permission denied or forbidden by the session mode |
 | 1006 | RATE_LIMITED | 某个按调用方计的预算窗口已耗尽 |
 | 1007 | NOT_FOUND | 实体缺失 |
 | 1007 | SESSION_NOT_FOUND | 点名的会话不存在；工具请求永远不会回退到全局工作区 |
+| 1007 | CREDENTIAL_NOT_CONFIGURED | the credential slot exists but holds no value |
+| 1007 | PLUGIN_NOT_FOUND | the plugin id is not installed |
 | 1008 | CONFLICT | busy/conflict 状态 |
 | 1008 | AGENT_BUSY | 该会话有一个正在运行的回合 |
 | 1008 | MEMORY_REVISION_CONFLICT | 学习记忆更新携带了过期的 `revision` |
 | 1008 | MEMORY_DUPLICATE_CONTENT | 该作用域内已有存活记忆持有相同内容 |
+| 1008 | PLAN_CONFIGURATION_BLOCKED | the setting cannot change while a plan approval or run is open |
+| 1008 | TOOL_TURN_CANCELLED | the turn that asked for the call is no longer running |
+| 1008 | IDEMPOTENCY_CONFLICT | a queue or turn idempotency key was reused with different input |
+| 1008 | TOOL_BUSY | a tool call with this id is already executing |
+| 1008 | INVALID_STATE | the entity exists but is not in a state this call accepts |
+| 1008 | MEMORY_UNDO_CONFLICT | the memory changed after the automatic pass |
+| 1008 | MEMORY_UNDO_ALREADY_DONE | this curation batch was already undone |
+| 1008 | CONFIG_SYNC_CONFLICT | remote head, vault identity, or approval digest conflict |
 | 1009 | PLUGIN_INVALID | manifest/validation 失败 |
 | 1010 | PLUGIN_LOAD_FAILED | enable/load 失败 |
 | 1011 | PROTOCOL_MISMATCH | `app.handshake` 协议版本不匹配 |
 | 1012 | PLUGIN_INTEGRITY | 包 checksum/signature 不匹配 |
 | 1013 | PLUGIN_PERMISSION_DENIED | 插件缺少该调用所需的权限 |
+| 1013 | PERMISSION_DENIED | the plugin lacks the declared permission the call needs |
+| 1013 | CONFIG_SYNC_SECURITY | the sync transport refused the request: untrusted host, TLS, or authenticity |
 | 1014 | PLUGIN_NETWORK | 市场 download/catalog 拉取失败 |
 | 1015 | MCP_INVALID | 用户 MCP 服务器定义校验失败 |
 | 1015 | PLAN_* | 所有 Plan/Goal 检查点失败（`PLAN_APPROVAL_TIMEOUT`、`PLAN_APPROVAL_STALE`、`PLAN_APPROVAL_INTERRUPTED`、`PLAN_SESSION_NOT_FOUND`、`PLAN_WORKSPACE_REQUIRED`……）共用此槽位；由字符串码区分 |
@@ -1103,10 +1146,18 @@ JSON-RPC 错误携带一个数字 `code` 以及 `data.errorCode`，后者是来�
 | 1018 | CAPABILITY_INVALID | Agent 能力 root/scope 设置校验失败 |
 | 1019 | PLUGIN_CANCELLED | 用户在下载过程中取消了市场安装 |
 | 1025 | WORKTREE_* | 所有隔离会话 worktree 失败（`WORKTREE_NOT_GIT`、`WORKTREE_CONFLICT`、`WORKTREE_PROJECT_DIRTY`、`WORKTREE_MISSING` 等）共用此槽位，以字符串代码区分 |
+| 1026 | MEMORY_TOMBSTONED | the memory was deleted; a tombstone blocks re-adding the same content |
+| 1026 | MEMORY_PROVENANCE_REQUIRED | a preference or feedback entry must cite the user's own messages |
+| 1026 | MEMORY_CREDENTIAL_DETECTED | the memory looked like it carried a credential |
+| 1026 | MEMORY_INVALID_FIELD | a memory field carried a value outside its allowed set |
+| 1026 | MEMORY_RATIONALE_TOO_LARGE | the memory rationale exceeded its byte ceiling |
+| 1026 | MEMORY_CONTENT_TOO_LARGE | the memory content exceeded its byte ceiling |
+| 1026 | MEMORY_EMPTY_CONTENT | the memory content was empty after trimming |
 | -32029 | HOST_OVERLOADED | RPC 调度程序容量已耗尽 |
+| -32030 | HOST_RPC_TIMEOUT | the request exceeded its wall-clock budget |
 | -32601 | — | 未知方法 |
+| -32601 | METHOD_NOT_FOUND | unknown method on this surface |
 | -32700 | — | 无法解析的请求行 |
-| 1002 | LIMIT_EXCEEDED | 超过 64 MiB 的 NDJSON 请求行；Electron 在写入管道前拒绝；若主机仍读到该行，则读完余下部分、尽量从截断前缀取出请求 id 再应答，stdin 读取器继续运行 |
 
 编号 1020–1024 已随外部插件中心在
 [ADR 0332](/adr/0332-own-plugin-distribution-repository) 中退役，保留为空号，不再重新分配。

@@ -3,7 +3,7 @@
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
-use super::{rpc_err, JsonRpcError};
+use super::{host_error, internal, invalid_params, not_found, JsonRpcError};
 use crate::{background_tasks, state::AppState};
 
 pub(super) async fn handle(
@@ -27,15 +27,15 @@ pub(super) async fn handle(
                 .get("id")
                 .and_then(|v| v.as_str())
                 .filter(|id| !id.trim().is_empty())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("id required"))?;
             let st = state.lock().await;
             match background_tasks::task_output(&st.background_tasks, id).await {
                 Ok(Some(output)) => Ok(output),
                 // `NOT_FOUND` is the registered, documented code for an unknown
                 // entity id; a dedicated TASK_NOT_FOUND would be a new contract
                 // (ErrorCodes + 08-error-codes) for no behavioural gain.
-                Ok(None) => Err(rpc_err(1007, "task not found", "NOT_FOUND")),
-                Err(message) => Err(rpc_err(1000, message, "INTERNAL")),
+                Ok(None) => Err(not_found("task not found")),
+                Err(message) => Err(internal(message)),
             }
         }
         "backgroundTasks.stop" => {
@@ -43,20 +43,19 @@ pub(super) async fn handle(
                 .get("id")
                 .and_then(|v| v.as_str())
                 .filter(|id| !id.trim().is_empty())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("id required"))?;
             let st = state.lock().await;
             // Signalling is enough: the supervisor kills the tree, records the
             // terminal state, and bumps the change counter, which fans out the
             // `backgroundTasks.changed` notification for this same task.
             let found = background_tasks::stop_task(&st.background_tasks, id)
                 .await
-                .map_err(|message| rpc_err(1000, message, "INTERNAL"))?;
+                .map_err(|message| internal(message))?;
             Ok(json!({ "ok": true, "found": found }))
         }
-        _ => Err(rpc_err(
-            -32601,
-            "unknown background task method",
+        _ => Err(host_error(
             "METHOD_NOT_FOUND",
+            "unknown background task method",
         )),
     }
 }

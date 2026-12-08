@@ -1,4 +1,7 @@
-use super::{json, plan_rpc_err, rpc_err, AppState, JsonRpcError, Value};
+use super::{
+    host_error, internal, invalid_params, json, not_found, plan_rpc_err, AppState, JsonRpcError,
+    Value,
+};
 use crate::{scheduled, sessions};
 
 #[cfg(test)]
@@ -33,8 +36,7 @@ fn handle_with_workspace_policy(
 ) -> Result<Value, JsonRpcError> {
     match method {
         "scheduled.list" => {
-            let tasks = scheduled::list_tasks(&st.db)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            let tasks = scheduled::list_tasks(&st.db).map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "tasks": tasks }))
         }
         "scheduled.create" => {
@@ -50,8 +52,8 @@ fn handle_with_workspace_policy(
             if params.get("schedule").is_some() && params.get("workspacePath").is_none() {
                 params["workspacePath"] = json!(workspace);
             }
-            let task = scheduled::create_task(&st.db, &params)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            let task =
+                scheduled::create_task(&st.db, &params).map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "task": task }))
         }
         "scheduled.update" => {
@@ -64,19 +66,17 @@ fn handle_with_workspace_policy(
             ) && params.get("schedule").is_none()
             {
                 let id = params.get("id").and_then(Value::as_str).unwrap_or("");
-                let existing = scheduled::get_task(&st.db, id)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                let existing =
+                    scheduled::get_task(&st.db, id).map_err(|e| internal(e.to_string()))?;
                 if existing.is_some_and(|task| task.schedule.is_some() && !task.calendar_configured)
                 {
-                    return Err(rpc_err(1002,
-                        "Confirm a calendar time and provide schedule when changing this task to Daily or Weekly",
-                        "INVALID_PARAMS"));
+                    return Err(invalid_params("Confirm a calendar time and provide schedule when changing this task to Daily or Weekly"));
                 }
             }
             if params.get("schedule").is_some() {
                 let id = params.get("id").and_then(Value::as_str).unwrap_or("");
-                let existing = scheduled::get_task(&st.db, id)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                let existing =
+                    scheduled::get_task(&st.db, id).map_err(|e| internal(e.to_string()))?;
                 if allow_workspace_override && params.get("workspacePath").is_some() {
                     // The desktop form may explicitly move a task to another
                     // saved project. Conversation tools stay project-scoped.
@@ -90,17 +90,16 @@ fn handle_with_workspace_policy(
                 }
             }
             let task = scheduled::update_task(&st.db, &params)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-                .ok_or_else(|| rpc_err(1007, "task not found", "NOT_FOUND"))?;
+                .map_err(|e| internal(e.to_string()))?
+                .ok_or_else(|| not_found("task not found"))?;
             Ok(json!({ "task": task }))
         }
         "scheduled.delete" => {
             let id = params
                 .get("id")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
-            let ok = scheduled::delete_task(&st.db, id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .ok_or_else(|| invalid_params("id required"))?;
+            let ok = scheduled::delete_task(&st.db, id).map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "ok": ok }))
         }
         "scheduled.import" => {
@@ -109,8 +108,8 @@ fn handle_with_workspace_policy(
                 .and_then(|v| v.as_array())
                 .cloned()
                 .unwrap_or_default();
-            let imported = scheduled::import_tasks(&st.db, &tasks)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            let imported =
+                scheduled::import_tasks(&st.db, &tasks).map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "imported": imported }))
         }
         "scheduled.run" => {
@@ -118,45 +117,38 @@ fn handle_with_workspace_policy(
                 .get("automatic")
                 .is_some_and(|value| !value.is_boolean())
             {
-                return Err(rpc_err(
-                    1002,
-                    "automatic must be a boolean",
-                    "INVALID_PARAMS",
-                ));
+                return Err(invalid_params("automatic must be a boolean"));
             }
             let id = params
                 .get("id")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("id required"))?;
             let task = scheduled::get_task(&st.db, id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-                .ok_or_else(|| rpc_err(1007, "task not found", "NOT_FOUND"))?;
+                .map_err(|e| internal(e.to_string()))?
+                .ok_or_else(|| not_found("task not found"))?;
             let automatic = params
                 .get("automatic")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
             let now = crate::db::now_ms();
-            if scheduled::automation::running(&st.db, id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-            {
-                return Err(rpc_err(
-                    1002,
-                    "task is already running",
+            if scheduled::automation::running(&st.db, id).map_err(|e| internal(e.to_string()))? {
+                return Err(host_error(
                     "SCHEDULE_ALREADY_RUNNING",
+                    "task is already running",
                 ));
             }
             if automatic
                 && (!task.enabled
                     || !scheduled::automation::due(&st.db, now)
-                        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+                        .map_err(|e| internal(e.to_string()))?
                         .iter()
                         .any(|due| due == id))
             {
-                return Err(rpc_err(1002, "task is no longer due", "SCHEDULE_NOT_DUE"));
+                return Err(host_error("SCHEDULE_NOT_DUE", "task is no longer due"));
             }
             if automatic {
                 scheduled::automation::reschedule(&st.db, id, now)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                    .map_err(|e| internal(e.to_string()))?;
             }
             // Both contract modes need a human to approve their proposal (D198),
             // so neither can run unattended.
@@ -166,7 +158,7 @@ fn handle_with_workspace_policy(
             let settings = st
                 .db
                 .get_setting("app")
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+                .map_err(|e| internal(e.to_string()))?
                 .unwrap_or_else(|| json!({}));
             let options = sessions::SessionCreateOptions {
                 title: Some(task.title.clone()),
@@ -209,7 +201,7 @@ fn handle_with_workspace_policy(
             let target_project = options.project_path.clone();
             let reused = if task.session_mode == "reuse" {
                 scheduled::reusable_session(&st.db, id, target_project.as_deref())
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+                    .map_err(|e| internal(e.to_string()))?
             } else {
                 None
             };
@@ -227,7 +219,7 @@ fn handle_with_workspace_policy(
                         options,
                         crate::session_origin::SessionOriginFields::scheduled(id),
                     )
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+                    .map_err(|e| internal(e.to_string()))?
                     .id
                 }
             };
@@ -238,11 +230,11 @@ fn handle_with_workspace_policy(
                     if starting_fresh {
                         let _ = sessions::delete_session(&st.db, &session_id);
                     }
-                    return Err(rpc_err(1000, error.to_string(), "INTERNAL"));
+                    return Err(internal(error.to_string()));
                 }
             };
             let task = scheduled::get_task(&st.db, id)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+                .map_err(|e| internal(e.to_string()))?
                 .unwrap_or(task);
             Ok(json!({
                 "sessionId": session_id,
@@ -253,14 +245,14 @@ fn handle_with_workspace_policy(
         }
         "scheduled.due" => {
             let ids = scheduled::automation::due(&st.db, crate::db::now_ms())
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "ids": ids }))
         }
         "scheduled.finishRun" => {
             let run_id = params
                 .get("runId")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "runId required", "INVALID_PARAMS"))?;
+                .ok_or_else(|| invalid_params("runId required"))?;
             let status = params
                 .get("status")
                 .and_then(|v| v.as_str())
@@ -271,7 +263,7 @@ fn handle_with_workspace_policy(
                 status,
                 params.get("errorCode").and_then(|v| v.as_str()),
             )
-            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+            .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "ok": ok }))
         }
         "scheduled.listRuns" => {
@@ -284,39 +276,37 @@ fn handle_with_workspace_policy(
                 .unwrap_or(false)
             {
                 if task_id.is_some() {
-                    return Err(rpc_err(
-                        1002,
+                    return Err(invalid_params(
                         "latestPerTask cannot be scoped to a single task",
-                        "INVALID_PARAMS",
                     ));
                 }
-                let runs = scheduled::latest_run_per_task(&st.db)
-                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                let runs =
+                    scheduled::latest_run_per_task(&st.db).map_err(|e| internal(e.to_string()))?;
                 return Ok(json!({ "runs": runs }));
             }
             let limit = params.get("limit").and_then(|v| v.as_i64()).unwrap_or(50);
             let runs = scheduled::list_runs(&st.db, task_id, limit)
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
+                .map_err(|e| internal(e.to_string()))?;
             Ok(json!({ "runs": runs }))
         }
 
-        _ => Err(rpc_err(1007, "unknown scheduled method", "NOT_FOUND")),
+        _ => Err(not_found("unknown scheduled method")),
     }
 }
 
 fn validate_schedule_input(params: &Value) -> Result<(), JsonRpcError> {
     if let Some(schedule) = params.get("schedule").filter(|value| !value.is_null()) {
-        let parsed: scheduled::timing::Schedule = serde_json::from_value(schedule.clone())
-            .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+        let parsed: scheduled::timing::Schedule =
+            serde_json::from_value(schedule.clone()).map_err(|e| invalid_params(e.to_string()))?;
         parsed
             .validate()
-            .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+            .map_err(|e| invalid_params(e.to_string()))?;
         if params
             .get("prompt")
             .and_then(Value::as_str)
             .is_some_and(|prompt| prompt.trim().is_empty())
         {
-            return Err(rpc_err(1002, "prompt required", "INVALID_PARAMS"));
+            return Err(invalid_params("prompt required"));
         }
     }
     Ok(())
@@ -324,7 +314,7 @@ fn validate_schedule_input(params: &Value) -> Result<(), JsonRpcError> {
 
 fn validate_execution_input(params: &Value) -> Result<(), JsonRpcError> {
     scheduled::automation::validate_execution_input(params)
-        .map_err(|error| rpc_err(1002, error.to_string(), "INVALID_PARAMS"))
+        .map_err(|error| invalid_params(error.to_string()))
 }
 
 #[cfg(test)]

@@ -66,8 +66,9 @@ use std::sync::Arc;
 
 use tokio::sync::Mutex;
 
+use super::params::{optional_i64, optional_text, required_str, required_text};
 use super::worktree_rpc::to_rpc;
-use super::{json, rpc_err, AppState, JsonRpcError, Value};
+use super::{host_error, internal, invalid_params, json, not_found, AppState, JsonRpcError, Value};
 use crate::plugin_tasks::{self, Grant};
 use crate::plugins::PluginSummary;
 use crate::session_worktrees::git::GitRunner;
@@ -106,7 +107,7 @@ pub(super) async fn handle(
             let limit = optional_i64(&params, "limit")?;
             let st = state.lock().await;
             grant(&st, &plugin_id, &[READ])?;
-            let cursor = optional_str(&params, "cursor")?;
+            let cursor = optional_text(&params, "cursor", MAX_ID_CHARS)?;
             plugin_tasks::list(&st.db, plugin_tasks::LedgerQuery { limit, cursor }).map_err(map)
         }
         // `tasks.manage`, not `tasks.read`: one task by id is manage-scoped
@@ -179,11 +180,7 @@ pub(super) async fn handle(
             let st = state.lock().await;
             plugin_tasks::owner(&st.db, task_id).map_err(map)
         }
-        _ => Err(rpc_err(
-            -32601,
-            "unknown plugin task method",
-            "METHOD_NOT_FOUND",
-        )),
+        _ => Err(host_error("METHOD_NOT_FOUND", "unknown plugin task method")),
     }
 }
 
@@ -208,7 +205,7 @@ async fn create(state: Arc<Mutex<AppState>>, params: Value) -> Result<Value, Jso
     let title = required_text(&params, "title", plugin_tasks::MAX_TITLE_CHARS)?;
     let prompt = required_text(&params, "prompt", plugin_tasks::MAX_PROMPT_CHARS)?;
     let project_id = optional_i64(&params, "projectId")?;
-    let max_permission = optional_str(&params, "maxPermission")?;
+    let max_permission = optional_text(&params, "maxPermission", MAX_ID_CHARS)?;
 
     // Everything the transaction owns — quotas, the row, its provenance, the
     // audit record, the inbox row — happens under the host state lock, so two
@@ -248,7 +245,7 @@ async fn create(state: Arc<Mutex<AppState>>, params: Value) -> Result<Value, Jso
     let st = state.lock().await;
     let task = crate::tasks::get_task(&st.db, &created.task.id)
         .map_err(map)?
-        .ok_or_else(|| rpc_err(1007, "the task vanished after it was created", "NOT_FOUND"))?;
+        .ok_or_else(|| not_found("the task vanished after it was created"))?;
     // `none` (no project to prepare) and `ready` are the two states that can
     // take a prompt; `preparing` and `failed` cannot. This is what the
     // workspace step produced, not a claim that a turn is running: the task is
@@ -291,9 +288,9 @@ fn grant(st: &AppState, plugin_id: &str, wanted: &[&str]) -> Result<Grant, JsonR
     let plugin = st
         .plugins
         .get(plugin_id)
-        .ok_or_else(|| rpc_err(1007, "plugin is not installed", "NOT_FOUND"))?;
+        .ok_or_else(|| not_found("plugin is not installed"))?;
     if !plugin.enabled {
-        return Err(rpc_err(1003, "plugin is disabled", "PERMISSION_DENIED"));
+        return Err(host_error("PERMISSION_DENIED", "plugin is disabled"));
     }
     // `tasks.read` and `tasks.manage` are independent grants, so a method that
     // accepts either is satisfied by either one.
@@ -304,10 +301,9 @@ fn grant(st: &AppState, plugin_id: &str, wanted: &[&str]) -> Result<Grant, JsonR
             .any(|granted| granted == permission)
     });
     if !held {
-        return Err(rpc_err(
-            1003,
-            format!("plugin lacks {}", wanted.join(" or ")),
+        return Err(host_error(
             "PERMISSION_DENIED",
+            format!("plugin lacks {}", wanted.join(" or ")),
         ));
     }
     let declared = declared_tasks(&plugin)?;
@@ -346,26 +342,12 @@ fn declared_tasks(plugin: &PluginSummary) -> Result<DeclaredTasks, JsonRpcError>
     else {
         return Ok(declared);
     };
-    let raw = std::fs::read_to_string(Path::new(path).join("manifest.json")).map_err(|error| {
-        rpc_err(
-            1000,
-            format!("plugin manifest is unavailable: {error}"),
-            "INTERNAL",
-        )
-    })?;
-    let manifest: Value = serde_json::from_str(&raw).map_err(|error| {
-        rpc_err(
-            1000,
-            format!("plugin manifest is unreadable: {error}"),
-            "INTERNAL",
-        )
-    })?;
+    let raw = std::fs::read_to_string(Path::new(path).join("manifest.json"))
+        .map_err(|error| internal(format!("plugin manifest is unavailable: {error}")))?;
+    let manifest: Value = serde_json::from_str(&raw)
+        .map_err(|error| internal(format!("plugin manifest is unreadable: {error}")))?;
     if manifest.get("id").and_then(Value::as_str) != Some(plugin.id.as_str()) {
-        return Err(rpc_err(
-            1000,
-            "plugin manifest does not match its registry row",
-            "INTERNAL",
-        ));
+        return Err(internal("plugin manifest does not match its registry row"));
     }
     let Some(manage) = manifest.get("tasks").and_then(|tasks| tasks.get("manage")) else {
         return Ok(declared);
@@ -388,21 +370,29 @@ fn map(error: anyhow::Error) -> JsonRpcError {
         .unwrap_or("INTERNAL")
         .trim()
         .to_string();
-    let rpc_code = match code.as_str() {
-        "INVALID_ARGUMENT" | "INVALID_PARAMS" | "LIMIT_EXCEEDED" => 1002,
-        "PERMISSION_DENIED" => 1003,
-        "RATE_LIMITED" => 1006,
-        "NOT_FOUND" => 1007,
-        // A task that exists and is not in a state this call accepts: the same
-        // class as a conflict, and the code the plugin SDK's error union names.
-        "CONFLICT" | "IDEMPOTENCY_CONFLICT" | "INVALID_STATE" => 1008,
-        _ => return rpc_err(1000, message, "INTERNAL"),
-    };
-    rpc_err(rpc_code, message, &code)
+    // Only the codes this surface documents reach the caller as themselves. A
+    // task that exists and is not in a state this call accepts reports
+    // `INVALID_STATE`, the string the plugin SDK names; it shares the conflict
+    // slot. Anything else is a host fault and has always answered `INTERNAL`.
+    if !matches!(
+        code.as_str(),
+        "INVALID_ARGUMENT"
+            | "INVALID_PARAMS"
+            | "LIMIT_EXCEEDED"
+            | "PERMISSION_DENIED"
+            | "RATE_LIMITED"
+            | "NOT_FOUND"
+            | "CONFLICT"
+            | "IDEMPOTENCY_CONFLICT"
+            | "INVALID_STATE"
+    ) {
+        return internal(message);
+    }
+    host_error(&code, &message)
 }
 
 fn invalid(key: &str, rule: &str) -> JsonRpcError {
-    rpc_err(1002, format!("{key} {rule}"), "INVALID_PARAMS")
+    invalid_params(format!("{key} {rule}"))
 }
 
 /// The plugin identity is a budget and permission key, so it is normalized: a
@@ -428,48 +418,4 @@ fn plugin_id(params: &Value) -> Result<String, JsonRpcError> {
         ));
     }
     Ok(value.to_string())
-}
-
-/// A required string bounded by `limit` characters, with the bound named in
-/// the error. `limit` is the data layer's own constant, so the boundary refuses
-/// exactly what the row would have refused one hop later.
-fn required_text<'a>(params: &'a Value, key: &str, limit: usize) -> Result<&'a str, JsonRpcError> {
-    params
-        .get(key)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty() && value.chars().count() <= limit)
-        .ok_or_else(|| invalid(key, &format!("must be 1 to {limit} characters")))
-}
-
-/// A required id: the same bound every id on this surface shares.
-fn required_str<'a>(params: &'a Value, key: &str) -> Result<&'a str, JsonRpcError> {
-    required_text(params, key, MAX_ID_CHARS)
-}
-
-fn optional_str<'a>(params: &'a Value, key: &str) -> Result<Option<&'a str>, JsonRpcError> {
-    match params.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(value)) => {
-            let value = value.trim();
-            if value.is_empty() {
-                return Err(invalid(key, "must not be empty"));
-            }
-            if value.chars().count() > MAX_ID_CHARS {
-                return Err(invalid(key, &format!("exceeds {MAX_ID_CHARS} characters")));
-            }
-            Ok(Some(value))
-        }
-        Some(_) => Err(invalid(key, "must be a string")),
-    }
-}
-
-fn optional_i64(params: &Value, key: &str) -> Result<Option<i64>, JsonRpcError> {
-    match params.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(value) => value
-            .as_i64()
-            .map(Some)
-            .ok_or_else(|| invalid(key, "must be an integer")),
-    }
 }

@@ -341,7 +341,10 @@ async fn the_host_rejects_what_it_cannot_store() {
         let error = call(&state, METHOD, params.clone())
             .await
             .expect_err(&format!("must be rejected: {params}"));
-        assert_eq!(error.code, -32602, "rejected with a params error: {params}");
+        assert_eq!(
+            error.code, 1002,
+            "rejected with a parameter error on the documented slot: {params}"
+        );
         assert_eq!(
             error_code(&error),
             "INVALID_ARGUMENT",
@@ -660,7 +663,7 @@ async fn a_delivery_after_uninstall_is_rejected() {
     )
     .await
     .expect_err("a departed plugin cannot deliver");
-    assert_eq!(rejected.code, -32602);
+    assert_eq!(rejected.code, 1007);
     assert_eq!(error_code(&rejected), "PLUGIN_NOT_FOUND");
     assert_eq!(rows_for(&state, "acme.notify").await, 0);
 

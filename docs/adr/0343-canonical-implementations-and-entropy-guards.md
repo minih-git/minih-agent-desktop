@@ -304,6 +304,128 @@ removed text and the reason each removal is not a policy loss are listed in
 checking that nothing else states them (the §16.1 E2E record template and the
 §17 commit body/column rule).
 
+### Batch 6 (2026-12-08)
+
+**Concept changed.** "Which numeric slot an `errorCode` travels on" had no
+single implementation. `rpc_err(<number>, …)` was written at 683 call sites,
+four local factories (`config_sync_rpc_err`, `session_collaboration_rpc_err`,
+`plugin_session_rpc_err`, `plugin_tasks_rpc::map`) each inlined their own
+number table, and `plan_rpc_err` / `worktree_rpc::to_rpc` hard-coded 1015 and
+1025. `crates/host-core/src/rpc/errors.rs` now holds the one `SLOTS`/`FAMILIES`
+table plus typed constructors; call sites name only the string, and `rpc_err`
+is deleted.
+
+**Spec table is the authority, mechanically.** `rpc/errors_tests.rs` parses §7
+of `docs/spec/03-runtime/06-host-rpc-protocol.md`, asserts every documented pair
+has the same slot here, every registered slot is documented (or a member of a
+documented `PLAN_*` / `WORKTREE_*` family), and the en and zh-CN tables agree row
+for row. 33 pairs host-core already emitted but the table never listed were added
+to §7 in both languages, so the table became complete rather than partial.
+
+**Wire impact (numeric only; every string is unchanged).** Fifteen call sites
+moved to their documented slot — the table in
+`docs/architecture/entropy/progress.md` lists each one: two `NOT_FOUND` reads off
+the legacy 1003, four unknown-entity answers off `-32601`, `PERMISSION_DENIED`
+off 1003 onto 1013, `PLUGIN_INVALID` off `-32602`/`-32000` onto 1009,
+`PLUGIN_NOT_FOUND` off `-32602` onto 1007, `INTERNAL` off `-32000` onto 1000,
+`INVALID_PARAMS`/`INVALID_ARGUMENT` off `-32602` onto 1002, and `INVALID_ARGUMENT`
+off 1001 onto 1002. No TypeScript consumer reads a host numeric code; the
+registry test matches strings and still passes.
+
+**Decisions inside the batch.** `INVALID_STATE` keeps its string (the plugin SDK
+documents it; renaming would change a plugin-visible value, which P1 forbids) and
+is registered on the conflict slot. `NOT_FOUND` keeps its legacy 1003 row for old
+callers while the live table answers 1007, and `errors_tests` exempts exactly that
+pair. `plugin_webhook_rpc`'s `not_found`/`conflict` keep returning
+`anyhow::Error`: they are domain failures inside a transaction, not RPC answers.
+
+**Guard.** The registry gained the `host-rpc-error-slot` concept and
+`SCAN_PATHSPECS` now includes `crates`, so a new numeric slot at a call site
+fails `pnpm lint`. Proved by a probe file that the check rejected and by its
+removal restoring a clean run.
+
+**Equivalence.** Every numeric `rpc_err` pair was extracted per file before and
+after. Nineteen pairs differ and each is either a correction above or a pair that
+moved from a computed expression to a named constructor; nothing else changed.
+
+### Batch 6 follow-up — the dynamic paths (2026-12-08)
+
+**The batch-6 proof had a blind spot.** It compared literal `rpc_err` call sites,
+which is 654 of them and every one of the 24 corrections. It could not see the ten
+sites where the slot or the code is computed, nor the helpers that derive a code
+from a domain `CODE: message` string — and `host_error` was replacing an
+unregistered code's string with `INTERNAL`. Every `CONFIG_SYNC_*` failure and the
+retract reply's `TURN_RUNNING` therefore started reporting `INTERNAL` where they
+used to report their own name. That is a change to a frozen value, so it is a
+defect, not a design choice.
+
+**Decision.** `host_error` and `host_error_with_data` never rewrite the string. An
+unregistered code keeps its string and takes the `INTERNAL` slot, which is the
+transport detail a code without a documented slot gets; it is logged so the gap
+stays visible. Registering the code is the fix, and a machine check enforces it.
+
+**Registered because they reach the wire with their own string.**
+`CONFIG_SYNC_AUTH`, `_DEPENDENCY`, `_IO`, `_NETWORK`, `_RATE_LIMIT`, `_REDIRECT`,
+`_REMOTE`, `_SERVER`, `_TIMEOUT` on 1000 (each was already the slot that path
+chose), and `TURN_RUNNING` on 1000. `CONFIG_SYNC_SECURITY` moved 1003 → 1013:
+1003 is the legacy NOT_FOUND slot, 1013 is the permission-denied slot. Both
+languages of §7 carry every row, and `errors_tests` keeps them equal.
+
+**Kept as INTERNAL, explicitly.** A translator that replaced the code before the
+reply was built keeps that shape. `errors_tests` records each such code, and each
+one a helper merely forwards without a documented slot, in
+`UNREGISTERED_ALLOWED` with what happens to it: `HEADERS_INVALID`,
+`MANDATE_REQUIRED`, `NOT_STORED`, `PLUGIN_MARKET_{INVALID,UNTRUSTED_HOST,YANKED}`,
+`PLUGIN_CREDENTIAL_PURGE_FAILED`, `PLUGIN_HOST_TOO_OLD`, `PROVIDER_INVALID`,
+`PROVIDER_OWNED_BY_PLUGIN`, `SKILL_IO`, `SKILL_LIMIT_EXCEEDED`,
+`PROJECT_ARCHIVE_{CONFLICT,INVALID,IO,LIMIT_EXCEEDED}`,
+`MODEL_SYSTEM_PROMPT_TOO_LONG` are replaced by a boundary code, so their strings
+never reach a caller. A code a helper forwards with no documented slot keeps its
+string on 1000 and carries a `SLOTS` row instead.
+
+**Two paths now report a documented slot instead of the generic one.** The retract
+reply answered 1000 for `PERMISSION_DENIED`; it answers 1013. The tool-cancellation
+registry answered 1000 for `HOST_SHUTTING_DOWN` and `TOOL_BUSY` through the bash
+path; they answer 1001 and 1008. These are corrections, listed in
+`DECIDED_CORRECTIONS` in `errors_tests.rs` alongside the reason.
+
+**Guard.** `every_domain_error_prefix_is_registered` scans the crate for
+`"CODE: message"` literals and fails when a code is neither registered nor in
+`UNREGISTERED_ALLOWED`. It found 27 real gaps on its first run.
+
+**Lesson recorded for the remaining batches.** A before/after proof must cover
+every path that can produce the value, not only the paths that spell it literally.
+A computed code and a domain prefix are the same kind of input as a literal, and a
+fallback that rewrites a frozen value is a defect the compiler will not catch.
+
+### Batch 7 (2026-12-08)
+
+**Concept changed.** "Read one typed parameter out of an RPC `params` object" had
+five copies: three full readers (`conversation_archive/rpc.rs`,
+`rpc/memory_rpc.rs`, `rpc/plugin_tasks_rpc.rs`) and two identical single-string
+helpers (`task_rpc::param`, `worktree_rpc::str_param`). `rpc/params.rs` is now the
+one reader, with a per-shape function and the bound as a parameter.
+
+**One copy disagreed in a way that lost data (B5).** `memory_rpc::required_str`
+validated the trimmed text and returned the untrimmed one, so an id sent as
+`"  mem_01J  "` was looked up with its spaces and read as missing. Every required
+read now returns what it validated, pinned by
+`rpc/params_tests.rs::a_required_string_comes_back_trimmed`.
+
+**Visible changes.** Two, both intended: the refusal message is
+`"{key} is required"` everywhere (it was `"{key} required"` in three copies), and
+`memory_rpc` now trims identifiers before using them. The bounded reads kept their
+256-code-point ceiling by passing it, not by keeping a second function.
+
+**Two optionals stay distinct.** `optional_str` returns the value as sent, because
+`Some("")` is how an update clears a stored field; `optional_text` is the bounded
+identifier reader. Folding them together would have silently changed what an
+update does.
+
+**Guard.** The `rpc-param-reader` concept fails a sixth declaration anywhere under
+the scanned roots; `task_stage.rs` and `plugin_sessions.rs` are allow entries with
+the reason "domain layer, `anyhow::Error` rather than a JSON-RPC answer".
+
 ## Consequences
 
 - A new helper that duplicates a registered concept fails `pnpm lint`, with the
@@ -322,7 +444,7 @@ Recorded so a later batch does not have to re-ask.
 - **P1 — Rust numeric wire codes.** Where a Rust host RPC writes a numeric slot
   that contradicts `docs/spec/03-runtime/06-host-rpc-protocol.md`, the slot is
   corrected to the documented one and the string `errorCode` never changes;
-  undocumented-but-real pairs are added to the spec table. Item 6, later batch.
+  undocumented-but-real pairs are added to the spec table. Landed in batch 6.
 - **P2 — Project-path key case sensitivity.** No change: keys stay
   case-sensitive and only scope matching stays case-insensitive. Item 4 keeps
   them as two functions.

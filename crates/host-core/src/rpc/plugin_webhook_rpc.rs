@@ -20,7 +20,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use super::{plugin_session_rpc_err, rpc_err, JsonRpcError};
+use super::{host_error, plugin_session_rpc_err, JsonRpcError};
 use crate::db::{now_ms, Database};
 
 /// Pending events returned when the caller names no page size.
@@ -704,10 +704,9 @@ pub(super) fn handle(db: &Database, method: &str, params: Value) -> Result<Value
         "plugin.webhook.purge" => purge(db, &params),
         "plugin.webhook.prune" => prune(db, &params),
         _ => {
-            return Err(rpc_err(
-                -32601,
-                "unknown plugin webhook method",
+            return Err(host_error(
                 "METHOD_NOT_FOUND",
+                "unknown plugin webhook method",
             ))
         }
     };
