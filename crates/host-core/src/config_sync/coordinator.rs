@@ -529,6 +529,7 @@ pub(super) async fn sync_once(
         ));
         {
             let st = state.lock().await;
+            capture_cache::note_skipped(&st, &outcome.skipped);
             if outcome.held.is_empty() {
                 clear_pending(&st)?;
             } else {

@@ -73,6 +73,9 @@ pub(super) mod remote;
 #[path = "engine_test_support.rs"]
 pub(crate) mod engine_test_support;
 #[cfg(test)]
+#[path = "engine_behavior_tests.rs"]
+mod behavior_tests;
+#[cfg(test)]
 #[path = "engine_v2_tests.rs"]
 mod v2_tests;
 pub(crate) use apply::{apply_entity, mapped_project_paths};
