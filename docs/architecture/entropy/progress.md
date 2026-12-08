@@ -419,3 +419,28 @@ renderer's `DEFAULT/MIN/MAX_DAILY_TOKEN_BUDGET` aliases fail the deletion test.
 | `node --test apps/desktop/test/plugin-runtime-error-code.test.mjs` | 14 passed; with the batch-1 body restored, 6 fail |
 | `vitest run src/wire-error-code.test.ts` (racp) | 7 passed; with `errorCodeOf` restored, 2 fail |
 | `vitest run src/rpc-error.test.ts` (shared) | 29 passed |
+
+### Blank-code wire edge case (2026-12-08, fifth commit)
+
+Re-review verified blockers 1–3 and items 4–5, and found one gap: the empty-string
+tightening in `rpcErrorCode` changes `rpcErrorToWire` output for one shape, while
+ADR 0343 still said the wire shape was untouched.
+
+- Measurement, both versions run side by side on
+  `Object.assign(new Error("m"), { data: { errorCode: "" }, errorCode: "X" })`:
+  before → `{"code":-32000,"message":"m","data":{"errorCode":""}}`,
+  after → `{"code":-32000,"message":"m","data":{"errorCode":"X"}}`.
+  `rpcErrorFromWire` on the same wire value: before → no `errorCode`; after →
+  `errorCode: "X"`, with `data` copied as the peer sent it.
+- Every other shape (blank flat only, blank nested only, a normal host error, a
+  flat-only code, scalar data) is byte-identical.
+- No producer in this repository emits a blank `errorCode`, so the tightening
+  stays; it is now pinned instead of implied.
+- `packages/shared/src/rpc-error.test.ts` gained 3 tests (32 total): the `toWire`
+  row, the `fromWire` row, and a row asserting the other five shapes are unchanged
+  by the tightening.
+- ADR 0343's "Not changed" sentence was corrected and the edge case recorded with
+  the before/after wire text.
+
+**Gates.** `vitest run src/rpc-error.test.ts` → 32 passed; `docs` package tests →
+13 passed; `pnpm lint` → pass (canonical guard 3 concepts / 0 violations).

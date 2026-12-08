@@ -140,8 +140,25 @@ a non-empty string, so an empty `data.errorCode` can no longer shadow a real
 
 No other migrated call site changes output for an empty-string code.
 
-**Not changed:** the `rpcErrorToWire` / `rpcErrorFromWire` wire shape, every
-string `errorCode` value, IPC shapes, moved persisted data, the process model.
+**Not changed:** every string `errorCode` value, IPC shapes, moved persisted
+data, the process model.
+
+**The wire shape is unchanged for every producer-emitted shape, with one
+recorded edge case.** Tightening `rpcErrorCode` to ignore an empty string means an
+internally inconsistent input — a blank `data.errorCode` next to a non-empty
+`errorCode` — now carries the flat code instead of the blank nested one:
+
+```
+input  Object.assign(new Error("m"), { data: { errorCode: "" }, errorCode: "X" })
+before { code: -32000, message: "m", data: { errorCode: "" } }
+after  { code: -32000, message: "m", data: { errorCode: "X" } }
+```
+
+`rpcErrorFromWire` on the same shape now yields `errorCode: "X"` where it
+previously yielded none, copying `data` as the peer sent it. No producer in this
+repository emits a blank `errorCode`, so no real message changes; both rows are
+pinned in `rpc-error.test.ts` so the difference stays deliberate rather than
+rediscovered later.
 
 **Frozen wire surfaces deliberately left on their old readers.** `RACP` is a
 frozen external shape (AGENTS § 4), so `packages/racp/src/jsonrpc.ts`
