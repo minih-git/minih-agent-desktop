@@ -10,6 +10,8 @@ const REASON_KEYS: Record<ConfigSyncPendingApproval["reason"], string> = {
   dependency: "settings.configSync.approvalReason.dependency",
   mapping: "settings.configSync.approvalReason.mapping",
   conflict: "settings.configSync.approvalReason.conflict",
+  credential: "settings.configSync.approvalReason.credential",
+  pluginInstall: "settings.configSync.approvalReason.pluginInstall",
 };
 
 /**

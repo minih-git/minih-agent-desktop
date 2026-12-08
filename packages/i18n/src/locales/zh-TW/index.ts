@@ -1471,6 +1471,8 @@ sklm: {
         dependency: "需要憑據或相依項目",
         mapping: "需要本機資料夾對應",
         conflict: "需要處理衝突",
+        credential: "帳戶憑證",
+        pluginInstall: "外掛安裝",
       },
       previewTitle: "設定預覽",
       previewSupported: "支援項目：{{count}}",

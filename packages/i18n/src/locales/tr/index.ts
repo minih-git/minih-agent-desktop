@@ -1478,6 +1478,8 @@ sklm: {
         dependency: "Gizli bilgi veya bağımlılık gerekli",
         mapping: "Yerel klasör eşlemesi gerekli",
         conflict: "Çakışma incelemesi gerekli",
+        credential: "Kayıtlı kimlik bilgisi",
+        pluginInstall: "Eklenti kurulumu",
       },
       previewTitle: "Kurulum önizlemesi",
       previewSupported: "Desteklenen öğeler: {{count}}",

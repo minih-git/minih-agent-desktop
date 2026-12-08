@@ -130,7 +130,14 @@ export type ConfigSyncPendingApproval = {
   domain: ConfigSyncDomain;
   entityId: string;
   label: string;
-  reason: "newDevice" | "securityChange" | "dependency" | "mapping" | "conflict";
+  reason:
+    | "newDevice"
+    | "securityChange"
+    | "credential"
+    | "pluginInstall"
+    | "dependency"
+    | "mapping"
+    | "conflict";
   digest: string;
   createdAt: string;
   mappingKey?: string;
@@ -139,6 +146,29 @@ export type ConfigSyncPendingApproval = {
    * the same `baseId` are a single choice, not two separate approvals.
    */
   conflict?: { baseId: string; side: "local" | "remote" };
+};
+
+/**
+ * One merge decision this device recorded.
+ *
+ * Last-writer-wins keeps no conflict candidate, so this log is the only place
+ * the interface can show what a sync replaced and put a losing version back.
+ */
+export type ConfigSyncResolution = {
+  id: string;
+  /** When the decision was recorded, as an RFC 3339 timestamp. */
+  at: string;
+  domain: ConfigSyncDomain;
+  entityId: string;
+  label: string;
+  /** `remoteWon` replaced this device's version, `textMerged` kept both. */
+  outcome: "remoteWon" | "localWon" | "textMerged";
+};
+
+
+export type ConfigSyncRestoreResolutionInput = {
+  /** The resolution to undo; a resolved id is gone after the restore. */
+  id: string;
 };
 
 export type ConfigSyncProjectMapping = {
