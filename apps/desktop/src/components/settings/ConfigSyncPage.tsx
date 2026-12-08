@@ -8,7 +8,7 @@ import type {
   ConfigSyncSkillPackageChoice,
   ConfigSyncState,
 } from "@minih-agent/shared";
-import { api } from "../../lib/api";
+import { configSyncApi } from "../../lib/config-sync-api";
 import { IconRefresh } from "../icons";
 import { configSyncProgressView } from "../../features/settings/config-sync-progress";
 import { accountRequiredShown, stateLoadFailed } from "../../features/settings/config-sync-status";
@@ -129,7 +129,7 @@ export function ConfigSyncPage() {
   const refreshHistory = useCallback(async (showError: boolean) => {
     const requestId = ++historyRequestRef.current;
     try {
-      const next = await api.configSyncListHistory();
+      const next = await configSyncApi.listHistory();
       if (!mountedRef.current || requestId !== historyRequestRef.current) return;
       cacheConfigSyncHistory(next);
       setHistory(next);
@@ -143,7 +143,7 @@ export function ConfigSyncPage() {
 
   const refreshResolutions = useCallback(async () => {
     try {
-      const next = await api.configSyncListResolutions();
+      const next = await configSyncApi.listResolutions();
       if (!mountedRef.current) return;
       setResolutions(next);
     } catch (cause) {
@@ -164,7 +164,7 @@ export function ConfigSyncPage() {
   const refresh = useCallback(async () => {
     const requestId = ++stateRequestRef.current;
     try {
-      const next = await api.configSyncGetState();
+      const next = await configSyncApi.getState();
       if (!mountedRef.current || requestId !== stateRequestRef.current) return;
       setError(null);
       applyState(next);
@@ -199,7 +199,7 @@ export function ConfigSyncPage() {
 
   useEffect(() => {
     void refresh();
-    return api.onConfigSyncChanged((next) => {
+    return configSyncApi.onChanged((next) => {
       applyState(next);
       hydrateSavedFields(next);
       if (next.configured && !next.locked && !next.stateError && !hasFreshConfigSyncHistory()) {
@@ -220,7 +220,7 @@ export function ConfigSyncPage() {
 
   // The report is only shown while the page is running a sync itself, so an
   // automatic run stays silent; the subscription is dropped with the page.
-  useEffect(() => api.onConfigSyncProgress((next) => setProgress(next)), []);
+  useEffect(() => configSyncApi.onProgress((next) => setProgress(next)), []);
 
   const updateForm = <K extends keyof ConfigSyncForm,>(key: K, value: ConfigSyncForm[K]) => {
     formDirtyRef.current = true;
@@ -242,14 +242,14 @@ export function ConfigSyncPage() {
     setError(null);
     try {
       if (operation === "test") {
-        const result = await api.configSyncTest();
+        const result = await configSyncApi.test();
         // The probe is the only place the page learns whether the vault already
         // exists, which is what offers a first join its strategy.
         setVaultExists(result.vaultExists);
         showToast(t("settings.configSync.testSuccess"), { variant: "success" });
       } else if (operation === "configure") {
         clearHistory();
-        const configuredState = await api.configSyncConfigure(
+        const configuredState = await configSyncApi.configure(
           configSyncConfigureInput(
             form,
             selection,
@@ -266,18 +266,18 @@ export function ConfigSyncPage() {
         setForm(clearConfigSyncFormSecrets);
         // A join is answered once; later saves keep the host's own strategy.
         setVaultExists(undefined);
-        applyState(await api.configSyncSyncNow());
+        applyState(await configSyncApi.syncNow());
         void refreshHistory(false);
         showToast(t("settings.configSync.configured"), { variant: "success" });
       } else if (operation === "sync") {
-        applyState(await api.configSyncSyncNow());
+        applyState(await configSyncApi.syncNow());
         void refreshHistory(false);
         if (resolutions) void refreshResolutions();
       } else if (operation === "unlock") {
-        applyState(await api.configSyncUnlock(form.backupPassword));
+        applyState(await configSyncApi.unlock(form.backupPassword));
         setForm((current) => ({ ...current, backupPassword: "" }));
       } else {
-        applyState(await api.configSyncDisconnect());
+        applyState(await configSyncApi.disconnect());
         clearConfigSyncDraft();
         clearHistory();
         formDirtyRef.current = false;
@@ -301,7 +301,7 @@ export function ConfigSyncPage() {
     setError(null);
     try {
       applyState(
-        await api.configSyncChangePassword({
+        await configSyncApi.changePassword({
           currentPassword: form.currentBackupPassword,
           newPassword: form.newBackupPassword,
         }),
@@ -329,7 +329,7 @@ export function ConfigSyncPage() {
     setBusy("skill");
     setError(null);
     try {
-      applyState(await api.configSyncSetSkillChoice({ skillId, choice }));
+      applyState(await configSyncApi.setSkillChoice({ skillId, choice }));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -349,7 +349,7 @@ export function ConfigSyncPage() {
     setError(null);
     try {
       applyState(
-        await api.configSyncRestore({
+        await configSyncApi.restore({
           revisionId: entry.revisionId,
           acknowledgePropagation: propagate,
         }),
@@ -369,7 +369,7 @@ export function ConfigSyncPage() {
     setBusy("resolution");
     setError(null);
     try {
-      applyState(await api.configSyncRestoreResolution({ id: resolution.id }));
+      applyState(await configSyncApi.restoreResolution({ id: resolution.id }));
       await refreshResolutions();
       showToast(t("settings.configSync.resolutionRestored"), { variant: "success" });
     } catch (cause) {
@@ -384,8 +384,8 @@ export function ConfigSyncPage() {
     setError(null);
     try {
       const next = accepted
-        ? await api.configSyncApprove({ approvalId, digest })
-        : await api.configSyncReject({ approvalId, digest });
+        ? await configSyncApi.approve({ approvalId, digest })
+        : await configSyncApi.reject({ approvalId, digest });
       applyState(next);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -398,7 +398,7 @@ export function ConfigSyncPage() {
     setBusy("sync");
     setError(null);
     try {
-      applyState(await api.configSyncPause(!state?.paused));
+      applyState(await configSyncApi.pause(!state?.paused));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
