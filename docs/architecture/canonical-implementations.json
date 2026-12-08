@@ -19,8 +19,8 @@
           "message": "Declares a second error-code reader; extend or call the canonical one instead."
         },
         {
-          "regex": "as \\{[^}]*errorCode",
-          "message": "Asserts an error-code shape; use the canonical reader's `unknown` parameter instead."
+          "regex": "as \\{[^}]*errorCode[^}]*\\}\\s*[)?.;,]",
+          "message": "Asserts an error-code shape to read it; use the canonical reader's `unknown` parameter instead."
         }
       ],
       "allow": [
@@ -38,7 +38,8 @@
         },
         {
           "glob": "apps/desktop/electron/main/plugin-runtime.ts",
-          "reason": "plugin-visible contract, frozen by decision 2026-12-08: the numeric passthrough stays, pinned by test/plugin-runtime-error-code.test.mjs."
+          "match": "pluginCallErrorCode|data\\?\\.errorCode",
+          "reason": "`pluginCallErrorCode` is the plugin-visible contract and must keep its own precedence including the numeric passthrough (decision P3); two lines in this 7.4k-LOC file do that, and nothing else in it may read a code by hand."
         },
         {
           "glob": "apps/desktop/electron/main/ipc/minih-router-ipc.ts",
@@ -102,15 +103,15 @@
         },
         {
           "glob": "packages/racp/src/jsonrpc.ts",
-          "reason": "Frozen RACP wire surface (AGENTS § 4): the code a peer receives must not change, so this file keeps its pre-canonical precedence. Swapping the canonical reader in fails packages/racp/src/wire-error-code.test.ts."
+          "reason": "Frozen RACP wire surface (AGENTS \u00a7 4): the code a peer receives must not change, so this file keeps its pre-canonical precedence. Swapping the canonical reader in fails packages/racp/src/wire-error-code.test.ts."
         },
         {
           "glob": "packages/racp/src/client.ts",
-          "reason": "Frozen RACP wire surface (AGENTS § 4): the code a peer receives must not change, so this file keeps its pre-canonical precedence. Swapping the canonical reader in fails packages/racp/src/wire-error-code.test.ts."
+          "reason": "Frozen RACP wire surface (AGENTS \u00a7 4): the code a peer receives must not change, so this file keeps its pre-canonical precedence. Swapping the canonical reader in fails packages/racp/src/wire-error-code.test.ts."
         },
         {
           "glob": "packages/racp/src/operations.ts",
-          "reason": "Frozen RACP wire surface (AGENTS § 4): the code a peer receives must not change, so this file keeps its pre-canonical precedence. Swapping the canonical reader in fails packages/racp/src/wire-error-code.test.ts."
+          "reason": "Frozen RACP wire surface (AGENTS \u00a7 4): the code a peer receives must not change, so this file keeps its pre-canonical precedence. Swapping the canonical reader in fails packages/racp/src/wire-error-code.test.ts."
         }
       ]
     },
@@ -260,7 +261,7 @@
         "unsupported",
         "slot_of"
       ],
-      "rule": "A host RPC error carries a numeric slot and a string errorCode. The pair comes from one table in `rpc/errors.rs`, which `errors_tests` compares against §7 of the protocol spec in both directions. A handler names the string and never writes the number, so a new code cannot land on a guessed slot.",
+      "rule": "A host RPC error carries a numeric slot and a string errorCode. The pair comes from one table in `rpc/errors.rs`, which `errors_tests` compares against \u00a77 of the protocol spec in both directions. A handler names the string and never writes the number, so a new code cannot land on a guessed slot.",
       "patterns": [
         {
           "regex": "rpc_err\\s*\\(\\s*-?[0-9]+",
@@ -402,7 +403,7 @@
         "has_column",
         "has_table"
       ],
-      "rule": "One spelling per question. A migration asks before it adds, so a re-run is idempotent and a file written by a newer build is not damaged; the handle a caller holds — a live connection or a transaction — reaches the probe by deref, so there is no second variant for it.",
+      "rule": "One spelling per question. A migration asks before it adds, so a re-run is idempotent and a file written by a newer build is not damaged; the handle a caller holds \u2014 a live connection or a transaction \u2014 reaches the probe by deref, so there is no second variant for it.",
       "patterns": [
         {
           "regex": "fn (has_column|has_table|column_exists|table_exists)\\s*\\(",
@@ -436,7 +437,7 @@
       "patterns": [
         {
           "regex": "fn (now_ms|now_epoch_ms|current_time_ms|monotonic_ms)\\s*\\([^)]*\\)[^{]*\\{",
-          "message": "Declares a clock read of its own; call wall_ms or monotonic_ms from clock.rs — or delegate to one, and say why in the allow list."
+          "message": "Declares a clock read of its own; call wall_ms or monotonic_ms from clock.rs \u2014 or delegate to one, and say why in the allow list."
         }
       ],
       "allow": [

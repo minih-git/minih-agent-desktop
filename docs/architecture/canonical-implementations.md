@@ -162,14 +162,14 @@ Forbidden outside the canonical module:
 
 - `data\?\.errorCode` — Reads a declared code by hand; call rpcErrorCode or errorCodeOf from @minih-agent/shared.
 - `\bfunction \w*[Ee]rrorCode(Of)?\s*\(` — Declares a second error-code reader; extend or call the canonical one instead.
-- `as \{[^}]*errorCode` — Asserts an error-code shape; use the canonical reader's `unknown` parameter instead.
+- `as \{[^}]*errorCode[^}]*\}\s*[)?.;,]` — Asserts an error-code shape to read it; use the canonical reader's `unknown` parameter instead.
 
 Allowed with a reason:
 
 - `packages/shared/src/rpc-error.ts` — The canonical reader itself.
 - `packages/shared/src/rpc-error.test.ts` — The precedent table the reader is defined by.
 - `apps/desktop/electron/main/ipc/error-code.ts` — The IPC boundary keeps its own rule (a registry-filtered `.code`, `INTERNAL` fallback) on top of the declared part.
-- `apps/desktop/electron/main/plugin-runtime.ts` — plugin-visible contract, frozen by decision 2026-12-08: the numeric passthrough stays, pinned by test/plugin-runtime-error-code.test.mjs.
+- `apps/desktop/electron/main/plugin-runtime.ts` — `pluginCallErrorCode` is the plugin-visible contract and must keep its own precedence including the numeric passthrough (decision P3); two lines in this 7.4k-LOC file do that, and nothing else in it may read a code by hand.
 - `apps/desktop/electron/main/ipc/minih-router-ipc.ts` — `errorCode` is a field of the Minih Router HTTP response body, a different concept from a thrown failure's code.
 - `apps/desktop/electron/main/live-voice/websocket-endpoint.ts` — Names a live-voice refusal the service raises, not a reader of another failure.
 - `apps/desktop/electron/main/live-voice/codex-sdp.ts` — Names a live-voice protocol refusal the service raises.

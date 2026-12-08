@@ -639,3 +639,29 @@ fn every_domain_error_prefix_is_registered_or_explicitly_internal() {
          and the spec table, or record its real behaviour there"
     );
 }
+
+/// The allow list and the slot table must not both claim the same code.
+///
+/// An entry says "this code is not registered, and here is what happens to it
+/// instead". Once the code *is* registered, the entry describes a past state and
+/// its reason reads as a live decision nobody can act on — the exact rot this file
+/// exists to prevent. Registering the code is what makes the entry dead, so the
+/// check runs in that direction only.
+#[test]
+fn no_unregistered_allow_entry_names_a_registered_code() {
+    let mut contradicted = Vec::new();
+    for (code, behaviour) in UNREGISTERED_ALLOWED {
+        if slot_of(code).is_some() {
+            contradicted.push(format!(
+                "{code} has a slot row in SLOTS but is still listed in \
+                 UNREGISTERED_ALLOWED as {behaviour}"
+            ));
+        }
+    }
+    assert_eq!(
+        contradicted,
+        Vec::<String>::new(),
+        "these codes are registered in SLOTS yet still carry an UNREGISTERED_ALLOWED \
+         entry; delete the entry, because the slot table now answers for the code"
+    );
+}
