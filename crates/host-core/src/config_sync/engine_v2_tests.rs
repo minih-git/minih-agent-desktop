@@ -21,12 +21,12 @@ fn key_of(state: &AppState) -> Result<(StoredConfig, VaultKey)> {
     Ok((config, key))
 }
 
-fn instruction_file() -> Result<PathBuf> {
-    domains::global_instruction_path_for_sync()
+fn instruction_file(state: &AppState) -> Result<PathBuf> {
+    domains::global_instruction_path_for_sync(state)
 }
 
 fn write_instructions(state: &mut AppState, body: &str) -> Result<()> {
-    let path = instruction_file()?;
+    let path = instruction_file(state)?;
     domains::write_instruction_file(&path, body)?;
     let _ = state;
     Ok(())
@@ -208,7 +208,7 @@ async fn an_unresolved_divergence_on_the_peer_never_deletes_local_entities() -> 
 
     sync_now(device.clone(), tx.clone()).await?;
 
-    let instructions = instruction_file()?;
+    let instructions = instruction_file(&*device.lock().await)?;
     assert!(
         instructions.exists(),
         "the global instruction file must survive the peer's divergence"
@@ -372,76 +372,67 @@ async fn instruction_edits_merge_by_line_and_an_overlap_keeps_one_version() -> R
         return Ok(());
     }
     let router = RouterFixture::start().await;
-    let directory = tempfile::tempdir()?;
-    let device = configure_test_device(directory.path(), router.endpoint()).await?;
+    let directory_a = tempfile::tempdir()?;
+    let directory_b = tempfile::tempdir()?;
+    let device_a = configure_test_device(directory_a.path(), router.endpoint()).await?;
+    let device_b = configure_test_device(directory_b.path(), router.endpoint()).await?;
     let base = "# Rules\n\none\ntwo\nthree\n";
+    let file_a = instruction_file(&*device_a.lock().await)?;
+    let file_b = instruction_file(&*device_b.lock().await)?;
+    assert_ne!(file_a, file_b, "each device owns its instruction file");
     {
-        let mut state = device.lock().await;
+        let mut state = device_a.lock().await;
         write_instructions(&mut state, base)?;
     }
     let (tx, _rx) = mpsc::unbounded_channel();
-    sync_now(device.clone(), tx.clone()).await?;
-    assert_eq!(std::fs::read_to_string(instruction_file()?)?, base);
-    let published = published_manifest(&device).await?;
-    let instructions = entity_of(&published, DOMAIN_INSTRUCTIONS, "instructions:global")
-        .expect("the instruction entity")
-        .clone();
+    sync_now(device_a.clone(), tx.clone()).await?;
+    sync_now(device_b.clone(), tx.clone()).await?;
+    assert_eq!(std::fs::read_to_string(&file_b)?, base);
 
-    // A peer changed the first line while this device changed the last one.
-    let peer_edit = |content: &str, hlc: &str| {
-        let mut entity = instructions.clone();
-        entity.payload["content"] = json!(content);
-        entity.clock = Some(EntityClock {
-            hlc: hlc.into(),
-            device: "peer".into(),
-        });
-        refresh_digest(&mut entity);
-        entity
-    };
-    publish_revision(
-        &device,
-        vec![peer_edit("# Rules\n\nONE\ntwo\nthree\n", "0000000009000-000000")],
-    )
-    .await?;
+    // Both devices edit the same file before either publishes: one changed the
+    // first line, the other the last, so both survive.
     {
-        let mut state = device.lock().await;
+        let mut state = device_a.lock().await;
+        write_instructions(&mut state, "# Rules\n\nONE\ntwo\nthree\n")?;
+    }
+    {
+        let mut state = device_b.lock().await;
         write_instructions(&mut state, "# Rules\n\none\ntwo\nTHREE\n")?;
     }
-    sync_now(device.clone(), tx.clone()).await?;
-    let merged = std::fs::read_to_string(instruction_file()?)?;
+    sync_now(device_a.clone(), tx.clone()).await?;
+    sync_now(device_b.clone(), tx.clone()).await?;
+    let merged = std::fs::read_to_string(&file_b)?;
     assert!(
         merged.contains("ONE") && merged.contains("THREE"),
         "edits on different lines merge: {merged:?}"
     );
     assert!(!merged.contains("<<<<<<<"), "{merged:?}");
+    sync_now(device_a.clone(), tx.clone()).await?;
+    assert_eq!(
+        std::fs::read_to_string(&file_a)?,
+        merged,
+        "the peer converges on the merged document"
+    );
 
-    // A peer that changed the very line this device changed cannot be merged;
-    // one whole version wins and the other is restorable.
-    let published = published_manifest(&device).await?;
-    let instructions = entity_of(&published, DOMAIN_INSTRUCTIONS, "instructions:global")
-        .expect("the instruction entity")
-        .clone();
-    let mut peer_same_line = instructions.clone();
-    peer_same_line.payload["content"] =
-        json!("# Rules\n\nONE\ntwo\npeer-version\n");
-    peer_same_line.clock = Some(EntityClock {
-        hlc: "0000000019000-000000".into(),
-        device: "peer".into(),
-    });
-    refresh_digest(&mut peer_same_line);
-    publish_revision(&device, vec![peer_same_line]).await?;
+    // The very same line on both devices cannot be merged: one whole version
+    // wins and the other stays restorable.
     {
-        let mut state = device.lock().await;
-        write_instructions(&mut state, "# Rules\n\nONE\ntwo\nthree\nlocal-version\n")?;
+        let mut state = device_a.lock().await;
+        write_instructions(&mut state, "# Rules\n\nONE\ntwo\nthree\nfrom-a\n")?;
     }
-    sync_now(device.clone(), tx.clone()).await?;
-    let overlap = std::fs::read_to_string(instruction_file()?)?;
+    {
+        let mut state = device_b.lock().await;
+        write_instructions(&mut state, "# Rules\n\nONE\ntwo\nthree\nfrom-b\n")?;
+    }
+    sync_now(device_a.clone(), tx.clone()).await?;
+    sync_now(device_b.clone(), tx.clone()).await?;
+    let overlap = std::fs::read_to_string(&file_b)?;
     assert!(!overlap.contains("<<<<<<<"), "{overlap:?}");
     assert!(
-        overlap.contains("local-version") || overlap.contains("peer-version"),
+        overlap.contains("from-a") || overlap.contains("from-b"),
         "one whole version is kept: {overlap:?}"
     );
-    let resolutions = list_resolutions(device.clone()).await?;
+    let resolutions = list_resolutions(device_b.clone()).await?;
     assert!(
         resolutions.as_array().is_some_and(|items| !items.is_empty()),
         "the losing version stays restorable: {resolutions}"
