@@ -19,6 +19,7 @@
  */
 import { credentialHeaders, type HostCredential } from "./credential-port.js";
 import { failureFrom, type OperationFailure } from "./errors.js";
+import { isRecord } from "@minih-agent/shared";
 
 export const ACCOUNT_ROUTES = {
   login: "/v1/account/login",
@@ -81,10 +82,6 @@ type RequestInput = AccountClientOptions & {
   /** Absent for the probe and for the login, which is the first credential. */
   credential?: HostCredential | null;
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /** The RACP-HTTP error envelope: `{error: {code, message, data: {...}}}`. */
 function failureFromResponse(response: Response, payload: unknown): OperationFailure {

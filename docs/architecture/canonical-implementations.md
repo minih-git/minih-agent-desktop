@@ -19,9 +19,9 @@ Forbidden outside the canonical module:
 
 Allowed with a reason:
 
-- `packages/shared/src/byte-size.ts` — The canonical formatter itself.
-- `packages/shared/src/byte-size.test.ts` — The behaviour table the formatter is defined by.
-- `packages/plugin-devkit/src/cli.ts` — The published CLI declares only @minih-agent/plugin-sdk and cannot resolve @minih-agent/shared at runtime; its copy stays until the package can depend on shared.
+- `packages/shared/src/byte-size.ts` [canonical] — The canonical formatter itself.
+- `packages/shared/src/byte-size.test.ts` [tests] — The behaviour table the formatter is defined by.
+- `packages/plugin-devkit/src/cli.ts` [line: `function formatBytes\(bytes: number\): string \{`] — The published CLI declares only @minih-agent/plugin-sdk and cannot resolve @minih-agent/shared at runtime; its copy stays until the package can depend on shared.
 
 ## clock-read: Reading the current time
 
@@ -35,11 +35,11 @@ Forbidden outside the canonical module:
 
 Allowed with a reason:
 
-- `crates/host-core/src/clock.rs` — The canonical clock reads themselves.
-- `crates/host-core/src/clock_tests.rs` — The behaviour table, which compares the shared wall read against chrono's own.
-- `crates/host-core/src/db.rs` — Keeps the name `now_ms` returning i64 because every stored timestamp and approval deadline in this crate already holds i64; it delegates to clock::wall_ms and reads no clock itself.
-- `crates/host-core/src/easytier_net/tun_runner.rs` — Keeps the name `now_ms` returning u64 because the status snapshot's own shape asks for u64; it delegates to clock::wall_ms and reads no clock itself.
-- `crates/host-core/src/config_sync/progress.rs` — Keeps a private `now_ms` as an associated function of the notifier whose intervals it measures; it delegates to clock::monotonic_ms, which is the other question entirely.
+- `crates/host-core/src/clock.rs` [canonical] — The canonical clock reads themselves.
+- `crates/host-core/src/clock_tests.rs` [tests] — The behaviour table, which compares the shared wall read against chrono's own.
+- `crates/host-core/src/db.rs` [line: `pub fn now_ms\(\) -> i64 \{`] — Keeps the name `now_ms` returning i64 because every stored timestamp and approval deadline in this crate already holds i64; it delegates to clock::wall_ms and reads no clock itself.
+- `crates/host-core/src/easytier_net/tun_runner.rs` [line: `pub fn now_ms\(\) -> u64 \{`] — Keeps the name `now_ms` returning u64 because the status snapshot's own shape asks for u64; it delegates to clock::wall_ms and reads no clock itself.
+- `crates/host-core/src/config_sync/progress.rs` [line: `fn now_ms\(\) -> u64 \{`] — Keeps a private `now_ms` as an associated function of the notifier whose intervals it measures; it delegates to clock::monotonic_ms, which is the other question entirely.
 
 ## host-rpc-error-slot: Building a host RPC error
 
@@ -53,8 +53,8 @@ Forbidden outside the canonical module:
 
 Allowed with a reason:
 
-- `crates/host-core/src/rpc/errors.rs` — The slot table and the constructors it serves.
-- `crates/host-core/src/rpc/errors_tests.rs` — The spec comparison that keeps the table honest.
+- `crates/host-core/src/rpc/errors.rs` [canonical] — The slot table and the constructors it serves.
+- `crates/host-core/src/rpc/errors_tests.rs` [tests] — The spec comparison that keeps the table honest.
 
 ## learned-memory-budget: The learned-memory daily token budget and its accounting day
 
@@ -71,9 +71,8 @@ Forbidden outside the canonical module:
 
 Allowed with a reason:
 
-- `packages/shared/src/learned-memory-budget.ts` — The canonical module itself.
-- `packages/shared/src/learned-memory-budget.test.ts` — The clamp table the module is pinned by.
-- `apps/desktop/src/lib/learned-memory-extraction.ts` — The renderer's names for the shared clamp (`dailyTokenBudget`, `localDay`) so the Settings components keep their vocabulary; both delegate.
+- `packages/shared/src/learned-memory-budget.ts` [canonical] — The canonical module itself.
+- `packages/shared/src/learned-memory-budget.test.ts` [tests] — The clamp table the module is pinned by.
 
 ## model-key: The `providerId/modelId` key
 
@@ -88,10 +87,10 @@ Forbidden outside the canonical module:
 
 Allowed with a reason:
 
-- `packages/shared/src/model-key.ts` — The canonical module itself.
-- `packages/shared/src/model-key.test.ts` — The contract the module is pinned by.
-- `packages/plugin-sdk/src/index.ts` — A doc comment that states the key's shape for plugin authors; those packages cannot import the desktop module and it builds nothing.
-- `**/*.test.*` — Tests build the key literals a boundary must read; they are fixtures, not a second implementation.
+- `packages/shared/src/model-key.ts` [canonical] — The canonical module itself.
+- `packages/shared/src/model-key.test.ts` [tests] — The contract the module is pinned by.
+- `packages/plugin-sdk/src/index.ts` [line: `/\*\* `\$\{providerId\}/\$\{modelId\}` of a ready model whose `kind` is `embedding`\. \*/`] — A doc comment that states the key's shape for plugin authors; those packages cannot import the desktop module and it builds nothing.
+- `**/*.test.*` [tests] — Tests build the key literals a boundary must read; they are fixtures, not a second implementation.
 
 ## project-path: A project path key and the label a project is shown by
 
@@ -107,11 +106,28 @@ Forbidden outside the canonical module:
 
 Allowed with a reason:
 
-- `packages/shared/src/project-path.ts` — The canonical module itself.
-- `packages/shared/src/project-path.test.ts` — The fixture table the module is pinned by.
-- `**/*.test.*` — Tests carry the old bodies and fixture paths they compare against; they are the baseline, not an implementation.
-- `apps/desktop/resources/plugins/pi.file-manager/main.js` — A bundled plugin's own main.js normalises a panel-relative path inside the plugin sandbox; it cannot import the shared module.
-- `packages/agent-runtime/src/prompt-templates.ts` — Normalises a template NAME inside a plugin package (never a project path); it only shares the two string operations.
+- `packages/shared/src/project-path.ts` [canonical] — The canonical module itself.
+- `packages/shared/src/project-path.test.ts` [tests] — The fixture table the module is pinned by.
+- `**/*.test.*` [tests] — Tests carry the old bodies and fixture paths they compare against; they are the baseline, not an implementation.
+- `apps/desktop/resources/plugins/pi.file-manager/main.js` [line: `const rel = relPath\.replace\(/\\\\/g, "/"\)\.replace\(/\^\\/\+/, ""\)\.replace\(/\\/\+\$/, ""\);`] — A bundled plugin's own main.js normalises a panel-relative path inside the plugin sandbox; it cannot import the shared module.
+- `packages/agent-runtime/src/prompt-templates.ts` [line: `const normalized = name\.replace\(/\\\\/g, "/"\)\.replace\(/\\/\+\$/, ""\);`] — Normalises a template NAME inside a plugin package (never a project path); it only shares the two string operations.
+
+## record-guard: Asking whether a value is an object with named fields
+
+- Canonical module: `packages/shared/src/record.ts`
+- Exports: `isRecord`, `asRecord`
+- Rule: One answer per question. A record is a non-null object that is not an array; a predicate that accepts an array answers a different question and is named isObjectLike. Thirty-two modules spelled this predicate themselves and drifted into four forms, one of which accepted an array while the others did not.
+
+Forbidden outside the canonical module:
+
+- `function (isRecord|asRecord|isPlainObject|isJsonObject)\s*\(` — Declares a second record predicate; call isRecord or asRecord from @minih-agent/shared.
+
+Allowed with a reason:
+
+- `packages/shared/src/record.ts` [canonical] — The canonical predicate itself.
+- `packages/shared/src/record.test.ts` [tests] — The behaviour table the predicate is defined by.
+- `apps/remote-web/src/lib/timeline-items.ts` [line: `export function asRecord\(value: unknown\): Record<string, unknown> \| undefined \{`] — Exports `asRecord` answering `undefined` rather than `null`, which is the shape its timeline callers destructure; a null answer would change every call site for no shared gain.
+- `packages/agent-runtime/src/agent-messages.ts` [line: `function isJsonObject\(value: JsonValue\): value is JsonObject \{`] — Keeps `isJsonObject`, which narrows a `JsonValue` to a `JsonObject` rather than an `unknown` to a record: the input type is the contract, and the JSON walk needs the narrower answer.
 
 ## relative-moment: Phrasing how long ago or how far ahead a moment is
 
@@ -126,12 +142,12 @@ Forbidden outside the canonical module:
 
 Allowed with a reason:
 
-- `apps/desktop/src/lib/relative-moment.ts` — The canonical formatter itself.
-- `apps/desktop/test/relative-moment.test.mjs` — The behaviour table the formatter is defined by.
-- `apps/desktop/test/relative-moment-legacy.test.mjs` — Replays all three deleted copies verbatim to prove the migration changed nothing else; spelling `Intl.RelativeTimeFormat` is the point of the comparison.
-- `apps/desktop/src/lib/project-archive.ts` — formatUpdated delegates: it passes pastOnly and the row's never-label and carries no phrasing of its own.
-- `apps/desktop/src/features/scheduled/scheduled-format.ts` — formatRelativeMoment delegates: it passes the schedule's countdown options and carries no phrasing of its own.
-- `apps/remote-web/src/lib/session-format.ts` — Separate app, separate contract: compact "5m"/"2h" tokens with no locale and no future direction, so joining the renderer's wording would change its visible output for no shared gain.
+- `apps/desktop/src/lib/relative-moment.ts` [canonical] — The canonical formatter itself.
+- `apps/desktop/test/relative-moment.test.mjs` [tests] — The behaviour table the formatter is defined by.
+- `apps/desktop/test/relative-moment-legacy.test.mjs` [tests] — Replays all three deleted copies verbatim to prove the migration changed nothing else; spelling `Intl.RelativeTimeFormat` is the point of the comparison.
+- `apps/desktop/src/lib/project-archive.ts` [line: `export function formatUpdated\(ts\?: number, locale\?: string, neverLabel = "—"\) \{`] — formatUpdated delegates: it passes pastOnly and the row's never-label and carries no phrasing of its own.
+- `apps/desktop/src/features/scheduled/scheduled-format.ts` [line: `export function formatRelativeMoment\(`] — formatRelativeMoment delegates: it passes the schedule's countdown options and carries no phrasing of its own.
+- `apps/remote-web/src/lib/session-format.ts` [line: `export function formatRelativeTime\(|export function relativeTimeText\(`] — Separate app, separate contract: compact "5m"/"2h" tokens with no locale and no future direction, so joining the renderer's wording would change its visible output for no shared gain.
 
 ## rpc-error-code: Reading the application error code of a failed call
 
@@ -143,32 +159,23 @@ Forbidden outside the canonical module:
 
 - `data\?\.errorCode` — Reads a declared code by hand; call rpcErrorCode or errorCodeOf from @minih-agent/shared.
 - `\bfunction \w*[Ee]rrorCode(Of)?\s*\(` — Declares a second error-code reader; extend or call the canonical one instead.
-- `as \{[^}]*errorCode` — Asserts an error-code shape; use the canonical reader's `unknown` parameter instead.
+- `as \{[^}]*errorCode[^}]*\}\s*[)?.;,]` — Asserts an error-code shape to read it; use the canonical reader's `unknown` parameter instead.
 
 Allowed with a reason:
 
-- `packages/shared/src/rpc-error.ts` — The canonical reader itself.
-- `packages/shared/src/rpc-error.test.ts` — The precedent table the reader is defined by.
-- `apps/desktop/electron/main/ipc/error-code.ts` — The IPC boundary keeps its own rule (a registry-filtered `.code`, `INTERNAL` fallback) on top of the declared part.
-- `apps/desktop/electron/main/plugin-runtime.ts` — plugin-visible contract, frozen by decision 2026-12-08: the numeric passthrough stays, pinned by test/plugin-runtime-error-code.test.mjs.
-- `apps/desktop/electron/main/ipc/minih-router-ipc.ts` — `errorCode` is a field of the Minih Router HTTP response body, a different concept from a thrown failure's code.
-- `apps/desktop/electron/main/live-voice/websocket-endpoint.ts` — Names a live-voice refusal the service raises, not a reader of another failure.
-- `apps/desktop/electron/main/live-voice/codex-sdp.ts` — Names a live-voice protocol refusal the service raises.
-- `apps/desktop/electron/main/live-voice/call-service-internals.ts` — The live allow-list boundary: extraction delegates to the canonical reader, the allow-list and the fallback are its own rule.
-- `apps/desktop/src/features/voice/live/live-call-controller.ts` — Adds the DOMException microphone mapping a browser failure needs; extraction delegates to the canonical reader.
-- `apps/desktop/electron/main/mcp-oauth.ts` — An error class that carries its own typed `errorCode` field; it is a producer, not a reader.
-- `apps/desktop/electron/main/plugin-credential-slots.ts` — The plugin credential boundary answers with a documented `UNAVAILABLE` when no code is declared; it delegates extraction.
-- `apps/desktop/src/lib/mcp-oauth-error.ts` — Narrows the code to the `McpOAuthLoginErrorCode` union so a translation key can be chosen; it delegates extraction.
-- `packages/agent-runtime/src/agent-errors.ts` — Classifies a provider failure into the runtime's own error taxonomy; it reads message and status, not a call's declared code.
-- `packages/agent-runtime/src/sidecar-crash.ts` — Maps a crash kind to its code; a producer, not a reader.
-- `packages/racp/src/hostlink-client.ts` — Maps a transport failure to a `HostLinkErrorCode`; it owns the transport taxonomy.
-- `packages/shared/src/racp.ts` — Maps a local code onto the wire vocabulary; a different transformation.
-- `apps/desktop/src/features/chat/transcript/MemoryRememberReceipt.tsx` — Passes the code on as a bare `errorCode` shape to the reader; it does not extract one.
-- `apps/desktop/electron/main/remote/gateway-link/racp-gateway-link-port.ts` — Promotes a `HostLinkError.code` into the declared `errorCode` shape so the IPC boundary reports it; it produces the shape rather than reading one.
-- `**/*.test.*` — Tests build the failing shapes a boundary must read; they are the fixtures, not a second implementation.
-- `packages/racp/src/jsonrpc.ts` — Frozen RACP wire surface (AGENTS § 4): the code a peer receives must not change, so this file keeps its pre-canonical precedence. Swapping the canonical reader in fails packages/racp/src/wire-error-code.test.ts.
-- `packages/racp/src/client.ts` — Frozen RACP wire surface (AGENTS § 4): the code a peer receives must not change, so this file keeps its pre-canonical precedence. Swapping the canonical reader in fails packages/racp/src/wire-error-code.test.ts.
-- `packages/racp/src/operations.ts` — Frozen RACP wire surface (AGENTS § 4): the code a peer receives must not change, so this file keeps its pre-canonical precedence. Swapping the canonical reader in fails packages/racp/src/wire-error-code.test.ts.
+- `packages/shared/src/rpc-error.ts` [canonical] — The canonical reader itself.
+- `packages/shared/src/rpc-error.test.ts` [tests] — The precedent table the reader is defined by.
+- `apps/desktop/electron/main/ipc/error-code.ts` [line: `export function ipcErrorCode\(error: unknown\): string \{`] — The IPC boundary keeps its own rule (a registry-filtered `.code`, `INTERNAL` fallback) on top of the declared part.
+- `apps/desktop/electron/main/plugin-runtime.ts` [line: `export function pluginCallErrorCode\(error: unknown\): unknown \{|candidate\?\.data\?\.errorCode \?\?`] — `pluginCallErrorCode` is the plugin-visible contract and must keep its own precedence including the numeric passthrough (decision P3); two lines in this 7.4k-LOC file do that, and nothing else in it may read a code by hand.
+- `apps/desktop/src/features/voice/live/live-call-controller.ts` [line: `function liveErrorCode\(error: unknown\): string \{`] — Adds the DOMException microphone mapping a browser failure needs; extraction delegates to the canonical reader.
+- `apps/desktop/electron/main/plugin-credential-slots.ts` [line: `export function hostErrorCode\(error: unknown\): string \{`] — The plugin credential boundary answers with a documented `UNAVAILABLE` when no code is declared; it delegates extraction.
+- `apps/desktop/src/lib/mcp-oauth-error.ts` [line: `export function mcpOAuthErrorCodeOf\(error: unknown\): McpOAuthLoginErrorCode \| undefined \{`] — Narrows the code to the `McpOAuthLoginErrorCode` union so a translation key can be chosen; it delegates extraction.
+- `packages/agent-runtime/src/agent-errors.ts` [line: `function extractErrorCode\(err: unknown\): string \| number \| undefined \{`] — Classifies a provider failure into the runtime's own error taxonomy; it reads message and status, not a call's declared code.
+- `packages/agent-runtime/src/sidecar-crash.ts` [line: `export function sidecarCrashErrorCode\(kind: SidecarCrashKind\): string \{`] — Maps a crash kind to its code; a producer, not a reader.
+- `packages/racp/src/hostlink-client.ts` [line: `function transportErrorCode\(error: Error & \{ code\?: string; library\?: string; reason\?: string \}\): HostLinkErrorCode \{`] — Maps a transport failure to a `HostLinkErrorCode`; it owns the transport taxonomy.
+- `packages/shared/src/racp.ts` [line: `export function toRacpErrorCode\(localCode: string\): string \{`] — Maps a local code onto the wire vocabulary; a different transformation.
+- `**/*.test.*` [tests] — Tests build the failing shapes a boundary must read; they are the fixtures, not a second implementation.
+- `packages/racp/src/operations.ts` [line: `const code = \(error as \{ errorCode\?: string \}\)\?\.errorCode;`] — Frozen RACP wire surface (AGENTS § 4): the code a peer receives must not change, so this file keeps its pre-canonical precedence. Swapping the canonical reader in fails packages/racp/src/wire-error-code.test.ts.
 
 ## rpc-param-reader: Reading a typed parameter out of an RPC params object
 
@@ -182,10 +189,9 @@ Forbidden outside the canonical module:
 
 Allowed with a reason:
 
-- `crates/host-core/src/rpc/params.rs` — The canonical readers themselves.
-- `crates/host-core/src/rpc/params_tests.rs` — The behaviour table the readers are defined by.
-- `crates/host-core/src/task_stage.rs` — Task staging reads its own job payload, not an RPC request: different layer, different error type.
-- `crates/host-core/src/plugin_sessions.rs` — Domain-level field validation over an owned string, returning anyhow::Error rather than a JSON-RPC answer.
+- `crates/host-core/src/rpc/params.rs` [canonical] — The canonical readers themselves.
+- `crates/host-core/src/rpc/params_tests.rs` [tests] — The behaviour table the readers are defined by.
+- `crates/host-core/src/task_stage.rs` [line: `fn required_text<'a>\(input: &'a Value, key: &str, limit: usize\) -> Result<&'a str> \{`] — Task staging reads its own job payload, not an RPC request: different layer, different error type.
 
 ## schema-probe: Asking whether a table or a column already exists
 
@@ -200,5 +206,5 @@ Forbidden outside the canonical module:
 
 Allowed with a reason:
 
-- `crates/host-core/src/db/schema_probe.rs` — The canonical probes themselves.
-- `crates/host-core/src/db/schema_probe_tests.rs` — The behaviour table the probes are defined by; it spells the old query once to prove equality.
+- `crates/host-core/src/db/schema_probe.rs` [canonical] — The canonical probes themselves.
+- `crates/host-core/src/db/schema_probe_tests.rs` [tests] — The behaviour table the probes are defined by; it spells the old query once to prove equality.

@@ -1,5 +1,5 @@
 import type { UiMessage } from "@minih-agent/shared";
-import { formatByteSize } from "@minih-agent/shared";
+import { formatByteSize, asRecord } from "@minih-agent/shared";
 import {
   delegationLifecycleKind,
   getToolAction,
@@ -116,12 +116,6 @@ export type ToolPresentationOptions = {
    */
   hideDelegateReport?: boolean;
 };
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
 
 function stringAt(
   record: Record<string, unknown> | null,

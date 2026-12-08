@@ -18,6 +18,7 @@ import type {
   ProviderCreateInput,
   ThinkingLevel,
 } from "./types.js";
+import { asRecord } from "./record.js";
 
 export const MODEL_CONFIG_IMPORT_SOURCES = [
   "claude-code",
@@ -759,12 +760,6 @@ function uniqueModelIds(values: Array<string | undefined | null>): string[] {
     out.push(id);
   }
   return out;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 }
 
 function stringMap(value: unknown): Record<string, string> {

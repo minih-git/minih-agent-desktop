@@ -146,3 +146,55 @@ test("a large untracked directory no longer breaks the scan", (t) => {
   assert.equal(result.status, 0, result.output);
   assert.match(result.output, /Architecture check passed/);
 });
+
+test("a package that adds an `any` escape fails, and the count is printed", (t) => {
+  const { root } = fixtureRepo(
+    { "packages/typed/src/cast.ts": "export const first: any = 1;\nexport const second = 2;\n" },
+    { typescript: {}, rust: {}, typeEscapes: { "packages/typed": 1 } },
+  );
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  // The fixture is committed with one escape and the baseline says one, so the
+  // first run passes and proves the baseline itself is honoured.
+  assert.equal(run(root).status, 0);
+
+  writeFileSync(
+    join(root, "packages/typed/src/cast.ts"),
+    "export const first: any = 1;\nexport const second: any = 2;\n",
+  );
+  const grown = run(root);
+  assert.equal(grown.status, 1, grown.output);
+  assert.match(grown.output, /packages\/typed has 2 `any` escapes, over the recorded 1/);
+  // The summary line is how a reader sees the real numbers without opening files.
+  assert.match(grown.output, /`any` escapes: packages\/typed=2/);
+});
+
+test("a package that removes an escape passes, without touching the baseline", (t) => {
+  const { root } = fixtureRepo(
+    { "packages/typed/src/cast.ts": "export const clean = 1;\n" },
+    { typescript: {}, rust: {}, typeEscapes: { "packages/typed": 3 } },
+  );
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const result = run(root);
+  assert.equal(result.status, 0, result.output);
+});
+
+test("a package nobody recorded is held to zero", (t) => {
+  const { root } = fixtureRepo(
+    { "packages/fresh/src/cast.ts": "export const first = 1 as any;\n" },
+    { typescript: {}, rust: {}, typeEscapes: {} },
+  );
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const result = run(root);
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /packages\/fresh has 1 `any` escapes, over the recorded 0/);
+});
+
+test("a test file's casts are not counted as escapes", (t) => {
+  const { root } = fixtureRepo(
+    { "packages/typed/src/cast.test.ts": "const fixture = {} as any;\n" },
+    { typescript: {}, rust: {}, typeEscapes: {} },
+  );
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const result = run(root);
+  assert.equal(result.status, 0, result.output);
+});

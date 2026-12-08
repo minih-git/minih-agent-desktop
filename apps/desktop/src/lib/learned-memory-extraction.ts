@@ -17,11 +17,6 @@ import {
   type ProviderPublic,
 } from "@minih-agent/shared";
 
-/** The bounds the Settings field enforces; the clamp itself is shared. */
-export const DEFAULT_DAILY_TOKEN_BUDGET = DEFAULT_LEARNED_MEMORY_DAILY_TOKEN_BUDGET;
-export const MIN_DAILY_TOKEN_BUDGET = MIN_LEARNED_MEMORY_DAILY_TOKEN_BUDGET;
-export const MAX_DAILY_TOKEN_BUDGET = MAX_LEARNED_MEMORY_DAILY_TOKEN_BUDGET;
-
 /** Whether extraction may run: on, and with a model that exists. */
 export function extractionEnabled(settings: AppSettings): boolean {
   return (

@@ -30,7 +30,13 @@ export type DedupeToolCallOptions = {
   targetApi?: string;
 };
 
-function isRecord(value: unknown): value is RecordLike {
+/**
+ * A non-null object of any shape, arrays included.
+ *
+ * This is deliberately not `isRecord`: a tool-call block arrives as an object, and
+ * the scan below only reads `type` and `id` off whatever it is handed.
+ */
+function isObjectLike(value: unknown): value is RecordLike {
   return typeof value === "object" && value !== null;
 }
 
@@ -55,9 +61,9 @@ function wireCallId(id: string): string {
 function callIdsIn(messages: readonly unknown[]): Set<string> {
   const ids = new Set<string>();
   for (const message of messages) {
-    if (!isRecord(message) || message.role !== "assistant" || !Array.isArray(message.content)) continue;
+    if (!isObjectLike(message) || message.role !== "assistant" || !Array.isArray(message.content)) continue;
     for (const block of message.content) {
-      if (isRecord(block) && block.type === "toolCall" && typeof block.id === "string") ids.add(wireCallId(block.id));
+      if (isObjectLike(block) && block.type === "toolCall" && typeof block.id === "string") ids.add(wireCallId(block.id));
     }
   }
   return ids;
@@ -191,7 +197,7 @@ export function dedupeToolCallMessages(
       let calls = 0;
       let contentChanged = false;
       const kept = content.flatMap((block) => {
-        if (!isRecord(block) || block.type !== "toolCall") return [block];
+        if (!isObjectLike(block) || block.type !== "toolCall") return [block];
         const id = typeof block.id === "string" ? block.id : undefined;
         if (id === undefined) return [block];
         calls += 1;
@@ -215,7 +221,7 @@ export function dedupeToolCallMessages(
       // message between a call and the result answering it.
       if (
         calls > 0 &&
-        kept.every((block) => !isRecord(block) || block.type !== "toolCall")
+        kept.every((block) => !isObjectLike(block) || block.type !== "toolCall")
       ) {
         droppedMessages += 1;
         continue;

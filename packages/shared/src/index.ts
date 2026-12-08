@@ -116,6 +116,7 @@ export * from "./model-key.js";
 export * from "./project-path.js";
 export * from "./bot-session.js";
 export * from "./bot-stage.js";
+export * from "./record.js";
 export * from "./bot-ipc.js";
 export * from "./team-norms.js";
 export * from "./task.js";

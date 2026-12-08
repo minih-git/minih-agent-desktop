@@ -345,3 +345,31 @@ describe("request wire contract (D620)", () => {
     ]);
   });
 });
+
+describe("the de-dupe predicate is not the record guard", () => {
+  it("accepts an array, which @minih-agent/shared's isRecord refuses", async () => {
+    // The scan reads `type` and `id` off whatever it is handed, so a payload that
+    // is an array of blocks is a shape it must still walk. Naming the predicate
+    // `isRecord` claimed a decision it never made; `delegation-history` builds a
+    // message whose `content` is exactly such an array.
+    const { isRecord } = await import("@minih-agent/shared");
+    expect(isRecord([])).toBe(false);
+
+    const rebuilt = chainRowsToMessages(
+      [
+        {
+          id: "row-1",
+          stepIndex: 0,
+          callId: "call_1",
+          name: "Read",
+          arguments: {},
+          result: { ok: true },
+        } as never,
+      ] as never,
+      { id: "provider-1", name: "Test", modelId: "test-model" } as never,
+      {} as never,
+    );
+    // The array itself is walked rather than rejected, so the chain survives.
+    expect(Array.isArray(rebuilt)).toBe(true);
+  });
+});

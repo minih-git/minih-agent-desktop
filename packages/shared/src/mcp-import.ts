@@ -1,4 +1,5 @@
 import type { McpServerInput } from "./types.js";
+import { asRecord } from "./record.js";
 
 /**
  * Parse a pasted MCP configuration block into server drafts.
@@ -16,12 +17,6 @@ export type McpImportResult = {
 };
 
 const MAX_ENTRIES = 32;
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
 
 function stringMap(value: unknown): Record<string, string> | undefined {
   const record = asRecord(value);

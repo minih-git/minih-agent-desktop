@@ -1,6 +1,7 @@
 import { decodePcm16, encodePcm16, StreamingPcmResampler } from "@minih-agent/voice-runtime/live";
 import type { LivePlaybackCursor } from "@minih-agent/shared";
 import { liveError } from "./live-voice-api";
+import { asRecord } from "@minih-agent/shared";
 
 const MAX_INPUT_CREDITS = 10;
 const MAX_PCM_FRAME_SAMPLES = 2400;
@@ -294,8 +295,3 @@ export class LivePcmSession {
   }
 }
 
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : null;
-}

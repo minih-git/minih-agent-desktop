@@ -65,8 +65,81 @@ function globToRegExp(glob) {
   return new RegExp(`^${out}$`);
 }
 
-function isAllowed(concept, filePath) {
-  return concept.allow.some((entry) => globToRegExp(entry.glob).test(filePath));
+/**
+ * Whether an allow entry covers this file — and, when the entry names a `match`
+ * pattern, this particular line.
+ *
+ * A whole-file allow is the weakness of this guard: the newest copy of a concept
+ * almost always lands in a file that already has one, and a glob over the whole
+ * file cannot see it. An entry may therefore carry `match`, a regex over the line
+ * text, which exempts only the lines it names. A whole-file entry must say why the
+ * file is exempt in full.
+ */
+function isAllowed(matchers, filePath, line) {
+  return matchers.some(
+    (matcher) =>
+      matcher.glob.test(filePath) && (matcher.match === null || matcher.match.test(line)),
+  );
+}
+
+/** One allow list compiled once, so the scan does not rebuild a regex per line. */
+function compileAllows(concept) {
+  return concept.allow.map((entry) => ({
+    glob: globToRegExp(entry.glob),
+    match: entry.match === undefined ? null : new RegExp(entry.match),
+  }));
+}
+
+/**
+ * Allow entries that exempted nothing.
+ *
+ * An entry goes dead in two ways: the file it names was deleted, or the code it
+ * excused was replaced by a call to the canonical module. Either way the entry
+ * stays in the registry looking like a considered decision, and the next reader
+ * cannot tell it from a live one. A dead entry fails the check so it is removed
+ * in the same change that killed it.
+ *
+ * A whole-file entry is dead by the *same* rule as a scoped one: it must cover at
+ * least one line the concept's patterns match. Treating "the file still exists" as
+ * enough hid the commonest kind of rot — an exemption whose call site was
+ * rewritten months ago and which now exempts nothing while still reading like a
+ * decision.
+ *
+ * The two entries that are not exemptions are marked, not inferred. `canonical`
+ * names the module the concept lives in, and `tests` names a behaviour table; the
+ * canonical module may match its own patterns (that is what it is), and a test
+ * builds the shapes a boundary must read rather than a second implementation.
+ * Neither is dead when it matches nothing.
+ */
+export function findDeadAllows(concepts, files, readFile = (path) => readFileSync(join(root, path), "utf8")) {
+  const dead = [];
+  for (const concept of concepts) {
+    const patterns = concept.patterns.map((pattern) => new RegExp(pattern.regex));
+    const texts = new Map();
+    for (const entry of concept.allow) {
+      if (entry.canonical === true || entry.tests === true) continue;
+      const matcher = globToRegExp(entry.glob);
+      const lineMatcher = entry.match === undefined ? null : new RegExp(entry.match);
+      let covered = false;
+      for (const filePath of files) {
+        if (!matcher.test(filePath)) continue;
+        if (!texts.has(filePath)) texts.set(filePath, readFile(filePath).split("\n"));
+        const hit = texts
+          .get(filePath)
+          .some(
+            (line) =>
+              (lineMatcher === null || lineMatcher.test(line)) &&
+              patterns.some((pattern) => pattern.test(line)),
+          );
+        if (hit) {
+          covered = true;
+          break;
+        }
+      }
+      if (!covered) dead.push({ concept: concept.id, entry });
+    }
+  }
+  return dead;
 }
 
 /**
@@ -80,11 +153,12 @@ export function findViolations(concepts, files, readFile = (path) => readFileSyn
       ...pattern,
       test: new RegExp(pattern.regex),
     }));
+    const matchers = compileAllows(concept);
     for (const filePath of files) {
-      if (isAllowed(concept, filePath)) continue;
       const text = readFile(filePath);
       const lines = text.split("\n");
       for (let index = 0; index < lines.length; index += 1) {
+        if (isAllowed(matchers, filePath, lines[index])) continue;
         for (const pattern of patterns) {
           if (pattern.test.test(lines[index])) {
             violations.push({
@@ -127,7 +201,15 @@ export function renderTable(concepts) {
     if (concept.allow.length > 0) {
       lines.push("", "Allowed with a reason:", "");
       for (const entry of concept.allow) {
-        lines.push(`- \`${entry.glob}\` — ${entry.reason}`);
+        const scope =
+          entry.canonical === true
+            ? " [canonical]"
+            : entry.tests === true
+              ? " [tests]"
+              : entry.match === undefined
+                ? ""
+                : ` [line: \`${entry.match}\`]`;
+        lines.push(`- \`${entry.glob}\`${scope} — ${entry.reason}`);
       }
     }
     lines.push("");
@@ -177,6 +259,16 @@ function main() {
     );
     failed = true;
   }
+
+  const dead = findDeadAllows(concepts, trackedFiles());
+  for (const { concept, entry } of dead) {
+    console.error(
+      `canonical-implementations: ${concept}: the allow entry for ${entry.glob}` +
+        (entry.match === undefined ? "" : ` matching ${entry.match}`) +
+        " exempts nothing any more; delete it.",
+    );
+  }
+  if (dead.length > 0) failed = true;
 
   if (failed) process.exit(1);
   console.log(`canonical-implementations: ${concepts.length} concepts, no violations.`);

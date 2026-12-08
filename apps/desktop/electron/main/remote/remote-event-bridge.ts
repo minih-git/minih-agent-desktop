@@ -60,14 +60,21 @@ export interface RemoteEventBridge {
 
 const APPROVAL_KIND = { tool: "tool", plan: "plan", goal: "goal" } as const;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+/**
+ * A non-null object of any shape, arrays included.
+ *
+ * A RACP event payload is an object, and this bridge reads named fields off it
+ * without deciding the payload is a record: an array payload is a shape the
+ * protocol allows and the caller already handles.
+ */
+function isObjectLike(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
 function extractSessionRef(payload: unknown): RemoteEventSessionRef | undefined {
-  if (!isRecord(payload)) return undefined;
+  if (!isObjectLike(payload)) return undefined;
   const session = payload.session;
-  if (!isRecord(session) || typeof session.id !== "string") return undefined;
+  if (!isObjectLike(session) || typeof session.id !== "string") return undefined;
   return {
     id: session.id,
     ...(typeof session.title === "string" ? { title: session.title } : {}),
@@ -77,14 +84,14 @@ function extractSessionRef(payload: unknown): RemoteEventSessionRef | undefined 
 }
 
 function extractAgentEvent(payload: unknown): AgentEvent | undefined {
-  if (!isRecord(payload)) return undefined;
+  if (!isObjectLike(payload)) return undefined;
   const event = payload.event;
-  if (!isRecord(event) || typeof event.type !== "string") return undefined;
+  if (!isObjectLike(event) || typeof event.type !== "string") return undefined;
   return event as unknown as AgentEvent;
 }
 
 function extractApprovalRequest(payload: unknown): RacpApprovalRequest | undefined {
-  if (!isRecord(payload)) return undefined;
+  if (!isObjectLike(payload)) return undefined;
   // The RACP schema publishes the approval request as the payload's own body,
   // not nested under `.approval`. Both agent-host emit sites and the fixture
   // in packages/racp use that shape.
@@ -93,7 +100,7 @@ function extractApprovalRequest(payload: unknown): RacpApprovalRequest | undefin
 }
 
 function extractInputRequest(payload: unknown): RacpInputRequest | undefined {
-  if (!isRecord(payload)) return undefined;
+  if (!isObjectLike(payload)) return undefined;
   if (typeof payload.id !== "string" || !Array.isArray(payload.questions)) return undefined;
   return payload as unknown as RacpInputRequest;
 }
@@ -246,7 +253,7 @@ export function createRemoteEventBridge(options: RemoteEventBridgeOptions): Remo
         //      refresh; the desktop derives its own status from turn events, so
         //      drop it and let the eventual snapshot refresh cover it.
         const payload = envelope.payload;
-        if (isRecord(payload) && isRecord(payload.event) && payload.event.state !== undefined) {
+        if (isObjectLike(payload) && isObjectLike(payload.event) && payload.event.state !== undefined) {
           const planning = payload.event as unknown as PlanningStateEvent;
           emitAgentEvent(
             envelope,
@@ -283,7 +290,7 @@ export function createRemoteEventBridge(options: RemoteEventBridgeOptions): Remo
       case "input.resolved": {
         const payload = envelope.payload;
         const kind = envelope.kind === "approval.resolved" ? "approval" : "input";
-        const id = isRecord(payload) ? payload[`${kind}Id`] : undefined;
+        const id = isObjectLike(payload) ? payload[`${kind}Id`] : undefined;
         if (typeof id === "string") {
           remember(state, `${kind}:${id}`);
           emitInteractions({ kind: "resolved", sessionId: remoteSessionId,

@@ -1063,3 +1063,174 @@ isolation); `biome lint` 431 files clean; `check-canonical-implementations`
 its test 5 passed; `check:agent-policy` passes; `docs` tests 13 passed;
 `apps/desktop` and `apps/remote-web` typecheck clean; `pnpm -r --no-bail test`
 green except the known `packages/racp` `hostlink-devices` flake (3/3 in isolation).
+
+## Batch 11 — one reading of "an object with named fields" (2026-12-08)
+
+**Concept before → after.** Thirty-two modules spelled the same predicate:
+
+| Spelling | Copies | Same answer? |
+| --- | --- | --- |
+| `typeof value === "object" && value !== null && !Array.isArray(value)` | 22 | yes |
+| `!!value && ...` | 2 | yes |
+| `Boolean(value) && ...` | 1 | yes |
+| `value !== null && typeof value === "object" && ...` | 1 | yes |
+| `value !== null && typeof value === "object"` (no array test) | 2 | **no** — accepts an array |
+
+After: `packages/shared/src/record.ts` exports `isRecord` and `asRecord`. Thirty-five
+copies are gone; every call site imports the shared pair.
+
+**The two array-accepting predicates are a different question, and now say so.**
+`packages/agent-runtime/src/tool-call-dedupe.ts` and
+`apps/desktop/electron/main/remote/remote-event-bridge.ts` both read named fields
+off a value without deciding it is a record — a tool-call block and a RACP event
+payload are objects, and the protocol allows an array payload. Both are renamed
+`isObjectLike` and both are pinned by a test that asserts
+`isRecord([]) === false` while the caller still walks the array.
+
+**`asRecord` came in three shapes and only one is canonical.** Nine copies answered
+`Record<string, unknown> | null`; `apps/remote-web/src/lib/timeline-items.ts`
+answers `| undefined` because its callers destructure the result, so it keeps its
+own with a recorded reason.
+
+**One narrowing is not this predicate.** `agent-messages.ts`'s `isJsonObject`
+narrows a `JsonValue` to a `JsonObject`; the input type is the contract, so it
+stays, with an allow entry saying so.
+
+**Guard.** `record-guard` fails a `isRecord`/`asRecord`/`isPlainObject`/
+`isJsonObject` declaration outside the canonical module. Proved on a real probe
+appended to `lib/project-archive.ts`: one violation at line 410, exit 1; restoring
+the file returned `11 concepts, no violations`, exit 0. A second pattern that
+flagged `Array.isArray(x) ? (x as T) : []` was dropped — it matched six array
+casts, not record casts, and a guard that cries wolf is worse than none.
+
+**Checks run.** `packages/shared`, `agent-runtime`, `host-runtime`, `apps/remote-web`
+and `apps/remote-gateway` typecheck clean; `pnpm build:js` builds every package;
+`biome lint` 431 files clean; `canonical` 11 concepts, no violations; `pnpm -r
+--no-bail test` green except the known `packages/racp` `hostlink-devices` flake.
+
+## Batch 12 — an `any` ratchet (2026-12-08)
+
+AGENTS § 11 asks new code to avoid `any`, and nothing measured whether it did. The
+repository holds 194 escapes in non-test sources, concentrated in two packages:
+
+| Package | Escapes |
+| --- | --- |
+| `apps/desktop` | 145 |
+| `packages/agent-runtime` | 35 |
+| `packages/host-runtime` | 6 |
+| `packages/voice-runtime` | 4 |
+| `apps/remote-web` | 3 |
+| `apps/remote-gateway` | 1 |
+
+`scripts/check-architecture.mjs` now counts `as any`, `: any`, `<any>` and `any[]`
+per package over the same file set it already scans for size, and fails when a
+package exceeds its recorded count. The baseline lives in
+`docs/architecture/allowlist.json` under `typeEscapes`, which is the one file this
+check already reads — no second script, no second data file.
+
+**Per package, not per file.** A per-file ceiling invites the cheapest possible
+evasion: move the cast to a neighbouring file in the same package. A package count
+cannot be satisfied that way, and it is the number a reader actually wants.
+
+**A package nobody recorded is held to zero**, so a new package cannot introduce
+the first escape without the baseline diff a reviewer sees. Removing an escape is
+always allowed and needs no baseline edit; the summary line prints every package's
+count, so the numbers are visible without opening a file.
+
+**Fixture tests** (`scripts/check-architecture.test.mjs`, 4 new cases) prove the
+failure direction on throwaway repositories: growth fails and prints the count, a
+removal passes, an unrecorded package fails at its first escape, and a test file's
+own cast is not counted.
+
+**Nothing was hunted.** The batch removed no `any` it did not already have to
+touch, because a drive-by cleanup of 194 casts is a separate, reviewable change.
+
+## Batch 13 — the guard answers for a line, and dies with its reason (2026-12-08)
+
+Three weaknesses of `scripts/check-canonical-implementations.mjs`, all recorded in
+`task-pool.md` as G0 follow-ups.
+
+**(a) An allow entry may name a line.** A whole-file glob was a permanent pass, and
+the newest copy of a concept almost always lands in a file that already has one.
+`apps/desktop/electron/main/plugin-runtime.ts` — 7,384 LOC — was exempt in full for
+two lines that need it (`pluginCallErrorCode`'s precedence, decision P3). Its entry
+now carries `{ glob, match }` naming exactly those two lines, so a third copy
+anywhere else in that file fails.
+
+**(b) A dead allow fails.** An entry went stale two ways — the file was deleted, or
+the code it excused was replaced by a call to the canonical module — and in both
+cases it stayed in the registry looking like a considered decision. `findDeadAllows`
+now reports it, naming the concept, the glob, and the pattern.
+
+**(c) Rust's `UNREGISTERED_ALLOWED` self-check.** An entry says "this code is not
+registered, and here is what happens to it instead". Once the code gains a `SLOTS`
+row, the entry describes a past state.
+`no_unregistered_allow_entry_names_a_registered_code` fails in that direction, and
+was proved by adding `HEADERS_INVALID` to `SLOTS`: the test reported
+`HEADERS_INVALID has a slot row in SLOTS but is still listed in UNREGISTERED_ALLOWED`
+and failed, then passed again when the row was removed.
+
+**(d) The `as { … errorCode }` pattern was narrowed.** It matched a producer that
+merely declares the shape it builds, which forced an allow entry for code that reads
+nothing; the pattern now requires the assertion to close a statement or expression.
+
+**(e) The three renderer budget aliases are gone.**
+`DEFAULT_/MIN_/MAX_DAILY_TOKEN_BUDGET` re-exported the shared names under a second
+spelling; the component and both desktop test files read
+`*_LEARNED_MEMORY_DAILY_TOKEN_BUDGET` directly.
+
+**Fixture tests.** `scripts/check-canonical-implementations.test.mjs` gained five
+cases (11 total): a match-scoped allow exempts its line and not the next copy in the
+same file; a whole-file allow still covers the whole file; a match that no longer
+matches is dead; a match still in use is live; a whole-file allow whose file is gone
+is dead.
+
+**Guard proved on the real tree.** Appending a hand-written code reader to
+`lib/tool-presentation.ts` reported one violation at line 836 and exited 1; restoring
+the file returned `11 concepts, no violations`.
+
+**Checks run.** `cargo fmt --check` clean; `cargo test -p host-core` 1,853 passed /
+1 failed / 1 ignored, the failure being the known
+`the_setup_command_runs_once_and_its_failure_does_not_block` flake (3/3 in
+isolation); `cargo clippy` adds no warning (the two in `errors_tests.rs` are on the
+base branch too); `biome lint` 431 files; `check-architecture` and its 9 tests;
+`check-canonical-implementations` and its 11 tests; `check:agent-policy`; docs 13;
+`build:js` builds every package; desktop typecheck clean and 5,790 tests pass;
+`packages/shared` 2,186, `agent-runtime` 1,925, `host-runtime` 238, `plugin-sdk` 466,
+`remote-web` 1,093, `remote-gateway` 243 pass; `packages/racp` fails the known
+`hostlink-devices` flake (3/3 in isolation).
+
+## Batch 13 follow-up — a whole-file allow over a clean file is dead (2026-12-08)
+
+The reviewer's catch: `findDeadAllows` treated a whole-file entry as live while its
+file existed, so the check could not see the commonest dead entry of all. Thirteen
+whole-file allows exempted zero violating lines.
+
+**Fixed.** A whole-file entry is dead by the same rule as a scoped one — it must
+cover at least one line the concept's patterns match. `canonical: true` and
+`tests: true` mark the two legitimate kinds explicitly, so neither is inferred from
+a path or a name.
+
+| Action | Count |
+| --- | --- |
+| Deleted (exempted nothing) | 13 |
+| Converted to `match`-scoped, keeping the reason | 23 |
+| Marked `canonical` / `tests` | 26 |
+
+After this, **no non-canonical, non-test entry is whole-file**.
+
+**The frozen RACP readers.** `jsonrpc.ts` and `client.ts` no longer match any
+pattern, so their entries were dead and are deleted; `operations.ts:236` still
+matches and keeps a line-scoped entry. All three stay protected by
+`wire-error-code.test.ts`, which compares each reader against the frozen wire
+vocabulary case by case — the ADR says so, so the missing entry does not read as an
+oversight.
+
+**Fixture tests** (14 total, 3 new): a whole-file allow over a file with no
+violation is dead; a marked canonical module and behaviour table are exempt from
+deadness; an unmarked entry can never be excused by existing alone.
+
+**Checks run.** `check-canonical-implementations` 11 concepts, no violations, its
+14 tests pass; the dead-allow audit across every concept reports no remaining
+whole-file exemption outside the marked kinds; a probe appended to
+`lib/tool-presentation.ts` still reports one violation at line 836 and exits 1.

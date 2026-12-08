@@ -3,15 +3,7 @@
  * Every shape the host may hand back (bare record, `{ execution }`,
  * `{ executions: [] }`) is normalized into a typed PlanExecution or dropped.
  */
-import {
-  normalizeGlobalPermissionMode,
-  normalizeProposalKind,
-  type PlanExecution,
-} from "@minih-agent/shared";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+import { normalizeGlobalPermissionMode, normalizeProposalKind, isRecord, type PlanExecution } from "@minih-agent/shared";
 
 export function planExecutionFromUnknown(value: unknown): PlanExecution | null {
   if (!isRecord(value)) return null;

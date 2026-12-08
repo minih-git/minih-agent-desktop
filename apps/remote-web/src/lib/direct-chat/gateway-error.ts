@@ -10,10 +10,7 @@
  *
  * Pure: a body and an optional secret in, no DOM and no fetch.
  */
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+import { isRecord } from "@minih-agent/shared";
 
 function text(value: unknown): string {
   return typeof value === "string" ? value : "";

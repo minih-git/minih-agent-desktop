@@ -16,16 +16,21 @@ import test from "node:test";
 
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 
-const { learnedMemoryDailyTokenBudget, learnedMemoryBudgetDay } = await import(
-  "../../../packages/shared/src/learned-memory-budget.ts"
+const {
+  learnedMemoryDailyTokenBudget,
+  learnedMemoryBudgetDay,
+  DEFAULT_LEARNED_MEMORY_DAILY_TOKEN_BUDGET,
+  MIN_LEARNED_MEMORY_DAILY_TOKEN_BUDGET,
+  MAX_LEARNED_MEMORY_DAILY_TOKEN_BUDGET,
+} = await import("../../../packages/shared/src/learned-memory-budget.ts");
+const { dailyTokenBudget, extractionPaused } = await import(
+  "../src/lib/learned-memory-extraction.ts"
 );
-const { dailyTokenBudget, extractionPaused, DEFAULT_DAILY_TOKEN_BUDGET, MIN_DAILY_TOKEN_BUDGET, MAX_DAILY_TOKEN_BUDGET } =
-  await import("../src/lib/learned-memory-extraction.ts");
 
 const BOUNDS = {
-  default: DEFAULT_DAILY_TOKEN_BUDGET,
-  min: MIN_DAILY_TOKEN_BUDGET,
-  max: MAX_DAILY_TOKEN_BUDGET,
+  default: DEFAULT_LEARNED_MEMORY_DAILY_TOKEN_BUDGET,
+  min: MIN_LEARNED_MEMORY_DAILY_TOKEN_BUDGET,
+  max: MAX_LEARNED_MEMORY_DAILY_TOKEN_BUDGET,
 };
 
 const SETTINGS = (dailyTokenBudget) => ({ learnedMemory: { learn: true, model: "p1/m1", dailyTokenBudget } });
