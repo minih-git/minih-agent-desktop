@@ -136,7 +136,12 @@ fn merge_text(base: &str, local: &str, remote: &str) -> Option<String> {
     Some(merged.concat())
 }
 
-fn ranges_overlap(left_start: usize, left_end: usize, right_start: usize, right_end: usize) -> bool {
+fn ranges_overlap(
+    left_start: usize,
+    left_end: usize,
+    right_start: usize,
+    right_end: usize,
+) -> bool {
     // An insertion at a point that the other side also inserted at, or edited
     // across, is an overlap: both changed the same place.
     if left_start == left_end && right_start == right_end {
@@ -155,7 +160,10 @@ fn ranges_overlap(left_start: usize, left_end: usize, right_start: usize, right_
 /// where `context` is the unchanged line immediately before the hunk. A changed
 /// line is aligned to the nearest matching base line, so a pure insertion does
 /// not look like a rewrite of every line after it.
-fn changed_ranges<'a>(base: &[&'a str], side: &[&'a str]) -> Vec<(usize, usize, Vec<&'a str>, usize)> {
+fn changed_ranges<'a>(
+    base: &[&'a str],
+    side: &[&'a str],
+) -> Vec<(usize, usize, Vec<&'a str>, usize)> {
     let shared_prefix = base
         .iter()
         .zip(side.iter())
@@ -182,13 +190,19 @@ fn changed_ranges<'a>(base: &[&'a str], side: &[&'a str]) -> Vec<(usize, usize, 
 }
 
 fn text_of(entity: &PortableEntity) -> Option<&str> {
-    entity.payload.get("content").and_then(|value| value.as_str())
+    entity
+        .payload
+        .get("content")
+        .and_then(|value| value.as_str())
 }
 
 /// The newer of two whole versions. Two clocks that compare equal but describe
 /// different content (only reachable when a device id repeats) fall back to the
 /// digest, so every device still picks the same side.
-fn newer<'a>(left: &'a PortableEntity, right: &'a PortableEntity) -> (&'a PortableEntity, &'a PortableEntity) {
+fn newer<'a>(
+    left: &'a PortableEntity,
+    right: &'a PortableEntity,
+) -> (&'a PortableEntity, &'a PortableEntity) {
     match clock::compare(left.clock.as_ref(), right.clock.as_ref()) {
         std::cmp::Ordering::Less => (right, left),
         std::cmp::Ordering::Greater => (left, right),
@@ -341,19 +355,16 @@ fn merge_instructions(
     resources: &BTreeMap<String, Vec<u8>>,
 ) -> PortableEntity {
     if !local.deleted && !remote.deleted {
-        let (Some(base_text), Some(local_text), Some(remote_text)) = (
-            base.and_then(text_of),
-            text_of(local),
-            text_of(remote),
-        ) else {
+        let (Some(base_text), Some(local_text), Some(remote_text)) =
+            (base.and_then(text_of), text_of(local), text_of(remote))
+        else {
             return pick_newer(local, remote, resolutions, resources);
         };
         if let Some(merged_text) = merge_text(base_text, local_text, remote_text) {
             if merged_text != *remote_text {
                 let mut merged = local.clone();
                 merged.payload["content"] = serde_json::Value::String(merged_text.clone());
-                merged.clock =
-                    clock::max_clock(local.clock.as_ref(), remote.clock.as_ref());
+                merged.clock = clock::max_clock(local.clock.as_ref(), remote.clock.as_ref());
                 refresh_digest(&mut merged);
                 if merged_text != *local_text || merged_text != *remote_text {
                     // Both sides contributed. The version the merge superseded is
@@ -421,10 +432,7 @@ fn merge_one(
             // Both clocks must exist for that judgement; an entity without one
             // keeps the plain three-way comparison.
             let remote = match base {
-                Some(base)
-                    if !same_version(remote, base)
-                        && superseded_by_base(remote, base) =>
-                {
+                Some(base) if !same_version(remote, base) && superseded_by_base(remote, base) => {
                     base
                 }
                 _ => remote,
@@ -443,15 +451,20 @@ fn merge_one(
                 return Some(local.clone());
             }
             if local.domain == DOMAIN_APPLICATION {
-                return Some(merge_application(base, local, remote, resolutions, resources));
+                return Some(merge_application(
+                    base,
+                    local,
+                    remote,
+                    resolutions,
+                    resources,
+                ));
             }
             if local.domain == DOMAIN_LEARNED_MEMORY {
                 // Notes are the merge unit: two devices that each wrote one keep
                 // both, and a fingerprint both changed keeps the newer note.
                 if let Some(merged) = learned_memory::merge_learned_memory(local, remote) {
                     let mut merged = merged;
-                    merged.clock =
-                        clock::max_clock(local.clock.as_ref(), remote.clock.as_ref());
+                    merged.clock = clock::max_clock(local.clock.as_ref(), remote.clock.as_ref());
                     return Some(merged);
                 }
             }
@@ -598,7 +611,12 @@ mod tests {
 
     #[test]
     fn an_absent_entity_is_unchanged_not_deleted() {
-        let held = portable(DOMAIN_MCP, "mcp:one", serde_json::json!({"id":"one"}), "0000000001000-000000");
+        let held = portable(
+            DOMAIN_MCP,
+            "mcp:one",
+            serde_json::json!({"id":"one"}),
+            "0000000001000-000000",
+        );
         let base = manifest(vec![held.clone()]);
         let local = manifest(vec![held.clone()]);
         let remote = manifest(vec![]);
@@ -609,7 +627,12 @@ mod tests {
 
     #[test]
     fn an_explicit_newer_tombstone_deletes() {
-        let held = portable(DOMAIN_MCP, "mcp:one", serde_json::json!({"id":"one"}), "0000000001000-000000");
+        let held = portable(
+            DOMAIN_MCP,
+            "mcp:one",
+            serde_json::json!({"id":"one"}),
+            "0000000001000-000000",
+        );
         let base = manifest(vec![held.clone()]);
         let local = manifest(vec![held.clone()]);
         let mut tombstone = held.clone();
@@ -792,7 +815,12 @@ mod tests {
 
     #[test]
     fn an_unknown_domain_travels_untouched_and_a_retired_one_does_not() {
-        let unknown = portable("futureDomain", "future:one", serde_json::json!({"x":1}), "0000000001000-000000");
+        let unknown = portable(
+            "futureDomain",
+            "future:one",
+            serde_json::json!({"x":1}),
+            "0000000001000-000000",
+        );
         let local = manifest(vec![]);
         let remote = manifest(vec![unknown.clone()]);
         let outcome = merged(None, &local, Some(&remote));
@@ -802,7 +830,12 @@ mod tests {
 
     #[test]
     fn a_v1_candidate_id_never_reaches_the_merge_output() {
-        let candidate = portable(DOMAIN_MCP, "mcp:one:local", serde_json::json!({"id":"one"}), "0000000001000-000000");
+        let candidate = portable(
+            DOMAIN_MCP,
+            "mcp:one:local",
+            serde_json::json!({"id":"one"}),
+            "0000000001000-000000",
+        );
         let local = manifest(vec![]);
         let remote = manifest(vec![candidate]);
         let outcome = merged(None, &local, Some(&remote));

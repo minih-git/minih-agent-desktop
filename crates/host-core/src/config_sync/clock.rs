@@ -11,14 +11,15 @@
 //! A clock is metadata, never content: it is excluded from an entity digest, so
 //! two devices holding the same configuration produce the same digest and
 //! converge instead of republishing each other forever.
-use super::engine::baseline::Baseline;
 use super::domains::{
     refresh_digest, CategorySelection, LocalSnapshot, PortableEntity, DOMAIN_APPLICATION,
     DOMAIN_MCP, DOMAIN_PROVIDERS,
 };
+use super::engine::baseline::Baseline;
 use super::merge_v2::same_version;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 /// The clock a migrated or acknowledged-but-never-stamped entity carries: older
@@ -155,7 +156,9 @@ pub(super) fn max_clock(
     }
 }
 
-fn index(manifest: Option<&super::domains::RevisionManifest>) -> BTreeMap<(String, String), PortableEntity> {
+fn index(
+    manifest: Option<&super::domains::RevisionManifest>,
+) -> BTreeMap<(String, String), PortableEntity> {
     manifest
         .map(|manifest| {
             manifest
@@ -168,35 +171,97 @@ fn index(manifest: Option<&super::domains::RevisionManifest>) -> BTreeMap<(Strin
         .unwrap_or_default()
 }
 
-/// The payload fields a credential-excluded capture never carries.
-fn credential_fields(domain: &str) -> &'static [&'static str] {
+/// The payload field a credential-excluded capture never carries a value for.
+fn credential_value_field(domain: &str) -> Option<&'static str> {
     match domain {
-        DOMAIN_PROVIDERS => &["portableApiKey"],
-        DOMAIN_MCP => &["env", "headers", "envKeys", "headerKeys"],
-        _ => &[],
+        DOMAIN_PROVIDERS => Some("portableApiKey"),
+        _ => None,
     }
 }
 
-/// Remove the fields a credential-excluded device never captures.
+/// The MCP fields that hold credential values, paired with the field that holds
+/// only their names.
 ///
-/// The acknowledged entity still carries the credential this device never had,
-/// so both sides of a comparison go through this projection first. The
-/// credential-derived metadata flags (`secret_bearing`, `requires_approval`)
-/// describe that same missing credential, so the comparison ignores them and
-/// reads the content itself.
-fn strip_credentials(entity: &mut PortableEntity) {
-    if entity.deleted {
-        return;
-    }
-    let fields = credential_fields(&entity.domain);
-    if fields.is_empty() {
-        return;
-    }
-    let Some(payload) = entity.payload.as_object_mut() else {
-        return;
+/// A device that syncs credentials sends `env`/`headers` with values; a device
+/// that does not sends `envKeys`/`headerKeys`. Both describe the same execution
+/// surface, so both are read as one key set.
+const MCP_KEY_FIELDS: &[(&str, &str)] = &[("env", "envKeys"), ("headers", "headerKeys")];
+
+/// The key set one MCP projection describes, sorted so two projections compare
+/// as sets.
+pub(super) fn mcp_key_set(payload: &Value, values_field: &str, keys_field: &str) -> Vec<String> {
+    let Some(object) = payload.as_object() else {
+        return Vec::new();
     };
-    for field in fields {
-        payload.remove(*field);
+    let mut keys: Vec<String> = object
+        .get(values_field)
+        .and_then(Value::as_object)
+        .map(|values| values.keys().cloned().collect())
+        .unwrap_or_default();
+    for key in object
+        .get(keys_field)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        if !keys.iter().any(|known| known == key) {
+            keys.push(key.to_string());
+        }
+    }
+    keys.sort();
+    keys
+}
+
+/// Rewrite one MCP payload as its key sets, dropping the credential values.
+///
+/// This is the projection a credential-excluded device can compare: the names
+/// it does know, without the values it never had. A key change survives it, so
+/// a new env entry is still a local edit that publishes and asks.
+fn mcp_key_projection(entity: &PortableEntity) -> Option<Value> {
+    entity.payload.as_object()?;
+    let mut projected = serde_json::Map::new();
+    for (values_field, keys_field) in MCP_KEY_FIELDS {
+        let keys = mcp_key_set(&entity.payload, values_field, keys_field);
+        if !keys.is_empty() {
+            projected.insert(
+                (*keys_field).to_string(),
+                Value::Array(keys.into_iter().map(Value::String).collect()),
+            );
+        }
+    }
+    Some(Value::Object(projected))
+}
+
+/// Whether two versions describe the same state for a device that does not sync
+/// credentials.
+///
+/// Only the credential values are projected away. For MCP that means the key
+/// sets are what the decision is about, which is exactly what the
+/// execution-surface approval reads.
+fn same_without_secrets(left: &PortableEntity, right: &PortableEntity) -> bool {
+    if left.deleted || right.deleted {
+        return left.deleted == right.deleted;
+    }
+    if left.resource_ids != right.resource_ids {
+        return false;
+    }
+    match credential_value_field(&left.domain) {
+        Some(field) => {
+            let mut left = left.payload.clone();
+            let mut right = right.payload.clone();
+            if let Some(object) = left.as_object_mut() {
+                object.remove(field);
+            }
+            if let Some(object) = right.as_object_mut() {
+                object.remove(field);
+            }
+            left == right
+        }
+        None if left.domain == DOMAIN_MCP => mcp_key_projection(left)
+            .zip(mcp_key_projection(right))
+            .is_some_and(|(left, right)| left == right),
+        None => left.payload == right.payload,
     }
 }
 
@@ -204,6 +269,8 @@ fn strip_credentials(entity: &mut PortableEntity) {
 ///
 /// Without this projection a credential opt-out would read as a local edit on
 /// every run, restamp its clock each time, and beat a peer's deletion forever.
+/// Only the credential values are projected away, so a changed key set is still
+/// a local edit that publishes and asks.
 pub(super) fn same_capture(
     current: &PortableEntity,
     before: &PortableEntity,
@@ -212,18 +279,11 @@ pub(super) fn same_capture(
     if include_secrets {
         return same_version(current, before);
     }
-    let mut current = current.clone();
-    let mut before = before.clone();
-    strip_credentials(&mut current);
-    strip_credentials(&mut before);
-    current.deleted == before.deleted
-        && current.payload == before.payload
-        && current.resource_ids == before.resource_ids
+    same_without_secrets(current, before)
 }
 
-
-/// Restore the fields a credential opt-out keeps out of this device's capture,
-/// so an opted-out device is not read as having removed them.
+/// Restore the credential values a credential opt-out keeps out of this
+/// device's capture, so an opted-out device is not read as having removed them.
 ///
 /// A device that does not subscribe to credentials never captured them: its
 /// payload is missing exactly those fields, and comparing that payload with the
@@ -232,21 +292,22 @@ fn carry_credentials(entity: &mut PortableEntity, acknowledged: &PortableEntity)
     if entity.deleted || acknowledged.deleted {
         return;
     }
-    let fields = credential_fields(&entity.domain);
-    if fields.is_empty() {
-        return;
-    }
-    let (Some(payload), Some(source)) = (
-        entity.payload.as_object_mut(),
-        acknowledged.payload.as_object(),
-    ) else {
-        return;
-    };
-    for field in fields {
-        payload.remove(*field);
-        if let Some(value) = source.get(*field) {
-            payload.insert((*field).to_string(), value.clone());
+    match credential_value_field(&entity.domain) {
+        Some(field) => {
+            let Some(source) = acknowledged.payload.get(field).cloned() else {
+                return;
+            };
+            let Some(payload) = entity.payload.as_object_mut() else {
+                return;
+            };
+            payload.insert(field.to_string(), source);
         }
+        None if entity.domain == DOMAIN_MCP => {
+            // The local projection is already the key set: the capture writes
+            // `envKeys`/`headerKeys` itself, so nothing has to be carried back.
+            return;
+        }
+        None => return,
     }
     entity.secret_bearing = acknowledged.secret_bearing;
     entity.requires_approval |= acknowledged.requires_approval;
@@ -272,9 +333,8 @@ fn stamp_application_fields(
         .unwrap_or_default();
     let mut field_clocks = BTreeMap::new();
     for key in local_keys {
-        let unchanged = observed_payload.is_some_and(|object| {
-            object.get(&key) == entity.payload.get(&key)
-        });
+        let unchanged =
+            observed_payload.is_some_and(|object| object.get(&key) == entity.payload.get(&key));
         let stamp = if unchanged {
             inherited.remove(&key).unwrap_or_else(EntityClock::epoch)
         } else {
@@ -290,10 +350,7 @@ fn stamp_application_fields(
             if field_clocks.contains_key(key) {
                 continue;
             }
-            field_clocks.insert(
-                key.clone(),
-                EntityClock::from_parts(clock.stamp(), device),
-            );
+            field_clocks.insert(key.clone(), EntityClock::from_parts(clock.stamp(), device));
         }
     }
     for (key, value) in inherited {
@@ -394,7 +451,13 @@ mod tests {
         let mut ordered = stamps.clone();
         ordered.sort();
         assert_eq!(stamps, ordered, "{stamps:?}");
-        assert_eq!(stamps.len(), stamps.iter().collect::<std::collections::BTreeSet<_>>().len());
+        assert_eq!(
+            stamps.len(),
+            stamps
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+        );
     }
 
     #[test]
@@ -414,14 +477,20 @@ mod tests {
     fn clocks_are_ordered_by_stamp_and_then_by_device() {
         let earlier = clock_at("0000000001000-000000", "zz");
         let later = clock_at("0000000001001-000000", "aa");
-        assert_eq!(compare(Some(&earlier), Some(&later)), std::cmp::Ordering::Less);
+        assert_eq!(
+            compare(Some(&earlier), Some(&later)),
+            std::cmp::Ordering::Less
+        );
         let same_millis_a = clock_at("0000000001000-000000", "aa");
         assert_eq!(
             compare(Some(&same_millis_a), Some(&earlier)),
             std::cmp::Ordering::Less
         );
         // A migrated entity carries no clock and loses against a stamped one.
-        assert_eq!(compare(None, Some(&same_millis_a)), std::cmp::Ordering::Less);
+        assert_eq!(
+            compare(None, Some(&same_millis_a)),
+            std::cmp::Ordering::Less
+        );
         assert_eq!(compare(None, None), std::cmp::Ordering::Equal);
         assert_eq!(
             max_clock(Some(&earlier), Some(&same_millis_a)),
@@ -451,6 +520,59 @@ mod tests {
         assert_eq!(
             entity.digest, without,
             "the same content must converge on one digest"
+        );
+    }
+
+    fn mcp_entity(payload: serde_json::Value) -> PortableEntity {
+        super::super::domains::entity(
+            DOMAIN_MCP,
+            "mcp:one",
+            "One",
+            payload,
+            true,
+            false,
+            true,
+            Vec::new(),
+        )
+    }
+
+    #[test]
+    fn a_new_env_key_survives_the_credential_opt_out_projection() {
+        let before = mcp_entity(serde_json::json!({
+            "id": "one",
+            "transport": "stdio",
+            "command": "run",
+            "envKeys": ["TOKEN"],
+        }));
+        let current = mcp_entity(serde_json::json!({
+            "id": "one",
+            "transport": "stdio",
+            "command": "run",
+            "envKeys": ["TOKEN", "EXTRA"],
+        }));
+        assert!(
+            !same_capture(&current, &before, false),
+            "a key set change is a local edit even though the values are not synced"
+        );
+        assert!(
+            same_capture(&before, &before.clone(), false),
+            "an unchanged key set is not a local edit, or it would restamp forever"
+        );
+    }
+
+    #[test]
+    fn a_credential_value_alone_is_not_a_local_edit_when_credentials_are_off() {
+        let before = mcp_entity(serde_json::json!({
+            "id": "one",
+            "env": {"TOKEN": "first"},
+        }));
+        let current = mcp_entity(serde_json::json!({
+            "id": "one",
+            "env": {"TOKEN": "second"},
+        }));
+        assert!(
+            same_capture(&current, &before, false),
+            "an unsubscribed device must not treat a value it never read as its edit"
         );
     }
 }

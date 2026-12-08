@@ -16,9 +16,9 @@
 //!   itself.
 //! * A router that has no list or delete endpoint answers 404 or 405; that is
 //!   not an error, it is a router this build cannot collect on.
+use super::engine::remote::remote_prefix;
 use super::*;
 use anyhow::Result;
-use super::engine::remote::remote_prefix;
 use chrono::{DateTime, Utc};
 use std::collections::BTreeSet;
 
@@ -59,10 +59,9 @@ fn names_in(payload: &str, prefix: &str) -> BTreeSet<String> {
     let mut stack = vec![valued];
     while let Some(value) = stack.pop() {
         match value {
-            serde_json::Value::String(text)
-                if text.contains('/') && text.starts_with(prefix) => {
-                    names.insert(text.to_string());
-                }
+            serde_json::Value::String(text) if text.contains('/') && text.starts_with(prefix) => {
+                names.insert(text.to_string());
+            }
             serde_json::Value::Array(items) => stack.extend(items),
             serde_json::Value::Object(object) => stack.extend(object.into_values()),
             _ => {}
@@ -113,9 +112,9 @@ pub(crate) fn collectable(
         .filter(|object| object.updated_at_ms < cutoff)
         .filter(|object| {
             // A revision is referenced by its own name; its resources by id.
-            !keep.iter().any(|referenced| {
-                referenced == &object.name || referenced.ends_with(&object.name)
-            })
+            !keep
+                .iter()
+                .any(|referenced| referenced == &object.name || referenced.ends_with(&object.name))
         })
         .map(|object| object.name.clone())
         .collect()
@@ -168,7 +167,8 @@ pub(crate) fn due(config: &StoredConfig, now: DateTime<Utc>) -> bool {
     config.last_gc_at.as_deref().is_none_or(|value| {
         DateTime::parse_from_rfc3339(value)
             .map(|last| {
-                now.signed_duration_since(last.with_timezone(&Utc)).num_seconds()
+                now.signed_duration_since(last.with_timezone(&Utc))
+                    .num_seconds()
                     >= GC_INTERVAL_SECONDS
             })
             .unwrap_or(true)
@@ -225,8 +225,12 @@ mod tests {
     #[test]
     fn collection_runs_at_most_once_a_day() {
         let (header, _) = create_vault("backup-password", "vault").expect("vault");
-        let mut config =
-            crate::config_sync::engine::connection::tests::test_config(header, "account-fingerprint", "sync").expect("config");
+        let mut config = crate::config_sync::engine::connection::tests::test_config(
+            header,
+            "account-fingerprint",
+            "sync",
+        )
+        .expect("config");
         let now = Utc::now();
         assert!(due(&config, now));
         config.last_gc_at = Some(now.to_rfc3339());

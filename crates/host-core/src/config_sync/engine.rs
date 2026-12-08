@@ -14,20 +14,20 @@
 //! installation. Those entities keep this device's current value until the user
 //! answers, and every other entity in the same run still applies: approvals do
 //! not block each other.
-use baseline::Baseline;
 use super::clock::{self, HlcClock};
 use super::domains::{
     self, CategorySelection, LocalSnapshot, PortableEntity, RevisionManifest, SkippedEntity,
     DOMAIN_MCP, DOMAIN_PLUGINS, DOMAIN_PROVIDERS,
 };
 use super::merge_v2;
+use baseline::Baseline;
 #[path = "migrate_v2.rs"]
 pub(super) mod migrate_v2;
 use super::resolutions::{self, ResolutionLog};
 use super::{
-    create_vault, decrypt_object, encrypt_object, rewrap_vault, unlock_vault,
-    vault_key_b64, vault_key_from_b64, RouterConfig, RouterTransport, VaultHeader, VaultKey,
-    FORMAT, FORMAT_VERSION, MAX_DEVICES, MAX_ENTITIES, MAX_RESOURCES, MAX_RETAINED_REVISIONS,
+    create_vault, decrypt_object, encrypt_object, rewrap_vault, unlock_vault, vault_key_b64,
+    vault_key_from_b64, RouterConfig, RouterTransport, VaultHeader, VaultKey, FORMAT,
+    FORMAT_VERSION, MAX_DEVICES, MAX_ENTITIES, MAX_RESOURCES, MAX_RETAINED_REVISIONS,
     REVISION_FORMAT,
 };
 use crate::agent_capabilities::CapabilityLevel;
@@ -55,12 +55,16 @@ mod apply;
 pub(super) mod baseline;
 #[path = "connection.rs"]
 pub(super) mod connection;
-use connection::{
-    account_transport, config_from_input, resolve_account, RouterConnection,
-};
 use connection::configured_account as configured_account_check;
+use connection::{account_transport, config_from_input, resolve_account, RouterConnection};
+#[cfg(test)]
+#[path = "engine_behavior_tests.rs"]
+mod behavior_tests;
 #[path = "coordinator.rs"]
 pub(super) mod coordinator;
+#[cfg(test)]
+#[path = "engine_test_support.rs"]
+pub(crate) mod engine_test_support;
 #[path = "handlers.rs"]
 mod handlers;
 #[path = "engine_history.rs"]
@@ -70,12 +74,6 @@ mod progress;
 #[path = "engine_remote.rs"]
 pub(super) mod remote;
 #[cfg(test)]
-#[path = "engine_test_support.rs"]
-pub(crate) mod engine_test_support;
-#[cfg(test)]
-#[path = "engine_behavior_tests.rs"]
-mod behavior_tests;
-#[cfg(test)]
 #[path = "engine_v2_tests.rs"]
 mod v2_tests;
 pub(crate) use apply::{apply_entity, mapped_project_paths};
@@ -84,9 +82,7 @@ pub(crate) use handlers::{
     approve, change_password, configure, disconnect, get_state, list_history, list_resolutions,
     map_project, pause, reject, restore, restore_resolution, set_skill_choice, test, unlock,
 };
-use progress::{
-    NoSyncProgress, ProgressNotifier, SyncPhase, SyncProgress, SyncProgressObserver,
-};
+use progress::{NoSyncProgress, ProgressNotifier, SyncPhase, SyncProgress, SyncProgressObserver};
 use remote::{
     next_head, publish_head, read_manifest_bytes, read_remote_head, read_remote_manifest,
     read_remote_revision, upload_snapshot, validate_remote_id,
@@ -647,7 +643,9 @@ pub(crate) async fn configured_account(
         return Ok(account);
     }
     let Some(configured) = config.namespace_id.clone() else {
-        bail!("CONFIG_SYNC_AUTH: the connected Minih Router account changed; set the backup up again");
+        bail!(
+            "CONFIG_SYNC_AUTH: the connected Minih Router account changed; set the backup up again"
+        );
     };
     let transport = account_transport(&account).await?;
     let namespace = transport
@@ -656,7 +654,9 @@ pub(crate) async fn configured_account(
         .ok()
         .and_then(|probe| probe.namespace_id);
     if namespace.as_deref() != Some(configured.as_str()) {
-        bail!("CONFIG_SYNC_AUTH: the connected Minih Router account changed; set the backup up again");
+        bail!(
+            "CONFIG_SYNC_AUTH: the connected Minih Router account changed; set the backup up again"
+        );
     }
     tracing::info!("configuration sync accepted a rotated Minih Router AccessKey");
     let st = state.lock().await;
@@ -771,40 +771,20 @@ pub(crate) fn approval_reason(
             {
                 return Some("securityChange");
             }
+            let declared = |value: &Value, value_key: &str| value.get(value_key).is_some();
             for (value_key, keys_key) in [("env", "envKeys"), ("headers", "headerKeys")] {
-                // A credential-excluded capture carries only the key set; the
-                // key set is the part the approval is about.
-                let keys = |object: Option<&serde_json::Map<String, Value>>, key: &str| {
-                    let mut keys: Vec<String> = object
-                        .and_then(|object| object.get(keys_key))
-                        .and_then(Value::as_array)
-                        .map(|values| {
-                            values
-                                .iter()
-                                .filter_map(Value::as_str)
-                                .map(str::to_string)
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    if keys.is_empty() {
-                        if let Some(object) = object.and_then(|object| object.get(key)) {
-                            if let Some(entries) = object.as_object() {
-                                keys = entries.keys().cloned().collect();
-                            }
-                        }
-                    }
-                    keys.sort();
-                    keys
-                };
-                if keys(before, value_key) != keys(after, value_key) {
+                // A credential-excluded capture carries only the key set, so the
+                // approval reads the same set from either projection.
+                if clock::mcp_key_set(&baseline.payload, value_key, keys_key)
+                    != clock::mcp_key_set(&incoming.payload, value_key, keys_key)
+                {
                     return Some("securityChange");
                 }
-                if keys(before, value_key).is_empty()
-                    && before.and_then(|object| object.get(value_key))
-                        != after.and_then(|object| object.get(value_key))
+                if !declared(&baseline.payload, value_key) && declared(&incoming.payload, value_key)
                 {
-                    // Same key set, different secret value: the credential itself
-                    // is a write this device has to accept.
+                    // A device that now subscribes to credentials sends the
+                    // values for a key set both sides already agreed on: the
+                    // credential itself is a write this device has to accept.
                     return Some("credential");
                 }
             }
@@ -1186,7 +1166,8 @@ pub fn public_state(st: &mut AppState) -> Result<Value> {
         .as_ref()
         .map(|capture| capture.snapshot.skipped_entities.clone())
         .unwrap_or_default();
-    let state_error = state_error.or_else(|| capture.as_ref().and_then(|value| value.error.clone()));
+    let state_error =
+        state_error.or_else(|| capture.as_ref().and_then(|value| value.error.clone()));
     let local_changes_pending = if syncing {
         false
     } else {
@@ -1241,8 +1222,8 @@ pub fn public_state(st: &mut AppState) -> Result<Value> {
 /// The settings page's resolution list, on demand: the log can carry a skill
 /// package per entry, so it is not part of every state projection.
 pub(super) fn public_resolutions_value(st: &mut AppState) -> Result<Value> {
-    let config = load_config(st)?
-        .ok_or_else(|| anyhow!("CONFIG_SYNC_INVALID: sync is not configured"))?;
+    let config =
+        load_config(st)?.ok_or_else(|| anyhow!("CONFIG_SYNC_INVALID: sync is not configured"))?;
     let Some(key) = local_vault_key(st, &config)? else {
         return Ok(json!([]));
     };
@@ -1255,4 +1236,3 @@ fn app_version() -> String {
         .unwrap_or("unknown")
         .to_string()
 }
-

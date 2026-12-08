@@ -15,9 +15,9 @@
 use super::baseline::{self, Baseline};
 use super::domains::capture_one;
 use super::merge_v2;
+use super::*;
 use crate::providers::{ProviderCreateInput, ProviderUpdateInput};
 use rusqlite::OptionalExtension;
-use super::*;
 
 pub(crate) fn mapped_project_paths(
     config: &StoredConfig,
@@ -293,10 +293,9 @@ pub(crate) fn apply_entity(
                                         "CONFIG_SYNC_INVALID: skill package resource is missing"
                                     )
                                 })?;
-                            let bytes =
-                                resources.get(resource_id).cloned().ok_or_else(|| {
-                                    anyhow!("CONFIG_SYNC_REMOTE: skill package resource is missing")
-                                })?;
+                            let bytes = resources.get(resource_id).cloned().ok_or_else(|| {
+                                anyhow!("CONFIG_SYNC_REMOTE: skill package resource is missing")
+                            })?;
                             Ok((path.to_string(), bytes))
                         })
                         .collect::<Result<Vec<_>>>()
@@ -479,16 +478,15 @@ pub(crate) fn apply_entity(
                         .ok_or_else(|| {
                             anyhow!("CONFIG_SYNC_INVALID: global instructions are missing")
                         })?;
-                    domains::write_instruction_file(&path, content)
-                        .map_err(|error| {
-                            if error.to_string().contains("symbolic link") {
-                                anyhow!(
-                                    "CONFIG_SYNC_SKIPPED_SYMLINK: instruction file is a symbolic link"
-                                )
-                            } else {
-                                error
-                            }
-                        })?;
+                    domains::write_instruction_file(&path, content).map_err(|error| {
+                        if error.to_string().contains("symbolic link") {
+                            anyhow!(
+                                "CONFIG_SYNC_SKIPPED_SYMLINK: instruction file is a symbolic link"
+                            )
+                        } else {
+                            error
+                        }
+                    })?;
                 }
                 return Ok(());
             }
@@ -617,9 +615,7 @@ pub(crate) struct ApplyOutcome {
 
 /// Whether a refusal is "this is not my file to write".
 fn is_link_skip(error: &anyhow::Error) -> bool {
-    error
-        .to_string()
-        .starts_with("CONFIG_SYNC_SKIPPED_SYMLINK")
+    error.to_string().starts_with("CONFIG_SYNC_SKIPPED_SYMLINK")
 }
 
 /// Whether the local skill package root this entity names is a symbolic link.
@@ -757,12 +753,14 @@ pub(crate) fn apply_merged_locked(
                 applied.insert(item);
             }
             Err(error) if is_link_skip(&error) => {
-                skipped.push(domains::SkippedEntity::new(
-                    &entity.domain,
-                    entity.label.clone(),
-                    "symlinkRoot",
-                )
-                .with_entity_id(entity.entity_id.clone()));
+                skipped.push(
+                    domains::SkippedEntity::new(
+                        &entity.domain,
+                        entity.label.clone(),
+                        "symlinkRoot",
+                    )
+                    .with_entity_id(entity.entity_id.clone()),
+                );
             }
             Err(error) => match deferred_reason(&error) {
                 Some(reason) => {
@@ -783,11 +781,7 @@ pub(crate) fn apply_merged_locked(
         }
     }
     let shared = baseline::acknowledged(baseline.map(|value| &value.shared), merged, &applied);
-    let observed = baseline::acknowledged(
-        baseline.map(|value| &value.observed),
-        merged,
-        &applied,
-    );
+    let observed = baseline::acknowledged(baseline.map(|value| &value.observed), merged, &applied);
     baseline::store(st, key, &shared, &observed, devices)?;
     remember_clock(config, clock);
     Ok(ApplyOutcome {

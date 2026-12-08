@@ -6,16 +6,16 @@
 
 use super::*;
 use crate::config_sync::domains::{PortableEntity, RevisionManifest};
-use crate::config_sync::resolutions;
-use crate::config_sync::{FORMAT_VERSION, REVISION_FORMAT};
-use crate::config_sync::transport::tests::fixture;
-use std::path::Path;
-use std::sync::Arc;
-use tokio::sync::{mpsc, Mutex};
 use crate::config_sync::engine::engine_test_support::{
     approve_all, configure_test_device, run_in_isolated_process,
 };
 use crate::config_sync::engine::*;
+use crate::config_sync::resolutions;
+use crate::config_sync::transport::tests::fixture;
+use crate::config_sync::{FORMAT_VERSION, REVISION_FORMAT};
+use std::path::Path;
+use std::sync::Arc;
+use tokio::sync::{mpsc, Mutex};
 
 // ---- learned memory in configuration sync (ADR §7) ---------------------
 

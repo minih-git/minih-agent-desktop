@@ -14,14 +14,14 @@
 //!   a version skew is retried slowly, because the peer that has to upgrade may
 //!   never touch this device again.
 use super::apply::{apply_merged_locked, record_run};
-use std::time::Instant;
 use super::baseline::{self, Baseline};
 use super::capture_cache::{self, ConfigSyncCapture};
 use super::clock::{EntityClock, HlcClock};
-use crate::config_sync::gc;
 use super::merge_v2;
 use super::migrate_v2;
 use super::*;
+use crate::config_sync::gc;
+use std::time::Instant;
 
 /// Keeps "a sync is running" true for as long as the run lives, and clears it
 /// however the run ends, so an early return cannot leave the flag set.
@@ -119,7 +119,6 @@ fn same_content(left: &RevisionManifest, right: &RevisionManifest) -> bool {
     index(left) == index(right)
 }
 
-
 pub(super) async fn sync_once(
     state: &Arc<Mutex<AppState>>,
     tx: &mpsc::UnboundedSender<String>,
@@ -197,9 +196,9 @@ pub(super) async fn sync_once(
         // A restore recorded by the previous run publishes the restored capture
         // as this run's content, while this device still looks like it did.
         if let Some(intent) = config.restore_intent.clone() {
-            let publishable = remote_head
-                .as_ref()
-                .is_none_or(|(head, _)| head.revision_id == intent_remote_revision(&intent, &config));
+            let publishable = remote_head.as_ref().is_none_or(|(head, _)| {
+                head.revision_id == intent_remote_revision(&intent, &config)
+            });
             let local_unchanged = same_content(&intent.local_before, &capture.manifest);
             if publishable && local_unchanged {
                 let restored_capture = LocalSnapshot {
@@ -288,7 +287,11 @@ pub(super) async fn sync_once(
             if remote_head.is_some() && config.last_local_digest.as_deref() == Some(&digest) {
                 let mut st = state.lock().await;
                 let mut next = config.clone();
-                record_run(&mut next, &digest, config.last_revision_id.as_deref().unwrap_or(""));
+                record_run(
+                    &mut next,
+                    &digest,
+                    config.last_revision_id.as_deref().unwrap_or(""),
+                );
                 save_config(&st, &next)?;
                 send_state_notification(tx, &mut st);
                 return Ok(());
@@ -296,7 +299,10 @@ pub(super) async fn sync_once(
             observer.report(SyncProgress::started(SyncPhase::Upload));
             upload_snapshot(&transport, &config, &key, &candidate, observer).await?;
             let devices = next_devices(
-                baseline.as_ref().map(|value| value.devices.as_slice()).unwrap_or(&[]),
+                baseline
+                    .as_ref()
+                    .map(|value| value.devices.as_slice())
+                    .unwrap_or(&[]),
                 &config.device_id,
                 &config.device_label,
                 &app_version(),
@@ -336,12 +342,10 @@ pub(super) async fn sync_once(
         // of this function only ever sees the v2 model.
         let (mut remote, remote_resources) = match remote_head.as_ref() {
             Some((head, _)) => {
-                let bytes = read_manifest_bytes(&transport, &config, &key, &head.revision_id)
-                    .await?;
+                let bytes =
+                    read_manifest_bytes(&transport, &config, &key, &head.revision_id).await?;
                 let probe: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-                if probe.get("version").and_then(Value::as_u64)
-                    == Some(u64::from(FORMAT_VERSION))
-                {
+                if probe.get("version").and_then(Value::as_u64) == Some(u64::from(FORMAT_VERSION)) {
                     let (manifest, resources) = read_remote_revision(
                         &transport,
                         &config,
@@ -357,8 +361,9 @@ pub(super) async fn sync_once(
                     let decoded: migrate_v2::V1Manifest =
                         serde_json::from_slice(&bytes).context("decode v1 remote revision")?;
                     let manifest = decoded.into_manifest();
-                    let resources = remote::download_for(&transport, &config, &key, &manifest, observer)
-                        .await?;
+                    let resources =
+                        remote::download_for(&transport, &config, &key, &manifest, observer)
+                            .await?;
                     (Some(manifest), resources)
                 }
             }
@@ -376,8 +381,8 @@ pub(super) async fn sync_once(
         });
         if let (Some((head, _)), Some(remote_manifest)) = (remote_head.as_ref(), remote.as_ref()) {
             if remote_manifest.version < FORMAT_VERSION || carries_candidates {
-                let bytes = read_manifest_bytes(&transport, &config, &key, &head.revision_id)
-                    .await?;
+                let bytes =
+                    read_manifest_bytes(&transport, &config, &key, &head.revision_id).await?;
                 let decoded: migrate_v2::V1Manifest =
                     serde_json::from_slice(&bytes).context("decode v1 remote revision")?;
                 let folded = migrate_v2::fold_v1_revision(
@@ -566,7 +571,13 @@ pub(super) async fn sync_once(
             if outcome.held.is_empty() {
                 clear_pending(&st)?;
             } else {
-                store_pending(&st, &key, &PendingBundle { approvals: outcome.held.clone() })?;
+                store_pending(
+                    &st,
+                    &key,
+                    &PendingBundle {
+                        approvals: outcome.held.clone(),
+                    },
+                )?;
             }
         }
         let mut config = hold;
@@ -604,7 +615,8 @@ async fn maybe_collect(
     let Some((head, _)) = head else {
         return;
     };
-    let (heads, manifests) = match remote::reference_material(transport, config, key, &[head]).await {
+    let (heads, manifests) = match remote::reference_material(transport, config, key, &[head]).await
+    {
         Ok(value) => value,
         Err(_) => return,
     };
@@ -699,12 +711,14 @@ pub(crate) async fn sync_if_enabled(
         // `AUTH_REQUIRED` waits for the user to fix the account; everything
         // else, including a version skew, keeps retrying so an upgrade or a
         // peer's fix is picked up without another action here.
-        if matches!(config.last_error_code.as_deref(), Some("LOCKED" | "AUTH_REQUIRED")) {
+        if matches!(
+            config.last_error_code.as_deref(),
+            Some("LOCKED" | "AUTH_REQUIRED")
+        ) {
             return Ok(());
         }
         // An upgrade clears a version skew: the vault may already be readable.
-        if config.last_error_code.as_deref()
-            == Some(crate::config_sync::engine::VERSION_SKEW_CODE)
+        if config.last_error_code.as_deref() == Some(crate::config_sync::engine::VERSION_SKEW_CODE)
             && config.app_version.as_deref() != Some(app_version().as_str())
         {
             clear_error(&mut config);
@@ -726,10 +740,7 @@ pub(crate) async fn sync_if_enabled(
             .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
             .map(|value| value.with_timezone(&Utc))
             .is_none_or(|last| {
-                Utc::now()
-                    .signed_duration_since(last)
-                    .num_seconds()
-                    >= REMOTE_POLL_SECONDS
+                Utc::now().signed_duration_since(last).num_seconds() >= REMOTE_POLL_SECONDS
             });
         // A local change starts a run after the debounce below; an unchanged
         // device only runs when the vault is due for a poll. Either way no

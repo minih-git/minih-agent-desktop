@@ -14,15 +14,15 @@ use super::engine::{load_encrypted, persist_encrypted};
 use super::merge_v2::Resolution;
 #[cfg(test)]
 use super::merge_v2::ResolutionOutcome;
+use super::VaultKey;
 use super::FORMAT_VERSION;
 use crate::state::AppState;
-use super::VaultKey;
 use anyhow::Result;
 use chrono::Utc;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
-use serde::{Deserialize, Serialize};
 
 /// Most recent automatic resolutions kept on this device.
 pub(crate) const MAX_RESOLUTIONS: usize = 50;
@@ -94,8 +94,9 @@ impl ResolutionLog {
         };
         // The same entity losing twice replaces its earlier entry: the newest
         // losing version is the one a restore should offer.
-        self.entries
-            .retain(|existing| existing.domain != entry.domain || existing.entity_id != entry.entity_id);
+        self.entries.retain(|existing| {
+            existing.domain != entry.domain || existing.entity_id != entry.entity_id
+        });
         self.entries.push(entry);
         while self.entries.len() > MAX_RESOLUTIONS {
             self.entries.remove(0);
@@ -123,7 +124,8 @@ pub(crate) fn load(st: &AppState, key: &VaultKey, path: &Path) -> Result<Resolut
         if log.version > FORMAT_VERSION {
             return ResolutionLog::default();
         }
-        log.entries.retain(|entry| !entry.loser.deleted || entry.loser.domain.len() <= 64);
+        log.entries
+            .retain(|entry| !entry.loser.deleted || entry.loser.domain.len() <= 64);
         while log.entries.len() > MAX_RESOLUTIONS {
             log.entries.remove(0);
         }
@@ -131,12 +133,7 @@ pub(crate) fn load(st: &AppState, key: &VaultKey, path: &Path) -> Result<Resolut
     }))
 }
 
-pub(crate) fn store(
-    st: &AppState,
-    key: &VaultKey,
-    path: &Path,
-    log: &ResolutionLog,
-) -> Result<()> {
+pub(crate) fn store(st: &AppState, key: &VaultKey, path: &Path, log: &ResolutionLog) -> Result<()> {
     if log.entries.is_empty() {
         if path.exists() {
             fs::remove_file(path)?;
@@ -176,10 +173,16 @@ mod tests {
     fn the_log_keeps_the_newest_entries_and_one_entry_per_entity() {
         let mut log = ResolutionLog::default();
         for index in 0..(MAX_RESOLUTIONS + 5) {
-            log.push(resolution(&format!("mcp:{index}")), &format!("{index:013}-000000"));
+            log.push(
+                resolution(&format!("mcp:{index}")),
+                &format!("{index:013}-000000"),
+            );
         }
         assert_eq!(log.entries.len(), MAX_RESOLUTIONS);
-        assert_eq!(log.entries.last().unwrap().entity_id, format!("mcp:{}", MAX_RESOLUTIONS + 4));
+        assert_eq!(
+            log.entries.last().unwrap().entity_id,
+            format!("mcp:{}", MAX_RESOLUTIONS + 4)
+        );
         log.push(resolution("mcp:7"), "0000000009999-000000");
         assert_eq!(
             log.entries

@@ -13,11 +13,9 @@ use super::*;
 /// is reported even though the catalog, quite correctly, does not resolve it.
 fn linked_skill_roots() -> BTreeMap<String, String> {
     let mut linked = BTreeMap::new();
-    let Ok(directory) = crate::agent_capabilities::capability_dir(
-        CapabilityLevel::Global,
-        None,
-        "skills",
-    ) else {
+    let Ok(directory) =
+        crate::agent_capabilities::capability_dir(CapabilityLevel::Global, None, "skills")
+    else {
         return linked;
     };
     let Ok(entries) = fs::read_dir(&directory) else {
@@ -76,44 +74,44 @@ pub(super) fn capture_skills(
         if linked.contains_key(&record.id) {
             continue;
         }
-        let (package_files, overflow) = match st.user_skills.package_files(
-            &record.id,
-            CapabilityLevel::Global,
-            None,
-        ) {
-            Ok(crate::user_skills::SkillPackageFiles::Complete(files)) => (files, None),
-            Ok(crate::user_skills::SkillPackageFiles::OverLimit(overflow)) => {
-                let choice = choices.get(&record.id).cloned();
-                let reason = overflow.reason.as_str().to_string();
-                skipped.add(
-                    SkippedEntity::new(DOMAIN_SKILLS, record.name.clone(), &reason)
-                        .with_entity_id(entity_id.clone())
-                        .with_bound(overflow.actual, overflow.limit)
-                        .with_choice(choice.clone()),
-                );
-                if choice.as_deref() != Some(SKILL_PACKAGE_CHOICE_DOCUMENT) {
-                    // Undecided, or the user chose to leave it out: nothing of
-                    // this skill travels, not even its document.
+        let (package_files, overflow) =
+            match st
+                .user_skills
+                .package_files(&record.id, CapabilityLevel::Global, None)
+            {
+                Ok(crate::user_skills::SkillPackageFiles::Complete(files)) => (files, None),
+                Ok(crate::user_skills::SkillPackageFiles::OverLimit(overflow)) => {
+                    let choice = choices.get(&record.id).cloned();
+                    let reason = overflow.reason.as_str().to_string();
+                    skipped.add(
+                        SkippedEntity::new(DOMAIN_SKILLS, record.name.clone(), &reason)
+                            .with_entity_id(entity_id.clone())
+                            .with_bound(overflow.actual, overflow.limit)
+                            .with_choice(choice.clone()),
+                    );
+                    if choice.as_deref() != Some(SKILL_PACKAGE_CHOICE_DOCUMENT) {
+                        // Undecided, or the user chose to leave it out: nothing of
+                        // this skill travels, not even its document.
+                        continue;
+                    }
+                    (Vec::new(), Some(overflow))
+                }
+                Err(error) => {
+                    // One unreadable package must not fail the whole capture, and
+                    // must not be republished as its old version either: skipping
+                    // it keeps whatever the vault already acknowledges.
+                    let reason = if error.to_string().contains("symbolic link") {
+                        "symlinkRoot"
+                    } else {
+                        "invalid"
+                    };
+                    skipped.add(
+                        SkippedEntity::new(DOMAIN_SKILLS, record.name.clone(), reason)
+                            .with_entity_id(entity_id),
+                    );
                     continue;
                 }
-                (Vec::new(), Some(overflow))
-            }
-            Err(error) => {
-                // One unreadable package must not fail the whole capture, and
-                // must not be republished as its old version either: skipping
-                // it keeps whatever the vault already acknowledges.
-                let reason = if error.to_string().contains("symbolic link") {
-                    "symlinkRoot"
-                } else {
-                    "invalid"
-                };
-                skipped.add(
-                    SkippedEntity::new(DOMAIN_SKILLS, record.name.clone(), reason)
-                        .with_entity_id(entity_id),
-                );
-                continue;
-            }
-        };
+            };
         let bytes = match st
             .user_skills
             .read(&record.id, Some(CapabilityLevel::Global), None)

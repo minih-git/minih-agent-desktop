@@ -282,7 +282,10 @@ mod tests {
         let v1 = manifest(
             1,
             vec![
-                candidate("instructions:global:local", json!({"content":"this device"})),
+                candidate(
+                    "instructions:global:local",
+                    json!({"content":"this device"}),
+                ),
                 candidate("instructions:global:remote", json!({"content":"the vault"})),
             ],
         );

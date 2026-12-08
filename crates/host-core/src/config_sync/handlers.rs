@@ -47,8 +47,8 @@ pub(crate) async fn restore_resolution(
         .to_string();
     let (mut config, key) = {
         let st = state.lock().await;
-        let config =
-            load_config(&st)?.ok_or_else(|| anyhow!("CONFIG_SYNC_INVALID: sync is not configured"))?;
+        let config = load_config(&st)?
+            .ok_or_else(|| anyhow!("CONFIG_SYNC_INVALID: sync is not configured"))?;
         let key = local_vault_key(&st, &config)?
             .ok_or_else(|| anyhow!("CONFIG_SYNC_LOCKED: backup vault is locked"))?;
         (config, key)
@@ -86,7 +86,9 @@ pub(crate) async fn restore_resolution(
         toggle_application_fields(&mut restored, &entry.loser.payload);
         domains::refresh_digest(&mut restored);
         let mut resources = entry.resources.clone();
-        restored.resource_ids.retain(|id| resources.contains_key(id));
+        restored
+            .resource_ids
+            .retain(|id| resources.contains_key(id));
         apply_entity(&mut st, &mut config, &resources, &restored)?;
         remember_clock(&mut config, &clock);
         store_resolutions(&st, &key, &log)?;
@@ -323,8 +325,8 @@ async fn resolve_approval(
         .ok_or_else(|| anyhow!("CONFIG_SYNC_INVALID: approvalId is required"))?;
     let (mut config, key, mut pending) = {
         let st = state.lock().await;
-        let config =
-            load_config(&st)?.ok_or_else(|| anyhow!("CONFIG_SYNC_INVALID: sync is not configured"))?;
+        let config = load_config(&st)?
+            .ok_or_else(|| anyhow!("CONFIG_SYNC_INVALID: sync is not configured"))?;
         let key = local_vault_key(&st, &config)?
             .ok_or_else(|| anyhow!("CONFIG_SYNC_LOCKED: backup vault is locked"))?;
         let pending = load_pending(&st, &key)?

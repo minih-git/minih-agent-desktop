@@ -75,7 +75,8 @@ async fn backup_mode_publishes_without_applying_and_restore_stays_local() -> Res
     );
 
     set_theme(&backup_device, "system").await?;
-    let second_backup = sync_now(backup_device.clone(), tx.clone()).await?["lastRevisionId"].clone();
+    let second_backup =
+        sync_now(backup_device.clone(), tx.clone()).await?["lastRevisionId"].clone();
     assert_ne!(first_backup, second_backup);
     let head_before = remote_head_id(&backup_device).await?;
     restore(
@@ -118,12 +119,7 @@ async fn sync_restore_requires_acknowledgement_and_publishes_a_new_revision() ->
     sync_now(device_b.clone(), tx.clone()).await?;
     assert_eq!(theme(&*device_b.lock().await), Some(json!("dark")));
 
-    let refused = restore(
-        device_a.clone(),
-        json!({ "revisionId": first }),
-        tx.clone(),
-    )
-    .await;
+    let refused = restore(device_a.clone(), json!({ "revisionId": first }), tx.clone()).await;
     assert!(
         refused
             .as_ref()
@@ -209,9 +205,8 @@ async fn a_credential_opt_out_survives_and_a_remote_deletion_converges() -> Resu
     approve_all(&device_b, &tx).await?;
     {
         let state = device_b.lock().await;
-        let provider =
-            crate::providers::get_provider(&state.db, &state.secrets, &provider_id)?
-                .expect("provider imported");
+        let provider = crate::providers::get_provider(&state.db, &state.secrets, &provider_id)?
+            .expect("provider imported");
         assert!(
             !provider.has_secret,
             "an unsubscribed device must not import a secret"
@@ -345,9 +340,11 @@ async fn uninstalling_a_plugin_publishes_a_tombstone_the_peer_applies() -> Resul
     // A repeated sync keeps the tombstone instead of reviving the plugin.
     sync_now(device.clone(), tx).await?;
     let published = published_manifest(&device).await?;
-    assert!(entity_of(&published, domains::DOMAIN_PLUGINS, "plugin:")
-        .expect("tombstone")
-        .deleted);
+    assert!(
+        entity_of(&published, domains::DOMAIN_PLUGINS, "plugin:")
+            .expect("tombstone")
+            .deleted
+    );
     Ok(())
 }
 
@@ -611,9 +608,11 @@ async fn a_linked_skill_on_this_device_is_never_written_through() -> Result<()> 
             &config.vault_id,
             &bytes,
         )?;
-        assert!(transport
-            .put_if_none(&remote::object_path(&config, &object)?, encrypted)
-            .await?);
+        assert!(
+            transport
+                .put_if_none(&remote::object_path(&config, &object)?, encrypted)
+                .await?
+        );
     }
     let snapshot = LocalSnapshot {
         manifest,
@@ -625,7 +624,12 @@ async fn a_linked_skill_on_this_device_is_never_written_through() -> Result<()> 
     let (head, etag) = read_remote_head(&transport, &config, &key)
         .await?
         .expect("head");
-    let next = next_head(&revision_id, Some(&head), &head.devices, &head.retired_devices);
+    let next = next_head(
+        &revision_id,
+        Some(&head),
+        &head.devices,
+        &head.retired_devices,
+    );
     assert!(publish_head(&transport, &config, &key, &next, etag.as_deref()).await?);
 
     let state = sync_now(device.clone(), tx.clone()).await?;

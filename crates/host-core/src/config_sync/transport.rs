@@ -1,6 +1,6 @@
-use anyhow::{anyhow, bail, Result};
+use super::gc::RemoteObject;
 use super::gc::LIST_PATH;
-use super::gc::RemoteObject as RemoteObject;
+use anyhow::{anyhow, bail, Result};
 use reqwest::header::{HeaderMap, HeaderValue, ETAG, IF_MATCH, IF_NONE_MATCH};
 use reqwest::{Client, Method, StatusCode, Url};
 use std::net::IpAddr;
@@ -279,7 +279,10 @@ impl RouterTransport {
             // other shape is not an identity this build can compare, so it is
             // read as absent and the account fingerprint stays the only one.
             namespace_id: text("namespaceId").filter(|value| {
-                value.len() == 32 && value.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+                value.len() == 32
+                    && value
+                        .bytes()
+                        .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
             }),
             used_bytes: number("usedBytes"),
             quota_bytes: number("quotaBytes"),

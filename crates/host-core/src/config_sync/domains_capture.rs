@@ -16,17 +16,17 @@
 //! [`capture_one`] reads exactly the record the merge is about to write.
 use super::*;
 
+#[path = "domains_capture_instructions.rs"]
+mod instructions;
 /// The two capture groups large enough to own a module each.
 #[path = "domains_capture_skills.rs"]
 mod skills;
-#[path = "domains_capture_instructions.rs"]
-mod instructions;
 
 use instructions::capture_instructions;
-use skills::capture_skills;
 pub(crate) use instructions::{
     global_instruction_path_for_sync, remove_instruction_file, write_instruction_file,
 };
+use skills::capture_skills;
 
 /// Which entities one capture should produce. `Everything` is the ordinary run;
 /// `Only` is the localized read apply performs before it writes one record.
@@ -79,8 +79,7 @@ struct Skipped {
 impl Skipped {
     fn add(&mut self, skipped: SkippedEntity) {
         if let Some(entity_id) = skipped.entity_id.clone() {
-            self.keys
-                .insert((skipped.domain.clone(), entity_id));
+            self.keys.insert((skipped.domain.clone(), entity_id));
         }
         self.entities.push(skipped);
     }
@@ -215,7 +214,6 @@ fn capture_mcp(
     Ok(result)
 }
 
-
 fn capture_subagents(
     st: &mut AppState,
     key: &VaultKey,
@@ -276,12 +274,8 @@ fn capture_subagents(
     Ok((result, resources))
 }
 
-
 /// Automations that are not bound to a folder.
-fn capture_automation(
-    st: &mut AppState,
-    scope: CaptureScope<'_>,
-) -> Result<Vec<PortableEntity>> {
+fn capture_automation(st: &mut AppState, scope: CaptureScope<'_>) -> Result<Vec<PortableEntity>> {
     let mut result = Vec::new();
     if !scope.wants_domain(DOMAIN_AUTOMATION) {
         return Ok(result);
@@ -443,8 +437,7 @@ fn capture_with_scope(
         skipped_entities: Vec::new(),
     };
     let mut skipped = Skipped::default();
-    if selection.is_selected(DOMAIN_APPLICATION) && scope.wants(DOMAIN_APPLICATION, "application")
-    {
+    if selection.is_selected(DOMAIN_APPLICATION) && scope.wants(DOMAIN_APPLICATION, "application") {
         snapshot.manifest.entities.push(capture_application(st)?);
     }
     if selection.is_selected(DOMAIN_PROVIDERS) {
@@ -474,8 +467,7 @@ fn capture_with_scope(
             .extend(capture_mcp(st, scope, selection, include_secrets)?);
     }
     if selection.is_selected(DOMAIN_SKILLS) {
-        let (entities, resources) =
-            capture_skills(st, key, scope, skill_choices, &mut skipped)?;
+        let (entities, resources) = capture_skills(st, key, scope, skill_choices, &mut skipped)?;
         snapshot.manifest.entities.extend(entities);
         snapshot.resources.extend(resources);
     }
@@ -540,11 +532,7 @@ fn capture_with_scope(
         .iter()
         .filter(|entity| entity.domain == DOMAIN_SKILLS && entity.limit.is_some())
         .map(|entity| SkippedSkillPackage {
-            id: entity
-                .entity_id
-                .as_deref()
-                .unwrap_or_default()
-                .to_string(),
+            id: entity.entity_id.as_deref().unwrap_or_default().to_string(),
             name: entity.name.clone(),
             reason: entity.reason.clone(),
             actual: entity.actual.unwrap_or_default(),

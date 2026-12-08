@@ -125,9 +125,6 @@ mod tests {
         let observed = manifest(vec![base]);
         let acknowledged_now = acknowledged(Some(&before), &current, &BTreeSet::new());
         assert_eq!(acknowledged_now.entities, before.entities);
-        assert!(!same_version(
-            &current.entities[0],
-            &observed.entities[0]
-        ));
+        assert!(!same_version(&current.entities[0], &observed.entities[0]));
     }
 }
