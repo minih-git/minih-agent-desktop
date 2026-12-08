@@ -4,7 +4,11 @@ use serde_json::Value;
 #[cfg(windows)]
 use serde_json::json;
 
-use super::{invalid_params, unauthorized, unsupported, JsonRpcError};
+#[cfg(windows)]
+use super::internal;
+#[cfg(not(windows))]
+use super::unsupported;
+use super::{invalid_params, unauthorized, JsonRpcError};
 
 const ELECTRON_PID_ENV: &str = "MINIH_AGENT_ELECTRON_PID";
 
@@ -41,8 +45,7 @@ pub(super) fn handle(params: Value) -> Result<Value, JsonRpcError> {
 
     #[cfg(windows)]
     {
-        apply_windows_corner_preference(native_handle, electron_pid, rounded)
-            .map_err(|error| internal(error))?;
+        apply_windows_corner_preference(native_handle, electron_pid, rounded).map_err(internal)?;
         Ok(json!({ "rounded": rounded }))
     }
     #[cfg(not(windows))]

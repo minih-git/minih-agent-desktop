@@ -14,7 +14,9 @@ pub(crate) use errors::{
     conflict, host_error, host_error_with_data, internal, invalid_argument, invalid_params,
     not_found, session_not_found, unauthorized, unsupported, PARSE_ERROR_SLOT,
 };
-pub(crate) use params::{optional_bool, optional_i64, optional_str, required_str, string_array};
+// Read through `crate::rpc::…` by the sub-dispatchers; the parameter readers a
+// sub-module needs are imported from `params` where it uses them.
+pub(crate) use params::{optional_i64, optional_str, required_str};
 mod memory_rpc;
 mod memory_tools;
 mod notification_ack_rpc;
