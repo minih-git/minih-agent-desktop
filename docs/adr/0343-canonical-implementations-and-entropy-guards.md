@@ -511,6 +511,37 @@ Each is an allow entry stating that it delegates and reads no clock itself.
 narrowed to the declaration shape, and the two surviving probes were proved to
 fail on the real tree before the batch was committed.
 
+## Batches 11–13 — the record guard, the `any` ratchet, and a narrower allow (2026-12-08)
+
+**Batch 11 — one record predicate.** Thirty-two modules spelled "is this an object
+with named fields" and four spellings were in use. `packages/shared/src/record.ts`
+exports `isRecord` and `asRecord`; thirty-five copies are gone.
+
+Two copies answered a *different* question by omitting the array test: the agent
+runtime's tool-call de-dupe and the main process's RACP event bridge both read named
+fields off a value without deciding it is a record. Both are renamed `isObjectLike`
+and pinned by a test asserting `isRecord([]) === false` while the caller still walks
+the array. `agent-messages.ts`'s `isJsonObject` narrows a `JsonValue`, not an
+`unknown`, and stays with a recorded reason; so does remote-web's `asRecord`, which
+answers `undefined` because its callers destructure the result.
+
+**Batch 12 — the `any` ratchet.** AGENTS § 11 asked for no `any` and nothing measured
+it. 194 escapes existed outside tests. `check-architecture.mjs` now counts them per
+package over the files it already reads, with the baseline in the allowlist file it
+already reads; a package over its count fails, an unrecorded package is held to zero,
+and a removal needs no baseline edit. Per package, not per file, so moving a cast
+next door does not satisfy it.
+
+**Batch 13 — the guard got stricter in both directions.** An allow entry may carry a
+`match` pattern and then excuses only the lines it names, so the 7,384-LOC plugin
+runtime is exempt for two lines instead of in full. An entry that excuses nothing —
+its file gone, or its line since replaced by a canonical call — now fails. The Rust
+`UNREGISTERED_ALLOWED` list gained the mirror check: a code that has since been
+registered contradicts its own "not registered" entry.
+
+**Nothing was hunted.** Batch 12 removed no `any` it did not already have to touch,
+and no copy was migrated beyond the record predicate the batch names.
+
 ## Consequences
 
 - A new helper that duplicates a registered concept fails `pnpm lint`, with the

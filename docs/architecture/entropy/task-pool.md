@@ -22,8 +22,8 @@ in batches 1–3.
 | 8 | D7 Byte formatting ×7 (B6) | done (batch 8) |
 | 9 | D8 Relative time ×3 in desktop (B8, B9) | done (batch 9) |
 | 10 | D9 Rust `has_column` ×11 / `has_table` ×4 | done (batch 10) |
-| 11 | D10 `isRecord` ×38 | open |
-| 12 | S3 `any` ratchet | open |
+| 11 | D10 `isRecord` ×38 | done (batch 11) |
+| 12 | S3 `any` ratchet | done (batch 12) |
 | 13 | D11 Dead `usageTokenTotal`; `positiveTokenCount` ×3 | done (batch 8) |
 | 14 | D12 Rust `now_ms` ×3 | done (batch 10) |
 | 15 | Final field test (three fresh plans) | open |

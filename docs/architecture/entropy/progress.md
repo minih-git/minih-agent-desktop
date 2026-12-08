@@ -1144,3 +1144,58 @@ own cast is not counted.
 
 **Nothing was hunted.** The batch removed no `any` it did not already have to
 touch, because a drive-by cleanup of 194 casts is a separate, reviewable change.
+
+## Batch 13 — the guard answers for a line, and dies with its reason (2026-12-08)
+
+Three weaknesses of `scripts/check-canonical-implementations.mjs`, all recorded in
+`task-pool.md` as G0 follow-ups.
+
+**(a) An allow entry may name a line.** A whole-file glob was a permanent pass, and
+the newest copy of a concept almost always lands in a file that already has one.
+`apps/desktop/electron/main/plugin-runtime.ts` — 7,384 LOC — was exempt in full for
+two lines that need it (`pluginCallErrorCode`'s precedence, decision P3). Its entry
+now carries `{ glob, match }` naming exactly those two lines, so a third copy
+anywhere else in that file fails.
+
+**(b) A dead allow fails.** An entry went stale two ways — the file was deleted, or
+the code it excused was replaced by a call to the canonical module — and in both
+cases it stayed in the registry looking like a considered decision. `findDeadAllows`
+now reports it, naming the concept, the glob, and the pattern.
+
+**(c) Rust's `UNREGISTERED_ALLOWED` self-check.** An entry says "this code is not
+registered, and here is what happens to it instead". Once the code gains a `SLOTS`
+row, the entry describes a past state.
+`no_unregistered_allow_entry_names_a_registered_code` fails in that direction, and
+was proved by adding `HEADERS_INVALID` to `SLOTS`: the test reported
+`HEADERS_INVALID has a slot row in SLOTS but is still listed in UNREGISTERED_ALLOWED`
+and failed, then passed again when the row was removed.
+
+**(d) The `as { … errorCode }` pattern was narrowed.** It matched a producer that
+merely declares the shape it builds, which forced an allow entry for code that reads
+nothing; the pattern now requires the assertion to close a statement or expression.
+
+**(e) The three renderer budget aliases are gone.**
+`DEFAULT_/MIN_/MAX_DAILY_TOKEN_BUDGET` re-exported the shared names under a second
+spelling; the component and both desktop test files read
+`*_LEARNED_MEMORY_DAILY_TOKEN_BUDGET` directly.
+
+**Fixture tests.** `scripts/check-canonical-implementations.test.mjs` gained five
+cases (11 total): a match-scoped allow exempts its line and not the next copy in the
+same file; a whole-file allow still covers the whole file; a match that no longer
+matches is dead; a match still in use is live; a whole-file allow whose file is gone
+is dead.
+
+**Guard proved on the real tree.** Appending a hand-written code reader to
+`lib/tool-presentation.ts` reported one violation at line 836 and exited 1; restoring
+the file returned `11 concepts, no violations`.
+
+**Checks run.** `cargo fmt --check` clean; `cargo test -p host-core` 1,853 passed /
+1 failed / 1 ignored, the failure being the known
+`the_setup_command_runs_once_and_its_failure_does_not_block` flake (3/3 in
+isolation); `cargo clippy` adds no warning (the two in `errors_tests.rs` are on the
+base branch too); `biome lint` 431 files; `check-architecture` and its 9 tests;
+`check-canonical-implementations` and its 11 tests; `check:agent-policy`; docs 13;
+`build:js` builds every package; desktop typecheck clean and 5,790 tests pass;
+`packages/shared` 2,186, `agent-runtime` 1,925, `host-runtime` 238, `plugin-sdk` 466,
+`remote-web` 1,093, `remote-gateway` 243 pass; `packages/racp` fails the known
+`hostlink-devices` flake (3/3 in isolation).
