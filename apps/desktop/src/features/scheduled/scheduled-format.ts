@@ -1,9 +1,5 @@
 import type { ScheduledTask, ScheduledTaskSchedule } from "@minih-agent/shared";
-
-const MINUTE_MS = 60_000;
-const HOUR_MS = 60 * MINUTE_MS;
-const DAY_MS = 24 * HOUR_MS;
-const WEEK_MS = 7 * DAY_MS;
+import { formatRelativeMoment as canonicalRelativeMoment } from "../../lib/relative-moment.ts";
 
 /**
  * Compact, language-neutral run length (`42s`, `1m 12s`, `2h 05m`). Durations
@@ -39,31 +35,22 @@ export function formatMoment(value: string | null | undefined, locale?: string):
 
 /**
  * Relative phrase for a past ("2 hours ago") or future ("in 3 hours") moment.
- * Beyond a week it falls back to an absolute date, so a next run three weeks
- * out never reads as a countdown nobody can convert.
+ * The rule lives in `lib/relative-moment.ts`, which the whole renderer reads
+ * from; this thin export keeps the module's own callers unchanged.
  */
 export function formatRelativeMoment(
   value: string | null | undefined,
   now: number,
   locale?: string,
 ): string {
-  if (!value) return "";
-  const parsed = Date.parse(value);
-  if (!Number.isFinite(parsed)) return "";
-  const delta = parsed - now;
-  const magnitude = Math.abs(delta);
-  if (magnitude >= WEEK_MS) return formatMoment(value, locale);
-  try {
-    const relative = new Intl.RelativeTimeFormat(locale || undefined, {
-      numeric: "auto",
-    });
-    if (magnitude < MINUTE_MS) return relative.format(Math.round(delta / 1000), "second");
-    if (magnitude < HOUR_MS) return relative.format(Math.round(delta / MINUTE_MS), "minute");
-    if (magnitude < DAY_MS) return relative.format(Math.round(delta / HOUR_MS), "hour");
-    return relative.format(Math.round(delta / DAY_MS), "day");
-  } catch {
-    return formatMoment(value, locale);
-  }
+  // A next run is a countdown, so seconds speak past a week; and the moment is
+  // only readable as an absolute one when its clock comes along — a schedule
+  // without its hour answers nothing.
+  return canonicalRelativeMoment(value, now, {
+    locale,
+    smallestUnit: "second",
+    absolute: "date-and-time",
+  });
 }
 
 /** `HH:MM` for a saved calendar intent; `null` when the task has no clock. */

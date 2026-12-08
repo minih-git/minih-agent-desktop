@@ -426,6 +426,91 @@ update does.
 the scanned roots; `task_stage.rs` and `plugin_sessions.rs` are allow entries with
 the reason "domain layer, `anyhow::Error` rather than a JSON-RPC answer".
 
+### Batch 8 (2026-12-08)
+
+**Concept changed.** "Render a byte count for a person" had seven copies. They
+agreed on the 1024 base and disagreed on two things: whether zero has a reading,
+and whether a value past a gigabyte steps up. The second was a bug — three copies
+printed `1024.00 MB`, `1024.0 MB` and `2097152 KB` for the same 2 GiB value.
+
+**Canonical.** `packages/shared/src/byte-size.ts` exports `formatByteSize`. Six of
+the seven call it; the seventh is allowed for a reason, below.
+
+**Options are caller-driven, not invented.** `zero` (sync progress knows its count;
+a catalog size does not), `locale` (the storage card formats with the user's
+language), `maximumFractionDigits` (one decimal above a megabyte on three
+surfaces) and `units: "iec"` (the storage card says KiB). No other knob exists,
+and a surface that needs none of them passes nothing.
+
+**Units are unchanged where they were already right.** The binary base stays, and
+KB/MB/GB stay KB/MB/GB on six surfaces; only the storage card says KiB, as it did.
+
+**Visible change: only the unit the old copies could not reach, plus the KB
+clamp.** A count below the largest unit a surface had a branch for reads exactly as
+it did, including a trailing zero and the `0 B` an empty file always showed.
+`packages/shared/src/byte-size-legacy.test.ts` replays five of the deleted
+implementations over `0, 1, 500, 1023, 1 KiB, 1536, 10 KiB, 1 MiB, 1.5 MiB, 5 MiB`
+and asserts equality for every value; each surface then records its own step-up:
+
+| Surface | Before | After |
+| --- | --- | --- |
+| plugin catalog | `1024.00 MB` | `1.00 GB` |
+| file viewer, tool chips | `1024.0 MB` | `1.0 GB` |
+| remote composer | `1024 KB`, `2048 KB` | `1 MB`, `2 MB` |
+| sync progress | `1.00 GB` | `1.00 GB` (unchanged) |
+| storage card | `1 GiB`, `1.0 GiB` above | `1 GiB`, `1.0 GiB` (unchanged) |
+
+The first correction to this batch was a defect, not a fix: forcing a minimum
+fraction count printed `500.0 B`, `1.0 KiB` and `1.0 GiB` where the surfaces had
+said `500 B`, `1 KiB` and `1 GiB`. Bytes now always read as whole numbers, and the
+locale path sets a ceiling without a floor, which is what `Intl.NumberFormat` did
+for the storage card before. The file viewer, the tool chips and the remote
+composer also pass `zero: "zero"`: an empty file is a known size, not an unknown
+one, and all three said `0 B` before this batch.
+
+**`plugin-devkit` keeps its copy.** The published CLI declares only
+`@minih-agent/plugin-sdk` and cannot resolve `@minih-agent/shared` at runtime
+(`MODULE_NOT_FOUND`, checked), so the allow entry records that reason rather than
+smuggling a dependency into a published binary.
+
+**Item 13.** `usageTokenTotal` had no production caller and is deleted. The three
+`positiveTokenCount` helpers stay: the desktop and `message-usage` ones answer
+`0`, `model-catalog`'s answers `undefined` to mean "unset", so they are not the
+same function.
+
+## Batch 10 — schema probes and the clock (2026-12-08)
+
+**One probe.** `crates/host-core/src/db/schema_probe.rs` holds `has_column` and
+`has_table`. Fifteen copies existed, answering either `Result<bool>` (a migration
+step inside a transaction) or `bool` (a test that unwraps). The canonical functions
+answer `Result<bool>` and take `&Connection`, so `Deref` carries a `Transaction`
+into them; a test that wants the old bare answer unwraps, which is also what it
+wants when the probe itself fails. Two probes the batch missed —
+`data_relocation.rs`'s hand-walked `PRAGMA table_info` and `db/tests.rs`'s
+`sqlite_master` count — were found by the new guard and migrated.
+
+**Two clocks, not one.** `clock::wall_ms() -> i64` names a stored timestamp or a
+wire deadline; `clock::monotonic_ms() -> u64` measures an interval, because a wall
+clock can move backwards and a minimum-interval report would then never fire
+again. Collapsing them to one integer would have been the defect, not the fix.
+
+**Impact: none on stored data or on the wire.** Every migrated probe asks the same
+two SQL questions with the same bound parameters, and
+`db/schema_probe_tests.rs` asserts that equality against SQL written out by hand on
+a real temp SQLite file. The clock change keeps each function's return type and its
+source: `db::now_ms` still returns what `chrono::Utc::now().timestamp_millis()`
+returned, and `clock_tests.rs` compares the two directly.
+
+**Three names stay, as recorded delegations.** `db::now_ms` (`i64`, stored rows),
+`easytier_net::tun_runner::now_ms` (`u64`, the status snapshot's shape), and
+`ProgressNotifier::now_ms` (`u64`, a private helper measuring its own intervals).
+Each is an allow entry stating that it delegates and reads no clock itself.
+
+**Guard precision, measured.** The first `clock-read` pattern also forbade
+`Instant::now()` and `Utc::now()`, which matched 89 legitimate sites. It was
+narrowed to the declaration shape, and the two surviving probes were proved to
+fail on the real tree before the batch was committed.
+
 ## Consequences
 
 - A new helper that duplicates a registered concept fails `pnpm lint`, with the
@@ -436,6 +521,40 @@ the reason "domain layer, `anyhow::Error` rather than a JSON-RPC answer".
 - The guard's precision is a function of its patterns. A pattern that is too
   broad forces allow entries that will look arbitrary later; the fixture test
   and the allow reasons are what keep that honest.
+
+## Batch 9 — relative time (2026-12-08)
+
+**One rule, four options.** `apps/desktop/src/lib/relative-moment.ts` is the only
+relative-time formatter in the renderer. The options are the four things the three
+copies actually disagreed about: the word for a gap under 45 s, the finest unit a
+count uses, whether the future is describable at all, and whether a date past a
+week carries its clock. The rounding, the unit steps and the week boundary are the
+same for every caller.
+
+**Impact: one visible change, and it is a fix.** The row and the schedule rounded
+the signed gap, so a past 90 minutes read "1 hour ago" while "in 2 hours"
+described the same distance; JavaScript rounds a half-step toward positive
+infinity, so every past half-step was one smaller than its mirror. The canonical
+rule rounds the size of the gap, so the pair now agrees. The row also stops being
+able to say "60 minutes ago". Nothing else about a reading changed:
+`relative-moment-legacy.test.mjs` replays all three deleted implementations over a
+sampled range in three locales and asserts equality everywhere else.
+
+**The wording each surface keeps is the option it passes.** The row keeps its
+translated "just now", the archive keeps "this minute" and its never-label, and the
+schedule keeps seconds and its date-with-clock. Those are the caller's choices, not
+modes invented in the module.
+
+**`apps/remote-web` is recorded, not merged.** Its `formatRelativeTime` returns
+compact `5m`/`2h`/`4d` tokens, has no locale, has no future direction, and leaves
+its two words to the caller's translation. It is a different contract in a
+different app, so the allow entry records that reason instead of forcing a shared
+wording that would change what its users see.
+
+**Two delegating wrappers stay, and say so.** `formatUpdated` and
+`scheduled-format`'s `formatRelativeMoment` keep their names for their callers;
+each is argument adaptation with no phrasing of its own, and the allow entries
+name them as such rather than leaving a bare allow list.
 
 ## Decisions recorded for later batches (2026-12-08)
 

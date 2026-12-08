@@ -25,6 +25,7 @@
 //! runs in one transaction that stamps `user_version = 33` only after the last
 //! statement succeeds; a failure rolls back and leaves v32 authoritative.
 
+use super::schema_probe::{has_column, has_table};
 use super::{anyhow, Connection, Context, Path, Result};
 use rusqlite::Transaction;
 
@@ -135,14 +136,6 @@ CREATE TABLE sessions_v33 (
   updated_at  INTEGER NOT NULL
 );
 "#;
-
-fn has_column(tx: &Transaction<'_>, table: &str, column: &str) -> Result<bool> {
-    Ok(tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
-        rusqlite::params![table, column],
-        |row| row.get(0),
-    )?)
-}
 
 pub(crate) fn migrate_v32_to_v33_tx(conn: &Connection, tx: &Transaction<'_>) -> Result<()> {
     // A file that already carries the new columns (created from the current
@@ -301,15 +294,6 @@ mod tests {
         .unwrap()
     }
 
-    fn has_table(conn: &Connection, name: &str) -> bool {
-        conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
-            [name],
-            |row| row.get(0),
-        )
-        .unwrap()
-    }
-
     /// Leave a file exactly as v32 wrote it: the two columns gone and the role
     /// check narrowed again, without dropping any row.
     fn downgrade_to_v32(conn: &Connection) {
@@ -373,7 +357,7 @@ mod tests {
     fn a_fresh_database_has_the_task_table_at_the_newest_version() {
         let (_dir, db) = database();
         assert_eq!(version(db.conn()), SCHEMA_VERSION);
-        assert!(has_table(db.conn(), "tasks"));
+        assert!(has_table(db.conn(), "tasks").unwrap());
         assert!(column(db.conn(), "sessions", "owner_session_id"));
         assert!(column(db.conn(), "sessions", "archived_at"));
         let empty: i64 = db
@@ -418,7 +402,7 @@ mod tests {
 
         let db = Database::open(&path).unwrap();
         assert_eq!(version(db.conn()), SCHEMA_VERSION);
-        assert!(has_table(db.conn(), "tasks"));
+        assert!(has_table(db.conn(), "tasks").unwrap());
         for summary in crate::sessions::list_sessions(&db).unwrap() {
             if summary.id == chat.id {
                 assert_eq!(summary.role.as_deref(), Some("user"));
@@ -515,7 +499,7 @@ mod tests {
         let db = Database::open(&path).unwrap();
         assert_eq!(version(db.conn()), SCHEMA_VERSION);
         assert!(column(db.conn(), "sessions", "owner_session_id"));
-        assert!(has_table(db.conn(), "tasks"));
+        assert!(has_table(db.conn(), "tasks").unwrap());
         let summaries = crate::sessions::list_sessions(&db).unwrap();
         assert_eq!(summaries.len(), 1);
         assert_eq!(summaries[0].id, session.id);

@@ -19,6 +19,7 @@
 //! invariants live in one shared codec (`packages/shared/src/bot-session.ts`),
 //! so the host never becomes a second definition of what a card may say.
 
+use super::schema_probe::{has_column, has_table};
 use super::{Connection, Context, Path, Result};
 use rusqlite::{params, Transaction};
 
@@ -93,15 +94,6 @@ mod tests {
         (dir, db)
     }
 
-    fn has_column(conn: &Connection, table: &str, column: &str) -> bool {
-        conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
-            params![table, column],
-            |row| row.get(0),
-        )
-        .unwrap()
-    }
-
     fn version(conn: &Connection) -> i64 {
         conn.query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap()
@@ -127,7 +119,10 @@ mod tests {
         let (_dir, db) = database();
         assert_eq!(version(db.conn()), SCHEMA_VERSION);
         for (table, column, _) in COLUMNS {
-            assert!(has_column(db.conn(), table, column), "{table}.{column}");
+            assert!(
+                has_column(db.conn(), table, column).unwrap(),
+                "{table}.{column}"
+            );
         }
         let default: String = db
             .conn()
@@ -154,13 +149,16 @@ mod tests {
         .unwrap();
         let path = dir.path().join("pi.sqlite");
         downgrade_to_v30(db.conn());
-        assert!(!has_column(db.conn(), "sessions", "role"));
+        assert!(!has_column(db.conn(), "sessions", "role").unwrap());
         drop(db);
 
         let db = Database::open(&path).unwrap();
         assert_eq!(version(db.conn()), SCHEMA_VERSION);
         for (table, column, _) in COLUMNS {
-            assert!(has_column(db.conn(), table, column), "{table}.{column}");
+            assert!(
+                has_column(db.conn(), table, column).unwrap(),
+                "{table}.{column}"
+            );
         }
         let summaries = crate::sessions::list_sessions(&db).unwrap();
         assert_eq!(summaries.len(), 1);
@@ -210,13 +208,16 @@ mod tests {
         {
             let conn = Connection::open(&path).unwrap();
             assert_eq!(version(&conn), 30, "an uncommitted step leaves v30");
-            assert!(!has_column(&conn, "sessions", "role"));
+            assert!(!has_column(&conn, "sessions", "role").unwrap());
         }
 
         let db = Database::open(&path).unwrap();
         assert_eq!(version(db.conn()), SCHEMA_VERSION);
         for (table, column, _) in COLUMNS {
-            assert!(has_column(db.conn(), table, column), "{table}.{column}");
+            assert!(
+                has_column(db.conn(), table, column).unwrap(),
+                "{table}.{column}"
+            );
         }
         let non_zero: i64 = db
             .conn()

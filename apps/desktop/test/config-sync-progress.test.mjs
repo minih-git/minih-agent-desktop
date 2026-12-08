@@ -14,8 +14,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 register(pathToFileURL(join(here, "helpers/ts-import-hooks.mjs")));
-const { CONFIG_SYNC_PHASE_KEYS, configSyncProgressView, formatBytes } =
+const { CONFIG_SYNC_PHASE_KEYS, configSyncProgressView } =
   await import("../src/features/settings/config-sync-progress.ts");
+const { formatByteSize } = await import("@minih-agent/shared");
 
 const report = (phase, extra = {}) => ({
   phase,
@@ -91,10 +92,20 @@ test("a fraction that overshoots its total stays a valid percentage", () => {
 });
 
 test("byte figures read at every scale and never invent a size", () => {
-  assert.equal(formatBytes(0), "0 B");
-  assert.equal(formatBytes(512), "512 B");
-  assert.equal(formatBytes(3_145_728), "3.00 MB");
-  assert.equal(formatBytes(2_147_483_648), "2.00 GB");
-  assert.equal(formatBytes(Number.NaN), "0 B");
-  assert.equal(formatBytes(-1), "0 B");
+  // The card reads a running count, so zero is a real reading here, and a value
+  // past a gigabyte steps up instead of counting megabytes.
+  // A total of zero means the card has no byte phase at all; a real total with a
+  // zero numerator is the "has moved nothing yet" reading this asserts.
+  const reading = (bytes) =>
+    configSyncProgressView(report("upload", { bytesDone: bytes, bytesTotal: 1024 ** 3 })).fraction.split(
+      " / ",
+    )[0];
+  assert.equal(reading(0), "0 B");
+  assert.equal(reading(512), "512 B");
+  assert.equal(reading(3_145_728), "3.00 MB");
+  assert.equal(reading(2_147_483_648), "2.00 GB");
+  assert.equal(reading(Number.NaN), "0 B");
+  assert.equal(reading(-1), "0 B");
+  // The canonical default keeps the dash for a size nobody knows.
+  assert.equal(formatByteSize(0), "\u2014");
 });

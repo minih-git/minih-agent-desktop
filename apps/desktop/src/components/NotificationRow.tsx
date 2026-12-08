@@ -14,6 +14,7 @@ import {
 import { pluginViewIcon } from "../lib/plugin-view-icons";
 import { pluginTaskNotification } from "../lib/plugin-task-notification";
 import { PERMISSION_MODE_I18N_KEYS } from "../lib/permission-mode-labels";
+import { formatRelativeMoment } from "../lib/relative-moment";
 
 /** Host-resolved identity of the plugin that delivered a `plugin.*` row. */
 export type NotificationRowPlugin = {
@@ -24,43 +25,6 @@ export type NotificationRowPlugin = {
   icon?: string;
 };
 
-function formatRelativeTime(
-  value: string,
-  locale: string,
-  justNow: string,
-): string {
-  const timestamp = Date.parse(value);
-  if (!Number.isFinite(timestamp)) return justNow;
-
-  const delta = timestamp - Date.now();
-  const absoluteDelta = Math.abs(delta);
-  if (absoluteDelta < 45_000) return justNow;
-
-  try {
-    const formatter = new Intl.RelativeTimeFormat(locale || undefined, {
-      numeric: "auto",
-    });
-    if (absoluteDelta < 60 * 60_000) {
-      return formatter.format(Math.round(delta / 60_000), "minute");
-    }
-    if (absoluteDelta < 24 * 60 * 60_000) {
-      return formatter.format(Math.round(delta / (60 * 60_000)), "hour");
-    }
-    if (absoluteDelta < 7 * 24 * 60 * 60_000) {
-      return formatter.format(Math.round(delta / (24 * 60 * 60_000)), "day");
-    }
-    return new Intl.DateTimeFormat(locale || undefined, {
-      month: "short",
-      day: "numeric",
-      year:
-        new Date(timestamp).getFullYear() === new Date().getFullYear()
-          ? undefined
-          : "numeric",
-    }).format(timestamp);
-  } catch {
-    return justNow;
-  }
-}
 
 /**
  * One bell row. The two inbox families share the row shell — icon, copy, time,
@@ -191,11 +155,13 @@ export function NotificationRow({
           <span className="notification-item-body">{body}</span>
         </span>
         <time className="notification-time" dateTime={notification.createdAt}>
-          {formatRelativeTime(
-            notification.createdAt,
-            i18n.resolvedLanguage || i18n.language,
-            t("notifications.justNow"),
-          )}
+          {formatRelativeMoment(notification.createdAt, Date.now(), {
+            locale: i18n.resolvedLanguage || i18n.language,
+            justNow: t("notifications.justNow"),
+            // An unusable timestamp reads as the same word the row uses for
+            // "this just arrived", which is what it showed before this batch.
+            fallback: t("notifications.justNow"),
+          })}
         </time>
         {unread ? (
           <span className="notification-unread-dot" aria-hidden />

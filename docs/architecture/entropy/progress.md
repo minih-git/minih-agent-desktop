@@ -850,3 +850,216 @@ needed the real dependency graph and now pass); `packages/racp` including
 `browser-entry.test.ts` passes. `apps/remote-gateway`'s
 `device-relay.test.ts` "relays a revocation made while the Host was offline" fails
 ~1 run in 3 in isolation, which is the flake the reviewer already recorded.
+
+## Batch 8 — one byte count, one reading (2026-12-08)
+
+**Concept before → after.** "Render a byte count for a person" had seven
+implementations, and they disagreed on two things:
+
+| Surface | Zero | Past 1 GiB |
+| --- | --- | --- |
+| `features/plugins/model.ts` | `—` | **`1024.00 MB`** |
+| `features/settings/config-sync-progress.ts` | `0 B` | `1.00 GB` |
+| `lib/tool-presentation.ts` | `0 B` | **`1024.0 MB`** |
+| `components/workpanel/FilesTab.tsx` | `0 B` | **`1024.0 MB`** |
+| `features/settings/StorageSettingsSection.tsx` | `0 B` | `1.0 GiB` |
+| `apps/remote-web/.../ChatComposer.tsx` | `0 B` | **`2097152 KB`** |
+| `packages/plugin-devkit/src/cli.ts` | `0 B` | **`1024.00 MB`** |
+
+After: `packages/shared/src/byte-size.ts` exports `formatByteSize`, and six of
+the seven call the one implementation.
+
+**Bug B6, reproduced before it was fixed.** A 2 GiB value printed
+`2048.00 MB`, `2048.0 MB` and `2097152 KB` on the three surfaces with no GB
+branch. Every copy now steps up, and `byte-size.test.ts` pins
+`1024 ** 3 → "1.00 GB"`, `2 * 1024 ** 3 → "2.00 GB"` and `1024 ** 4 → "1.00 TB"`.
+
+**Options, and only the ones a caller needs.** Three, each with a caller:
+
+- `zero: "zero"` — sync progress always knows its count, so a phase that moved
+  nothing reads `0 B`; a catalog or file size does not, so the default stays `—`.
+- `locale` — the storage card formats with the user's language.
+- `maximumFractionDigits` — the tool chip, the file viewer and the storage card
+  kept one decimal above a megabyte; MB and above otherwise default to two.
+- `units: "iec"` — the storage card prints KiB/MiB/GiB because the user compares
+  it against a disk utility that does.
+
+**Units unchanged where they were already right.** The binary base (1024) is what
+every copy used, and KB/MB/GB stay KB/MB/GB: renaming them to KiB on six surfaces
+would be a visible change nobody asked for. Only the storage card says KiB, as it
+already did.
+
+**Visible changes, all of them the bug fix.** A count past a gigabyte now reads in
+GB on the plugin catalog, the plugin task-usage card, tool chips, the file viewer,
+the plugin detail sheet and remote-web's composer. Nothing else about a reading
+changed.
+
+**`plugin-devkit` keeps its copy, with a recorded reason.** The published CLI
+declares only `@minih-agent/plugin-sdk`; `@minih-agent/shared` does not resolve
+from that package (`MODULE_NOT_FOUND`, checked), so importing the canonical
+formatter at runtime would break the published binary. The allow entry carries
+that reason.
+
+**Item 13.** `usageTokenTotal` in `apps/desktop/src/lib/context-usage.ts` had no
+production caller — only the test file imported it — so it is deleted and the
+two cases that exercised it are gone with it. The three `positiveTokenCount`
+helpers stay, because their semantics differ: the desktop and `message-usage`
+ones answer `0`, while `model-catalog`'s answers `undefined` to mean "unset".
+
+**Guard.** The `byte-size` concept fails a new
+`formatBytes`/`formatSize`/`formatFileSize`/`humanBytes` declaration outside the
+canonical module, with `plugin-devkit` allowed for the runtime reason above.
+
+**Checks run.** `apps/desktop` builds and typechecks clean; its tests are 5771
+passed / 0 failed. `apps/remote-web` and `packages/plugin-devkit` typecheck and
+pass. `packages/shared` builds and its 9 new cases pass. `biome lint` 431 files
+clean; `check-canonical-implementations` 7 concepts, no violations and its test 6
+passed; `check-architecture` passes.
+
+## Batch 8 correction — what the one reading actually changed (2026-12-08)
+
+The reviewer ran each surface's old copy against the new formatter and found the
+batch's claim ("nothing else about a reading changed") was false on three
+surfaces. Forcing a minimum fraction count printed `500.0 B` where the copy said
+`500 B`, `1.0 KiB` where the storage card said `1 KiB`, and `1.0 GiB` for a whole
+gigabyte. The file viewer, the tool chips and the remote composer had also lost
+the `0 B` an empty file shows, because they were left on the unknown-size default.
+
+Fixed in `packages/shared/src/byte-size.ts`: a whole byte always reads with no
+fraction, whatever ceiling the caller set, and the locale path sets
+`maximumFractionDigits` without a matching minimum, which is what
+`Intl.NumberFormat` did for the storage card. The three surfaces that know their
+size now pass `zero: "zero"`.
+
+`packages/shared/src/byte-size-legacy.test.ts` replays five deleted
+implementations over a sampled range and asserts equality for every value below
+each surface's old ceiling; the four remaining visible changes are each asserted
+by name (the GB step-up on three surfaces, the MB step-up on the composer).
+
+## Batch 9 — one relative moment, one wording (2026-12-08)
+
+**Concept before → after.** "Say how long ago or how far ahead a moment is" had
+three implementations in the desktop renderer, and each had a different answer to
+three questions:
+
+| Surface | Under 45 s | Finest unit | Future |
+| --- | --- | --- | --- |
+| `components/NotificationRow.tsx` | translated "just now" | minute | described |
+| `features/scheduled/scheduled-format.ts` | a second count | second | described |
+| `lib/project-archive.ts` | "this minute" | minute | clamped to zero |
+
+After: `apps/desktop/src/lib/relative-moment.ts` exports `formatRelativeMoment`,
+and all three call it. The clock is a parameter, so every case is testable
+without waiting.
+
+**Options, and only the ones a caller needs.** Four, each with a caller:
+
+- `justNow` — the row says the user's own word under 45 s. A caller that passes
+  no phrase gets no window, which is what a countdown needs.
+- `smallestUnit: "second"` — a schedule's next run counts seconds, because the
+  countdown is the point; everything else floors at minutes.
+- `pastOnly` — a project or session row only ever describes what happened, so a
+  moment ahead of the clock reads as the current instant instead of a countdown.
+- `absolute: "date-and-time"` — past a week a row prints `Jan 10` and a schedule
+  prints `Jan 10, 2026, 12:00 PM`, because a next run without its hour answers
+  nothing.
+
+**Two bugs found while diffing the copies.**
+
+- B8: the row and the schedule rounded the *signed* gap, so a past 90 minutes read
+  "1 hour ago" while "in 2 hours" described the same distance. The archive got it
+  right. JavaScript rounds a half-step toward positive infinity, so every past
+  half-step was one smaller than its future mirror. The canonical rule rounds the
+  size of the gap, and `relative-moment-legacy.test.mjs` records the case.
+- B9: the row's own minute branch could reach "60 minutes ago" before the hour
+  branch took over. A count that rounds up to a whole next unit now steps up.
+
+**Wording changes, all of them consequences of one rule.** The row keeps its
+translated "just now" and gains the step-up at half-steps; the archive keeps "this
+minute" and its never-label; the schedule is unchanged. The one visible change
+that is not a wording option is the half-step rounding above.
+
+**`apps/remote-web` keeps its own formatter, with a recorded reason.** It returns
+compact `5m`/`2h`/`4d` tokens with no locale and no future direction, and its
+`justNow`/`yesterday` words are translated by the caller. Joining the renderer's
+locale-driven wording would change its visible output for no shared gain.
+
+**Guard.** Two patterns: a second `formatRelativeTime`/`formatRelativeMoment`/
+`formatUpdated`/`relativeTimeAgo`/`relativeTimeText` declaration, and any
+`new Intl.RelativeTimeFormat` outside the canonical module. Proved on a real
+violation in this worktree: appending a probe to `lib/tool-presentation.ts`
+reported 2 violations at lines 841–842 and exited 1; restoring the file returned
+`8 concepts, no violations` and exit 0.
+
+**Legend for the two delegating wrappers.** `formatUpdated` and
+`scheduled-format`'s `formatRelativeMoment` keep their names because their own
+callers and two test files reference them; both are argument adapters with no
+phrasing of their own, and the allow entries say so.
+
+**Checks run.** `apps/desktop` typechecks clean; `relative-moment.test.mjs` 8 cases
+pass, `relative-moment-legacy.test.mjs` 9 pass, and the touched surfaces'
+suites (`project-archive`, `scheduled-workspace`, `composer-session-target-flow`,
+`settings-project-archive`) pass.
+
+## Batch 10 — one schema probe, one clock (2026-12-08)
+
+**Concept before → after.** Two questions had many spellings each:
+
+| Question | Copies | After |
+| --- | --- | --- |
+| "does this column/table already exist?" | 15 (11 `has_column`, 4 `has_table`) | `db/schema_probe.rs` |
+| "what time is it?" | 3 | `clock.rs`, two reads |
+
+The probe is generic over `&Connection`, so a migration's `Transaction` reaches it
+by deref: there is no `_tx` variant and no second query string. `has_column` and
+`has_table` return `Result<bool>`; the three test-only copies that answered a bare
+`bool` now `.unwrap()` at the call site, which is what a test wants when the probe
+itself fails.
+
+Two probes the guard found that the batch had missed, both real:
+`data_relocation.rs` walked `PRAGMA table_info` by hand, and `db/tests.rs` counted
+`sqlite_master` rows. Both now call the canonical probe.
+
+**The clock is two functions because it answers two questions.** `wall_ms`
+(`i64`, epoch) is what a stored timestamp, a wire deadline, or an approval expiry
+names; `monotonic_ms` (`u64`) is what an interval an interface waits out must use,
+because a wall clock can jump backwards and silence a report forever. Unifying
+them into one integer would have been the bug this batch exists to prevent.
+
+Three names stay, each an allow entry with its reason:
+
+- `db::now_ms() -> i64` keeps its name because every stored row and approval
+  deadline in the crate already holds `i64`; it delegates to `clock::wall_ms`.
+- `easytier_net::tun_runner::now_ms() -> u64` keeps its name because the status
+  snapshot's own shape asks for `u64`; it delegates to `clock::wall_ms`.
+- `config_sync::progress::ProgressNotifier::now_ms() -> u64` is a private
+  associated function of the notifier whose intervals it measures; it delegates to
+  `clock::monotonic_ms`, which is the other question.
+
+**Guard.** Two concepts, both scanned in `crates/` (since batch 6):
+
+- `schema-probe` fails a `has_column`/`has_table`/`column_exists`/`table_exists`
+  declaration, and a hand-written `PRAGMA table_info(`.
+- `clock-read` fails a `now_ms`/`now_epoch_ms`/`current_time_ms`/`monotonic_ms`
+  declaration outside the canonical module.
+
+A first attempt at the clock pattern also forbade `Instant::now()` and
+`Utc::now()` anywhere. That matched 89 legitimate sites — every `Instant::now()`
+in a timeout, every `Utc::now().to_rfc3339()` — so it was narrowed to the
+declaration shape, which is what a duplicate actually looks like.
+
+**Guard proof, run in this worktree.** Appending a `PRAGMA table_info` probe and a
+`now_ms` declaration to `artifacts.rs` reported one violation each (lines 122 and
+121) and exited 1; restoring the file returned `10 concepts, no violations` and
+exit 0.
+
+**Checks run.** `cargo fmt --all -- --check` clean after one formatting pass;
+`cargo clippy -p host-core --all-targets --locked` reports only the 29 pre-existing
+warnings, none in a file this batch touched; `cargo test -p host-core --locked`
+1852 passed / 1 failed / 1 ignored, the failure being the known
+`the_setup_command_runs_once_and_its_failure_does_not_block` flake (3/3 in
+isolation); `biome lint` 431 files clean; `check-canonical-implementations`
+10 concepts, no violations, its test 5 passed; `check-architecture` passes with
+its test 5 passed; `check:agent-policy` passes; `docs` tests 13 passed;
+`apps/desktop` and `apps/remote-web` typecheck clean; `pnpm -r --no-bail test`
+green except the known `packages/racp` `hostlink-devices` flake (3/3 in isolation).

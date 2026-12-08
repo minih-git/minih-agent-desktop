@@ -7,6 +7,40 @@ Before writing a helper, look it up here. One business concept has one
 canonical implementation; `pnpm lint` fails when a second copy appears in a
 tracked source file without a recorded reason.
 
+## byte-size: Rendering a byte count for a person
+
+- Canonical module: `packages/shared/src/byte-size.ts`
+- Exports: `formatByteSize`, `ByteSizeOptions`
+- Rule: One reading per count. A value at or past a unit boundary steps up, so a gigabyte never prints as 1024 MB. A count that is absent or unusable has no reading unless the caller says a zero reading is honest; a locale and an IEC unit spelling are options a real surface needs, not modes invented here.
+
+Forbidden outside the canonical module:
+
+- `function (formatBytes|formatSize|formatFileSize|humanBytes)\s*\(` — Declares a second byte-size formatter; call formatByteSize from @minih-agent/shared.
+
+Allowed with a reason:
+
+- `packages/shared/src/byte-size.ts` — The canonical formatter itself.
+- `packages/shared/src/byte-size.test.ts` — The behaviour table the formatter is defined by.
+- `packages/plugin-devkit/src/cli.ts` — The published CLI declares only @minih-agent/plugin-sdk and cannot resolve @minih-agent/shared at runtime; its copy stays until the package can depend on shared.
+
+## clock-read: Reading the current time
+
+- Canonical module: `crates/host-core/src/clock.rs`
+- Exports: `wall_ms`, `monotonic_ms`
+- Rule: One read per question. A stored timestamp or a wire deadline is wall time, while an interval an interface waits out is monotonic, because a wall clock can jump backwards and silence a report forever. A module that needs one of them calls the shared read instead of reading the standard library itself.
+
+Forbidden outside the canonical module:
+
+- `fn (now_ms|now_epoch_ms|current_time_ms|monotonic_ms)\s*\([^)]*\)[^{]*\{` — Declares a clock read of its own; call wall_ms or monotonic_ms from clock.rs — or delegate to one, and say why in the allow list.
+
+Allowed with a reason:
+
+- `crates/host-core/src/clock.rs` — The canonical clock reads themselves.
+- `crates/host-core/src/clock_tests.rs` — The behaviour table, which compares the shared wall read against chrono's own.
+- `crates/host-core/src/db.rs` — Keeps the name `now_ms` returning i64 because every stored timestamp and approval deadline in this crate already holds i64; it delegates to clock::wall_ms and reads no clock itself.
+- `crates/host-core/src/easytier_net/tun_runner.rs` — Keeps the name `now_ms` returning u64 because the status snapshot's own shape asks for u64; it delegates to clock::wall_ms and reads no clock itself.
+- `crates/host-core/src/config_sync/progress.rs` — Keeps a private `now_ms` as an associated function of the notifier whose intervals it measures; it delegates to clock::monotonic_ms, which is the other question entirely.
+
 ## host-rpc-error-slot: Building a host RPC error
 
 - Canonical module: `crates/host-core/src/rpc/errors.rs`
@@ -79,6 +113,26 @@ Allowed with a reason:
 - `apps/desktop/resources/plugins/pi.file-manager/main.js` — A bundled plugin's own main.js normalises a panel-relative path inside the plugin sandbox; it cannot import the shared module.
 - `packages/agent-runtime/src/prompt-templates.ts` — Normalises a template NAME inside a plugin package (never a project path); it only shares the two string operations.
 
+## relative-moment: Phrasing how long ago or how far ahead a moment is
+
+- Canonical module: `apps/desktop/src/lib/relative-moment.ts`
+- Exports: `formatRelativeMoment`, `RelativeMomentOptions`
+- Rule: One phrasing per moment. The window a surface calls "now", the finest unit it counts, whether it describes the future at all, and whether a date past a week carries its clock are options its callers set; the rounding, the unit steps and the week boundary are not. The moment to compare against is always injected, so a test never races the clock.
+
+Forbidden outside the canonical module:
+
+- `function (formatRelativeTime|formatRelativeMoment|formatUpdated|relativeTimeAgo|relativeTimeText)\s*\(` — Declares a second relative-time formatter; call formatRelativeMoment from lib/relative-moment.ts.
+- `new Intl\.RelativeTimeFormat` — Builds a relative-time phrase by hand; formatRelativeMoment already words every count.
+
+Allowed with a reason:
+
+- `apps/desktop/src/lib/relative-moment.ts` — The canonical formatter itself.
+- `apps/desktop/test/relative-moment.test.mjs` — The behaviour table the formatter is defined by.
+- `apps/desktop/test/relative-moment-legacy.test.mjs` — Replays all three deleted copies verbatim to prove the migration changed nothing else; spelling `Intl.RelativeTimeFormat` is the point of the comparison.
+- `apps/desktop/src/lib/project-archive.ts` — formatUpdated delegates: it passes pastOnly and the row's never-label and carries no phrasing of its own.
+- `apps/desktop/src/features/scheduled/scheduled-format.ts` — formatRelativeMoment delegates: it passes the schedule's countdown options and carries no phrasing of its own.
+- `apps/remote-web/src/lib/session-format.ts` — Separate app, separate contract: compact "5m"/"2h" tokens with no locale and no future direction, so joining the renderer's wording would change its visible output for no shared gain.
+
 ## rpc-error-code: Reading the application error code of a failed call
 
 - Canonical module: `packages/shared/src/rpc-error.ts`
@@ -132,3 +186,19 @@ Allowed with a reason:
 - `crates/host-core/src/rpc/params_tests.rs` — The behaviour table the readers are defined by.
 - `crates/host-core/src/task_stage.rs` — Task staging reads its own job payload, not an RPC request: different layer, different error type.
 - `crates/host-core/src/plugin_sessions.rs` — Domain-level field validation over an owned string, returning anyhow::Error rather than a JSON-RPC answer.
+
+## schema-probe: Asking whether a table or a column already exists
+
+- Canonical module: `crates/host-core/src/db/schema_probe.rs`
+- Exports: `has_column`, `has_table`
+- Rule: One spelling per question. A migration asks before it adds, so a re-run is idempotent and a file written by a newer build is not damaged; the handle a caller holds — a live connection or a transaction — reaches the probe by deref, so there is no second variant for it.
+
+Forbidden outside the canonical module:
+
+- `fn (has_column|has_table|column_exists|table_exists)\s*\(` — Declares a second schema probe; call has_column or has_table from db/schema_probe.rs.
+- `PRAGMA table_info\(` — Interrogates a table shape by hand; call has_column from db/schema_probe.rs, and read the columns it reports through the same probe.
+
+Allowed with a reason:
+
+- `crates/host-core/src/db/schema_probe.rs` — The canonical probes themselves.
+- `crates/host-core/src/db/schema_probe_tests.rs` — The behaviour table the probes are defined by; it spells the old query once to prove equality.

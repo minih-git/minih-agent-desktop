@@ -19,14 +19,6 @@ use rusqlite::Transaction;
 /// step cannot drift.
 pub(crate) const SESSION_AGENT_ROLE_COLUMNS: [(&str, &str); 1] = [("agent_name", "TEXT")];
 
-fn has_column(tx: &Transaction<'_>, table: &str, name: &str) -> Result<bool> {
-    Ok(tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
-        params![table, name],
-        |row| row.get(0),
-    )?)
-}
-
 /// Apply the v45 shape inside the caller's transaction.
 pub(crate) fn migrate_v44_to_v45_tx(tx: &Transaction<'_>) -> Result<()> {
     for (column, definition) in SESSION_AGENT_ROLE_COLUMNS {

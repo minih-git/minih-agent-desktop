@@ -5,6 +5,9 @@ mod audit;
 mod background_tasks;
 mod browser_proxy_routing;
 mod cli;
+mod clock;
+#[cfg(test)]
+mod clock_tests;
 mod config_sync;
 mod conversation_archive;
 mod data_relocation;

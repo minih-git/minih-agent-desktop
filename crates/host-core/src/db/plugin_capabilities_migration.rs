@@ -29,6 +29,7 @@
 //! (`after == before - orphans`), re-checks `pragma_foreign_key_check` for the
 //! table and refuses only *new* violations, and logs all three counts before it
 //! stamps v43.
+use super::schema_probe::{has_column, has_table};
 use super::{anyhow, create_migration_backup, params, Connection, Context, Path, Result};
 use rusqlite::Transaction;
 
@@ -109,14 +110,6 @@ pub(crate) fn plugin_task_ddl() -> String {
         .map(|(column, definition)| format!("ALTER TABLE tasks ADD COLUMN {column} {definition};"))
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-fn has_column(tx: &Transaction<'_>, table: &str, column: &str) -> Result<bool> {
-    Ok(tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
-        params![table, column],
-        |row| row.get(0),
-    )?)
 }
 
 fn rows(tx: &Transaction<'_>, table: &str) -> Result<i64> {

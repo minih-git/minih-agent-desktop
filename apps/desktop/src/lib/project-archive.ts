@@ -1,3 +1,4 @@
+import { formatRelativeMoment } from "./relative-moment.ts";
 import type { ProjectMeta } from "./sidebar-preferences.ts";
 import type { RemoteWorkspace } from "@minih-agent/shared";
 import { normalizeProjectPath } from "./sidebar-preferences.ts";
@@ -74,28 +75,16 @@ export function sessionTimestamp(value: string): number {
   return Number.isFinite(timestamp) ? timestamp : 0;
 }
 
+/**
+ * The update time a project or session row shows. Past-only, because neither row
+ * ever describes the future; the rule itself is `formatRelativeMoment`'s.
+ */
 export function formatUpdated(ts?: number, locale?: string, neverLabel = "—") {
-  if (!ts) return neverLabel;
-  try {
-    const elapsed = Date.now() - ts;
-    const minutes = Math.round(elapsed / 60_000);
-    if (minutes < 60 * 24 * 7) {
-      const rtf = new Intl.RelativeTimeFormat(locale || undefined, {
-        numeric: "auto",
-      });
-      if (minutes < 60) return rtf.format(-Math.max(minutes, 0), "minute");
-      if (minutes < 60 * 24) return rtf.format(-Math.round(minutes / 60), "hour");
-      return rtf.format(-Math.round(minutes / (60 * 24)), "day");
-    }
-    const sameYear = new Date(ts).getFullYear() === new Date().getFullYear();
-    return new Intl.DateTimeFormat(locale || undefined, {
-      month: "short",
-      day: "numeric",
-      year: sameYear ? undefined : "numeric",
-    }).format(new Date(ts));
-  } catch {
-    return neverLabel;
-  }
+  return formatRelativeMoment(ts, Date.now(), {
+    locale,
+    pastOnly: true,
+    fallback: neverLabel,
+  });
 }
 
 export function sessionMatchesQuery(

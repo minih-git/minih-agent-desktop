@@ -317,6 +317,150 @@
           "reason": "Domain-level field validation over an owned string, returning anyhow::Error rather than a JSON-RPC answer."
         }
       ]
+    },
+    {
+      "id": "byte-size",
+      "concept": "Rendering a byte count for a person",
+      "canonical": "packages/shared/src/byte-size.ts",
+      "exports": [
+        "formatByteSize",
+        "ByteSizeOptions"
+      ],
+      "rule": "One reading per count. A value at or past a unit boundary steps up, so a gigabyte never prints as 1024 MB. A count that is absent or unusable has no reading unless the caller says a zero reading is honest; a locale and an IEC unit spelling are options a real surface needs, not modes invented here.",
+      "patterns": [
+        {
+          "regex": "function (formatBytes|formatSize|formatFileSize|humanBytes)\\s*\\(",
+          "message": "Declares a second byte-size formatter; call formatByteSize from @minih-agent/shared."
+        }
+      ],
+      "allow": [
+        {
+          "glob": "packages/shared/src/byte-size.ts",
+          "reason": "The canonical formatter itself."
+        },
+        {
+          "glob": "packages/shared/src/byte-size.test.ts",
+          "reason": "The behaviour table the formatter is defined by."
+        },
+        {
+          "glob": "packages/plugin-devkit/src/cli.ts",
+          "reason": "The published CLI declares only @minih-agent/plugin-sdk and cannot resolve @minih-agent/shared at runtime; its copy stays until the package can depend on shared."
+        }
+      ]
+    },
+    {
+      "id": "relative-moment",
+      "concept": "Phrasing how long ago or how far ahead a moment is",
+      "canonical": "apps/desktop/src/lib/relative-moment.ts",
+      "exports": [
+        "formatRelativeMoment",
+        "RelativeMomentOptions"
+      ],
+      "rule": "One phrasing per moment. The window a surface calls \"now\", the finest unit it counts, whether it describes the future at all, and whether a date past a week carries its clock are options its callers set; the rounding, the unit steps and the week boundary are not. The moment to compare against is always injected, so a test never races the clock.",
+      "patterns": [
+        {
+          "regex": "function (formatRelativeTime|formatRelativeMoment|formatUpdated|relativeTimeAgo|relativeTimeText)\\s*\\(",
+          "message": "Declares a second relative-time formatter; call formatRelativeMoment from lib/relative-moment.ts."
+        },
+        {
+          "regex": "new Intl\\.RelativeTimeFormat",
+          "message": "Builds a relative-time phrase by hand; formatRelativeMoment already words every count."
+        }
+      ],
+      "allow": [
+        {
+          "glob": "apps/desktop/src/lib/relative-moment.ts",
+          "reason": "The canonical formatter itself."
+        },
+        {
+          "glob": "apps/desktop/test/relative-moment.test.mjs",
+          "reason": "The behaviour table the formatter is defined by."
+        },
+        {
+          "glob": "apps/desktop/test/relative-moment-legacy.test.mjs",
+          "reason": "Replays all three deleted copies verbatim to prove the migration changed nothing else; spelling `Intl.RelativeTimeFormat` is the point of the comparison."
+        },
+        {
+          "glob": "apps/desktop/src/lib/project-archive.ts",
+          "reason": "formatUpdated delegates: it passes pastOnly and the row's never-label and carries no phrasing of its own."
+        },
+        {
+          "glob": "apps/desktop/src/features/scheduled/scheduled-format.ts",
+          "reason": "formatRelativeMoment delegates: it passes the schedule's countdown options and carries no phrasing of its own."
+        },
+        {
+          "glob": "apps/remote-web/src/lib/session-format.ts",
+          "reason": "Separate app, separate contract: compact \"5m\"/\"2h\" tokens with no locale and no future direction, so joining the renderer's wording would change its visible output for no shared gain."
+        }
+      ]
+    },
+    {
+      "id": "schema-probe",
+      "concept": "Asking whether a table or a column already exists",
+      "canonical": "crates/host-core/src/db/schema_probe.rs",
+      "exports": [
+        "has_column",
+        "has_table"
+      ],
+      "rule": "One spelling per question. A migration asks before it adds, so a re-run is idempotent and a file written by a newer build is not damaged; the handle a caller holds — a live connection or a transaction — reaches the probe by deref, so there is no second variant for it.",
+      "patterns": [
+        {
+          "regex": "fn (has_column|has_table|column_exists|table_exists)\\s*\\(",
+          "message": "Declares a second schema probe; call has_column or has_table from db/schema_probe.rs."
+        },
+        {
+          "regex": "PRAGMA table_info\\(",
+          "message": "Interrogates a table shape by hand; call has_column from db/schema_probe.rs, and read the columns it reports through the same probe."
+        }
+      ],
+      "allow": [
+        {
+          "glob": "crates/host-core/src/db/schema_probe.rs",
+          "reason": "The canonical probes themselves."
+        },
+        {
+          "glob": "crates/host-core/src/db/schema_probe_tests.rs",
+          "reason": "The behaviour table the probes are defined by; it spells the old query once to prove equality."
+        }
+      ]
+    },
+    {
+      "id": "clock-read",
+      "concept": "Reading the current time",
+      "canonical": "crates/host-core/src/clock.rs",
+      "exports": [
+        "wall_ms",
+        "monotonic_ms"
+      ],
+      "rule": "One read per question. A stored timestamp or a wire deadline is wall time, while an interval an interface waits out is monotonic, because a wall clock can jump backwards and silence a report forever. A module that needs one of them calls the shared read instead of reading the standard library itself.",
+      "patterns": [
+        {
+          "regex": "fn (now_ms|now_epoch_ms|current_time_ms|monotonic_ms)\\s*\\([^)]*\\)[^{]*\\{",
+          "message": "Declares a clock read of its own; call wall_ms or monotonic_ms from clock.rs — or delegate to one, and say why in the allow list."
+        }
+      ],
+      "allow": [
+        {
+          "glob": "crates/host-core/src/clock.rs",
+          "reason": "The canonical clock reads themselves."
+        },
+        {
+          "glob": "crates/host-core/src/clock_tests.rs",
+          "reason": "The behaviour table, which compares the shared wall read against chrono's own."
+        },
+        {
+          "glob": "crates/host-core/src/db.rs",
+          "reason": "Keeps the name `now_ms` returning i64 because every stored timestamp and approval deadline in this crate already holds i64; it delegates to clock::wall_ms and reads no clock itself."
+        },
+        {
+          "glob": "crates/host-core/src/easytier_net/tun_runner.rs",
+          "reason": "Keeps the name `now_ms` returning u64 because the status snapshot's own shape asks for u64; it delegates to clock::wall_ms and reads no clock itself."
+        },
+        {
+          "glob": "crates/host-core/src/config_sync/progress.rs",
+          "reason": "Keeps a private `now_ms` as an associated function of the notifier whose intervals it measures; it delegates to clock::monotonic_ms, which is the other question entirely."
+        }
+      ]
     }
   ]
 }
