@@ -78,7 +78,7 @@ fn conflict_ids(state: &Value) -> Vec<String> {
 #[tokio::test]
 async fn user_notes_written_on_two_devices_between_two_syncs_converge() -> Result<()> {
     if run_in_isolated_process(
-        "config_sync::engine::router_tests::learned_memory_tests::learned_memory_merge_tests::user_notes_written_on_two_devices_between_two_syncs_converge",
+        "config_sync::learned_memory::tests::learned_memory_merge_tests::user_notes_written_on_two_devices_between_two_syncs_converge",
     )? {
         return Ok(());
     }
@@ -127,7 +127,7 @@ async fn user_notes_written_on_two_devices_between_two_syncs_converge() -> Resul
 #[tokio::test]
 async fn a_first_sync_with_a_note_on_each_device_adopts_both() -> Result<()> {
     if run_in_isolated_process(
-        "config_sync::engine::router_tests::learned_memory_tests::learned_memory_merge_tests::a_first_sync_with_a_note_on_each_device_adopts_both",
+        "config_sync::learned_memory::tests::learned_memory_merge_tests::a_first_sync_with_a_note_on_each_device_adopts_both",
     )? {
         return Ok(());
     }
@@ -165,7 +165,7 @@ async fn a_first_sync_with_a_note_on_each_device_adopts_both() -> Result<()> {
 #[tokio::test]
 async fn a_delete_beats_a_later_edit_and_remember_again_restores_the_note() -> Result<()> {
     if run_in_isolated_process(
-        "config_sync::engine::router_tests::learned_memory_tests::learned_memory_merge_tests::a_delete_beats_a_later_edit_and_remember_again_restores_the_note",
+        "config_sync::learned_memory::tests::learned_memory_merge_tests::a_delete_beats_a_later_edit_and_remember_again_restores_the_note",
     )? {
         return Ok(());
     }

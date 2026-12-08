@@ -5,6 +5,19 @@
 //! parent module.
 
 use super::*;
+use crate::config_sync::domains::{PortableEntity, RevisionManifest};
+use crate::config_sync::engine;
+use crate::config_sync::merge_v2;
+use crate::config_sync::resolutions;
+use crate::config_sync::{FORMAT_VERSION, REVISION_FORMAT};
+use crate::config_sync::transport::tests::fixture;
+use std::path::Path;
+use std::sync::Arc;
+use tokio::sync::{mpsc, Mutex};
+use crate::config_sync::engine::engine_test_support::{
+    approve_all, configure_test_device, pending_approvals, run_in_isolated_process,
+};
+use crate::config_sync::engine::*;
 
 // ---- learned memory in configuration sync (ADR §7) ---------------------
 
@@ -81,8 +94,8 @@ fn learned_user_note(
 /// yet stands in for any domain a released build does not know, because the gate
 /// only asks whether an adapter exists.
 #[test]
-fn a_revision_carrying_an_unknown_domain_is_refused_not_skipped() {
-    let future = portable_entity(
+fn a_revision_carrying_an_unknown_domain_is_passed_through_not_refused() {
+    let future = crate::config_sync::domains::entity(
         "aDomainFromTheFuture",
         "future:one",
         "Future domain",
@@ -94,25 +107,49 @@ fn a_revision_carrying_an_unknown_domain_is_refused_not_skipped() {
     );
     let mut manifest = RevisionManifest {
         format: REVISION_FORMAT.into(),
-        version: 1,
+        version: FORMAT_VERSION,
         revision_id: "rev-1".into(),
         parents: Vec::new(),
         created_at: String::new(),
-        entities: vec![future],
+        entities: vec![future.clone()],
         resource_ids: Vec::new(),
     };
-    let error = super::remote::validate_remote_manifest(&mut manifest, "rev-1")
-        .expect_err("an unknown domain is refused");
-    assert!(
-        error
-            .to_string()
-            .starts_with("CONFIG_SYNC_UNSUPPORTED: remote domain aDomainFromTheFuture"),
-        "{error}"
-    );
+    // A domain this build has no adapter for is kept: the revision stays
+    // readable, and this device republishes the entity unchanged. Refusing it
+    // would make one newer device's settings unreadable everywhere else.
+    crate::config_sync::engine::remote::validate_remote_manifest(&mut manifest, "rev-1")
+        .expect("an unknown domain is passed through");
+    assert_eq!(manifest.entities, vec![future]);
 
-    // The very same revision is accepted once the domain has an adapter, which
-    // is exactly how this build differs from a released one.
-    let learned = portable_entity(
+    // The same is true on the migration path: a v1 vault that already carries a
+    // newer domain must still fold and migrate.
+    let folded = migrate_v2::fold_v1_revision(
+        RevisionManifest {
+            version: 1,
+            entities: vec![crate::config_sync::domains::entity(
+                "aDomainFromTheFuture",
+                "future:two",
+                "Future domain",
+                json!({}),
+                false,
+                false,
+                false,
+                Vec::new(),
+            )],
+            ..manifest.clone()
+        },
+        &RevisionManifest {
+            entities: Vec::new(),
+            ..manifest.clone()
+        },
+        &mut resolutions::ResolutionLog::default(),
+    );
+    assert_eq!(folded.version, FORMAT_VERSION);
+    assert_eq!(folded.entities.len(), 1);
+    assert_eq!(folded.entities[0].entity_id, "future:two");
+
+    // A domain this build does know still validates and stays.
+    let learned = crate::config_sync::domains::entity(
         DOMAIN_LEARNED_MEMORY,
         "learned-memory:user",
         "Learned memory",
@@ -124,9 +161,9 @@ fn a_revision_carrying_an_unknown_domain_is_refused_not_skipped() {
     );
     let mut known = RevisionManifest {
         entities: vec![learned],
-        ..manifest.clone()
+        ..manifest
     };
-    super::remote::validate_remote_manifest(&mut known, "rev-1")
+    crate::config_sync::engine::remote::validate_remote_manifest(&mut known, "rev-1")
         .expect("this build reads the domain it knows");
 }
 
@@ -163,7 +200,7 @@ async fn configure_memory_device(data_dir: &Path, endpoint: &str) -> Result<Arc<
 #[tokio::test]
 async fn user_learned_notes_and_their_deletions_propagate() -> Result<()> {
     if run_in_isolated_process(
-        "config_sync::engine::router_tests::learned_memory_tests::user_learned_notes_and_their_deletions_propagate",
+        "config_sync::learned_memory::tests::user_learned_notes_and_their_deletions_propagate",
     )? {
         return Ok(());
     }
@@ -235,7 +272,7 @@ async fn user_learned_notes_and_their_deletions_propagate() -> Result<()> {
 #[tokio::test]
 async fn project_learned_notes_stay_on_their_device() -> Result<()> {
     if run_in_isolated_process(
-        "config_sync::engine::router_tests::learned_memory_tests::project_learned_notes_stay_on_their_device",
+        "config_sync::learned_memory::tests::project_learned_notes_stay_on_their_device",
     )? {
         return Ok(());
     }

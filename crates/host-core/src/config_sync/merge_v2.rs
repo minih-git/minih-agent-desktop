@@ -301,8 +301,11 @@ fn merge_application(
         merged.field_clocks = Some(field_clocks);
     }
     refresh_digest(&mut merged);
-    if !same_version(&merged, local) && local_lost != remote_lost {
+    if local_lost != remote_lost {
         // Exactly one side's value was dropped for a field both devices changed.
+        // The merged payload can equal this device's own capture, and the other
+        // side is still a version the user may want back, so the record does not
+        // depend on the merged content differing from here.
         let loser = if local_lost { local } else { remote };
         let outcome = if local_lost {
             ResolutionOutcome::RemoteWon

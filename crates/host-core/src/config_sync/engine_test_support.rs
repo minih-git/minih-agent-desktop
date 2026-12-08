@@ -8,7 +8,7 @@ use super::*;
 use crate::config_sync::transport::tests::{fixture, Fixture};
 
 /// Every pending approval the page would show, as (entity key, digest, domain).
-pub(super) fn pending_approvals(value: &Value) -> Vec<(String, String, String)> {
+pub(crate) fn pending_approvals(value: &Value) -> Vec<(String, String, String)> {
     value
         .get("pendingApprovals")
         .and_then(Value::as_array)
@@ -33,7 +33,7 @@ pub(super) fn pending_approvals(value: &Value) -> Vec<(String, String, String)> 
         .collect()
 }
 
-pub(super) fn skipped_reasons(value: &Value) -> Vec<(String, String)> {
+pub(crate) fn skipped_reasons(value: &Value) -> Vec<(String, String)> {
     value
         .get("skippedEntities")
         .and_then(Value::as_array)
@@ -54,14 +54,14 @@ pub(super) fn skipped_reasons(value: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
-pub(super) async fn configure_test_device(
+pub(crate) async fn configure_test_device(
     data_dir: &Path,
     endpoint: &str,
 ) -> Result<Arc<Mutex<AppState>>> {
     configure_test_device_mode(data_dir, endpoint, "sync", json!({})).await
 }
 
-pub(super) async fn configure_test_device_mode(
+pub(crate) async fn configure_test_device_mode(
     data_dir: &Path,
     endpoint: &str,
     mode: &str,
@@ -97,7 +97,7 @@ pub(super) async fn configure_test_device_mode(
 }
 
 /// A running router fixture, kept alive for the whole case.
-pub(super) struct RouterFixture {
+pub(crate) struct RouterFixture {
     pub(super) fixture: Fixture,
 }
 
@@ -108,7 +108,7 @@ impl RouterFixture {
         }
     }
 
-    pub(super) fn endpoint(&self) -> &str {
+    pub(crate) fn endpoint(&self) -> &str {
         &self.fixture.endpoint
     }
 }
@@ -121,7 +121,7 @@ impl Drop for RouterFixture {
 
 /// Run a test in a child process whose `HOME` and global capability root are a
 /// temporary directory, so a case cannot touch the machine's own configuration.
-pub(super) fn run_in_isolated_process(test_name: &str) -> Result<bool> {
+pub(crate) fn run_in_isolated_process(test_name: &str) -> Result<bool> {
     const ISOLATED_PROCESS: &str = "MINIH_AGENT_CONFIG_SYNC_TEST_CHILD";
     if std::env::var(ISOLATED_PROCESS).as_deref() == Ok(test_name) {
         return Ok(false);
@@ -147,7 +147,7 @@ pub(super) fn run_in_isolated_process(test_name: &str) -> Result<bool> {
 }
 
 /// The remote revision currently published by a device.
-pub(super) async fn published_manifest(device: &Arc<Mutex<AppState>>) -> Result<RevisionManifest> {
+pub(crate) async fn published_manifest(device: &Arc<Mutex<AppState>>) -> Result<RevisionManifest> {
     let (config, key) = {
         let state = device.lock().await;
         let config = load_config(&state)?.expect("configured device");
@@ -163,7 +163,7 @@ pub(super) async fn published_manifest(device: &Arc<Mutex<AppState>>) -> Result<
 }
 
 /// App settings as the application itself sees them.
-pub(super) fn app_setting(state: &AppState, key: &str) -> Option<Value> {
+pub(crate) fn app_setting(state: &AppState, key: &str) -> Option<Value> {
     state
         .db
         .get_setting("app")
@@ -172,7 +172,7 @@ pub(super) fn app_setting(state: &AppState, key: &str) -> Option<Value> {
         .and_then(|value| value.get(key).cloned())
 }
 
-pub(super) fn entity_of<'a>(
+pub(crate) fn entity_of<'a>(
     manifest: &'a RevisionManifest,
     domain: &str,
     prefix: &str,
@@ -184,7 +184,7 @@ pub(super) fn entity_of<'a>(
 }
 
 /// Approve every pending item on a device.
-pub(super) async fn approve_all(
+pub(crate) async fn approve_all(
     device: &Arc<Mutex<AppState>>,
     tx: &mpsc::UnboundedSender<String>,
 ) -> Result<()> {
