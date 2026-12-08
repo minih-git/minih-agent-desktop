@@ -261,11 +261,13 @@ async fn different_application_fields_both_apply_and_the_same_field_records_the_
     let directory_b = tempfile::tempdir()?;
     let device_a = configure_test_device(directory_a.path(), router.endpoint()).await?;
     let device_b = configure_test_device(directory_b.path(), router.endpoint()).await?;
-    device_a
-        .lock()
-        .await
-        .db
-        .set_setting("app", &json!({"theme": "dark", "language": "en"}))?;
+    for device in [&device_a, &device_b] {
+        device
+            .lock()
+            .await
+            .db
+            .set_setting("app", &json!({"theme": "dark", "language": "en"}))?;
+    }
     let (tx, _rx) = mpsc::unbounded_channel();
     sync_now(device_a.clone(), tx.clone()).await?;
     sync_now(device_b.clone(), tx.clone()).await?;
@@ -329,15 +331,20 @@ async fn different_application_fields_both_apply_and_the_same_field_records_the_
     let before_restore = app_setting(&*device_b.lock().await, "theme");
     let mut restored = json!(null);
     for candidate in &ids {
-        if let Ok(value) = restore_resolution(
+        let attempt = restore_resolution(
             device_b.clone(),
             json!({"id": candidate}),
             tx.clone(),
         )
-        .await
-        {
-            restored = value;
-            break;
+        .await;
+        match attempt {
+            Ok(value) => {
+                restored = value;
+                break;
+            }
+            Err(error) => {
+                eprintln!("restore attempt failed for {candidate}: {error}");
+            }
         }
     }
     assert!(restored.get("configured").is_some());
@@ -365,56 +372,79 @@ async fn instruction_edits_merge_by_line_and_an_overlap_keeps_one_version() -> R
         return Ok(());
     }
     let router = RouterFixture::start().await;
-    let directory_a = tempfile::tempdir()?;
-    let directory_b = tempfile::tempdir()?;
-    let device_a = configure_test_device(directory_a.path(), router.endpoint()).await?;
-    let device_b = configure_test_device(directory_b.path(), router.endpoint()).await?;
+    let directory = tempfile::tempdir()?;
+    let device = configure_test_device(directory.path(), router.endpoint()).await?;
     let base = "# Rules\n\none\ntwo\nthree\n";
     {
-        let mut state = device_a.lock().await;
+        let mut state = device.lock().await;
         write_instructions(&mut state, base)?;
     }
     let (tx, _rx) = mpsc::unbounded_channel();
-    sync_now(device_a.clone(), tx.clone()).await?;
-    sync_now(device_b.clone(), tx.clone()).await?;
+    sync_now(device.clone(), tx.clone()).await?;
     assert_eq!(std::fs::read_to_string(instruction_file()?)?, base);
+    let published = published_manifest(&device).await?;
+    let instructions = entity_of(&published, DOMAIN_INSTRUCTIONS, "instructions:global")
+        .expect("the instruction entity")
+        .clone();
 
+    // A peer changed the first line while this device changed the last one.
+    let peer_edit = |content: &str, hlc: &str| {
+        let mut entity = instructions.clone();
+        entity.payload["content"] = json!(content);
+        entity.clock = Some(EntityClock {
+            hlc: hlc.into(),
+            device: "peer".into(),
+        });
+        refresh_digest(&mut entity);
+        entity
+    };
+    publish_revision(
+        &device,
+        vec![peer_edit("# Rules\n\nONE\ntwo\nthree\n", "0000000009000-000000")],
+    )
+    .await?;
     {
-        let mut state = device_a.lock().await;
-        write_instructions(&mut state, "# Rules\n\nONE\ntwo\nthree\n")?;
-    }
-    sync_now(device_a.clone(), tx.clone()).await?;
-    {
-        let mut state = device_b.lock().await;
+        let mut state = device.lock().await;
         write_instructions(&mut state, "# Rules\n\none\ntwo\nTHREE\n")?;
     }
-    sync_now(device_b.clone(), tx.clone()).await?;
+    sync_now(device.clone(), tx.clone()).await?;
     let merged = std::fs::read_to_string(instruction_file()?)?;
     assert!(
         merged.contains("ONE") && merged.contains("THREE"),
-        "different lines merge: {merged:?}"
+        "edits on different lines merge: {merged:?}"
     );
+    assert!(!merged.contains("<<<<<<<"), "{merged:?}");
 
+    // A peer that changed the very line this device changed cannot be merged;
+    // one whole version wins and the other is restorable.
+    let published = published_manifest(&device).await?;
+    let instructions = entity_of(&published, DOMAIN_INSTRUCTIONS, "instructions:global")
+        .expect("the instruction entity")
+        .clone();
+    let mut peer_same_line = instructions.clone();
+    peer_same_line.payload["content"] =
+        json!("# Rules\n\nONE\ntwo\npeer-version\n");
+    peer_same_line.clock = Some(EntityClock {
+        hlc: "0000000019000-000000".into(),
+        device: "peer".into(),
+    });
+    refresh_digest(&mut peer_same_line);
+    publish_revision(&device, vec![peer_same_line]).await?;
     {
-        let mut state = device_a.lock().await;
-        write_instructions(&mut state, "# Rules\n\nONE\nTWO\nTHREE\n")?;
+        let mut state = device.lock().await;
+        write_instructions(&mut state, "# Rules\n\nONE\ntwo\nthree\nlocal-version\n")?;
     }
-    sync_now(device_a.clone(), tx.clone()).await?;
-    {
-        let mut state = device_b.lock().await;
-        write_instructions(&mut state, "# Rules\n\nONE\ntwo-edited\nTHREE\n")?;
-    }
-    sync_now(device_b.clone(), tx.clone()).await?;
+    sync_now(device.clone(), tx.clone()).await?;
     let overlap = std::fs::read_to_string(instruction_file()?)?;
+    assert!(!overlap.contains("<<<<<<<"), "{overlap:?}");
     assert!(
-        overlap.contains("two-edited") || overlap.contains("TWO"),
-        "an overlap keeps one whole version: {overlap:?}"
+        overlap.contains("local-version") || overlap.contains("peer-version"),
+        "one whole version is kept: {overlap:?}"
     );
-    assert!(!overlap.contains("<<<<<<<"));
-    let resolutions = list_resolutions(device_b.clone()).await?;
+    let resolutions = list_resolutions(device.clone()).await?;
     assert!(
         resolutions.as_array().is_some_and(|items| !items.is_empty()),
-        "the overlapping edit records the version that lost"
+        "the losing version stays restorable: {resolutions}"
     );
     Ok(())
 }
@@ -655,7 +685,7 @@ async fn capabilities_apply_automatically_and_only_execution_surfaces_wait() -> 
         !pending
             .iter()
             .any(|(_, _, domain)| domain == DOMAIN_SKILLS || domain == DOMAIN_SUBAGENTS),
-        "skills and subagents apply without an approval: {pending:?}"
+        "skills and subagents apply without an approval: {pending:?} {received}"
     );
     {
         let mut state = device_b.lock().await;

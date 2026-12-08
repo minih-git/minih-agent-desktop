@@ -292,7 +292,7 @@ async fn download_resources(
 /// Project- and group-scoped records are the one exception: they are
 /// authenticated like everything else, then dropped, because they belong to the
 /// device that owns the folder.
-pub(super) fn validate_remote_manifest(
+pub(crate) fn validate_remote_manifest(
     manifest: &mut RevisionManifest,
     revision_id: &str,
 ) -> Result<()> {

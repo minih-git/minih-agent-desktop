@@ -60,6 +60,33 @@ pub(crate) fn cached(st: &AppState) -> Option<ConfigSyncCapture> {
         .and_then(|slot| slot.clone())
 }
 
+/// Add the entities one apply refused to write, so the page names them.
+///
+/// The capture's own report covers what this device could not *read*; this adds
+/// what an incoming revision asked it to *write* through a symbolic link.
+pub(crate) fn note_skipped(st: &AppState, skipped: &[super::domains::SkippedEntity]) {
+    if skipped.is_empty() {
+        return;
+    }
+    if let Ok(mut slot) = st.config_sync_last_capture.lock() {
+        if let Some(capture) = slot.as_mut() {
+            for entity in skipped {
+                if !capture
+                    .snapshot
+                    .skipped_entities
+                    .iter()
+                    .any(|existing| {
+                        existing.domain == entity.domain
+                            && existing.entity_id == entity.entity_id
+                    })
+                {
+                    capture.snapshot.skipped_entities.push(entity.clone());
+                }
+            }
+        }
+    }
+}
+
 pub(crate) fn forget(st: &AppState) {
     if let Ok(mut slot) = st.config_sync_last_capture.lock() {
         *slot = None;

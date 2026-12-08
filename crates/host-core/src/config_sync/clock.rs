@@ -305,9 +305,6 @@ pub(super) fn prepare_local_input(
         if acknowledged.deleted || skipped.contains(key) || !selection.is_selected(&key.0) {
             continue;
         }
-        if observed.contains_key(key) && !observed[key].deleted && !observed.contains_key(key) {
-            continue;
-        }
         let present = snapshot
             .manifest
             .entities

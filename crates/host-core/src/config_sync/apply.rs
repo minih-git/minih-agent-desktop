@@ -256,6 +256,13 @@ pub(crate) fn apply_entity(
         return Ok(());
     }
     if entity.domain == domains::DOMAIN_SKILLS {
+        if !entity.deleted && linked_skill_root(st, entity)? {
+            // The package root on this device is a symbolic link owned by an
+            // installer. Writing the skill would follow the link into that
+            // installer's own file, so this device reports the record as skipped
+            // instead of writing through it.
+            bail!("CONFIG_SYNC_SKIPPED_SYMLINK: skill package root is a symbolic link");
+        }
         let mut input: crate::user_skills::UserSkillInput =
             serde_json::from_value(entity.payload.clone())?;
         if let Some(path) = mapped_project_path(config, &entity.payload)? {
@@ -472,7 +479,16 @@ pub(crate) fn apply_entity(
                         .ok_or_else(|| {
                             anyhow!("CONFIG_SYNC_INVALID: global instructions are missing")
                         })?;
-                    domains::write_instruction_file(&path, content)?;
+                    domains::write_instruction_file(&path, content)
+                        .map_err(|error| {
+                            if error.to_string().contains("symbolic link") {
+                                anyhow!(
+                                    "CONFIG_SYNC_SKIPPED_SYMLINK: instruction file is a symbolic link"
+                                )
+                            } else {
+                                error
+                            }
+                        })?;
                 }
                 return Ok(());
             }
@@ -594,6 +610,49 @@ pub(crate) struct ApplyOutcome {
     /// Entities left as they were, with the reason the user or a dependency
     /// left them alone.
     pub held: Vec<PendingApproval>,
+    /// Entities this device refuses to write because the local target is not
+    /// its own file (a linked skill package or instruction file).
+    pub skipped: Vec<domains::SkippedEntity>,
+}
+
+/// Whether a refusal is "this is not my file to write".
+fn is_link_skip(error: &anyhow::Error) -> bool {
+    error
+        .to_string()
+        .starts_with("CONFIG_SYNC_SKIPPED_SYMLINK")
+}
+
+/// Whether the local skill package root this entity names is a symbolic link.
+///
+/// The check reads the record the entity would write to, by the id the payload
+/// carries, so it covers both `update` and `create` on a device that already has
+/// a linked folder for the same skill.
+fn linked_skill_root(st: &mut AppState, entity: &PortableEntity) -> Result<bool> {
+    let Some(id) = entity.payload.get("id").and_then(Value::as_str) else {
+        return Ok(false);
+    };
+    let level = entity
+        .payload
+        .get("level")
+        .and_then(Value::as_str)
+        .and_then(|value| CapabilityLevel::parse(Some(value)).ok())
+        .unwrap_or(CapabilityLevel::Global);
+    let project_path = entity.payload.get("projectPath").and_then(Value::as_str);
+    let Some(record) = st
+        .user_skills
+        .list(level, project_path)?
+        .into_iter()
+        .find(|record| record.id == id)
+    else {
+        return Ok(false);
+    };
+    let path = Path::new(&record.path);
+    let Some(root) = path.parent() else {
+        return Ok(false);
+    };
+    Ok(fs::symlink_metadata(root)
+        .map(|metadata| metadata.file_type().is_symlink())
+        .unwrap_or(false))
 }
 
 /// Whether this device still looks the way the merge assumed.
@@ -655,6 +714,7 @@ pub(crate) fn apply_merged_locked(
     });
     let mut applied = BTreeSet::new();
     let mut held: Vec<PendingApproval> = approvals;
+    let mut skipped: Vec<domains::SkippedEntity> = Vec::new();
     for entity in ordered {
         let item = entity_key(entity);
         if domains::adapter_for(&entity.domain).is_none() {
@@ -684,6 +744,14 @@ pub(crate) fn apply_merged_locked(
             Ok(()) => {
                 applied.insert(item);
             }
+            Err(error) if is_link_skip(&error) => {
+                skipped.push(domains::SkippedEntity::new(
+                    &entity.domain,
+                    entity.label.clone(),
+                    "symlinkRoot",
+                )
+                .with_entity_id(entity.entity_id.clone()));
+            }
             Err(error) => match deferred_reason(&error) {
                 Some(reason) => {
                     let mut kept = BTreeMap::new();
@@ -710,7 +778,11 @@ pub(crate) fn apply_merged_locked(
     );
     baseline::store(st, key, &shared, &observed, devices)?;
     remember_clock(config, clock);
-    Ok(ApplyOutcome { applied, held })
+    Ok(ApplyOutcome {
+        applied,
+        held,
+        skipped,
+    })
 }
 
 /// Record one completed run against the configuration.

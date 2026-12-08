@@ -355,6 +355,10 @@ async fn resolve_approval(
             match apply_entity(&mut st, &mut config, &item.resources, &accepted_entity) {
                 Ok(()) => {
                     remember_clock(&mut config, &clock);
+                    // Acknowledge the entity that was just accepted. Without
+                    // this the baseline never learns the new value, and the
+                    // next run reads it as an unannounced change and asks again.
+                    acknowledge_accepted(&st, &key, &accepted_entity)?;
                 }
                 Err(error) => {
                     // A dependency that is still missing is not an answer this
@@ -461,6 +465,21 @@ pub(crate) async fn map_project(state: Arc<Mutex<AppState>>, params: Value) -> R
     }
     save_config(&st, &config)?;
     public_state(&mut st)
+}
+
+/// Record one accepted entity in the baseline, as the apply path would.
+fn acknowledge_accepted(st: &AppState, key: &VaultKey, entity: &PortableEntity) -> Result<()> {
+    let Some(baseline) = load_base(st, key)? else {
+        return Ok(());
+    };
+    let applied = BTreeSet::from([entity_key(entity)]);
+    let merged = RevisionManifest {
+        entities: vec![entity.clone()],
+        ..baseline.shared.clone()
+    };
+    let shared = super::baseline::acknowledged(Some(&baseline.shared), &merged, &applied);
+    let observed = super::baseline::acknowledged(Some(&baseline.observed), &merged, &applied);
+    super::baseline::store(st, key, &shared, &observed, &baseline.devices)
 }
 
 /// Record what this device does with a skill folder that is larger than one

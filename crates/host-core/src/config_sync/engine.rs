@@ -18,7 +18,7 @@ use baseline::Baseline;
 use super::clock::{self, HlcClock};
 use super::domains::{
     self, CategorySelection, LocalSnapshot, PortableEntity, RevisionManifest, SkippedEntity,
-    DOMAIN_MCP, DOMAIN_PROVIDERS,
+    DOMAIN_MCP, DOMAIN_PLUGINS, DOMAIN_PROVIDERS,
 };
 use super::merge_v2;
 #[path = "migrate_v2.rs"]
@@ -71,7 +71,7 @@ mod progress;
 pub(super) mod remote;
 #[cfg(test)]
 #[path = "engine_test_support.rs"]
-mod engine_test_support;
+pub(crate) mod engine_test_support;
 #[cfg(test)]
 #[path = "engine_v2_tests.rs"]
 mod v2_tests;

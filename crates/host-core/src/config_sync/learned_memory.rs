@@ -684,3 +684,7 @@ impl Database {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "learned_memory_tests.rs"]
+mod tests;
