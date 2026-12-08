@@ -75,7 +75,7 @@ export function configSyncConfigureInput(
   defaultDevice: string,
   vaultExists?: boolean,
 ): ConfigSyncConfigureInput {
-  return {
+  const input: ConfigSyncConfigureInput = {
     deviceLabel: form.deviceLabel.trim() || defaultDevice,
     backupPassword: form.backupPassword,
     mode: form.mode,
@@ -83,8 +83,11 @@ export function configSyncConfigureInput(
     categories: selectionFromDraft(categories),
     includeSecrets: categories.credentials,
     includeMemory: categories.memory,
-    joinStrategy: joinStrategyForRequest(vaultExists, form.joinStrategy),
   };
+  // Absent, not `undefined`: the field says the question was never asked, and a
+  // payload that carries the key with no value would read as one on the wire.
+  const joinStrategy = joinStrategyForRequest(vaultExists, form.joinStrategy);
+  return joinStrategy ? { ...input, joinStrategy } : input;
 }
 
 export function clearConfigSyncFormSecrets(form: ConfigSyncForm): ConfigSyncForm {

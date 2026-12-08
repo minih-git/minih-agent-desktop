@@ -11,10 +11,13 @@ const input = (form) => configSyncConfigureInput(form, selection, "This device")
 test("the form carries account preferences only; S3 connection fields are gone", () => {
   const form = initialConfigSyncForm();
   assert.deepEqual(Object.keys(form).sort(),
-    ["automaticSync", "backupPassword", "currentBackupPassword", "deviceLabel", "mode", "newBackupPassword"]);
+    ["automaticSync", "backupPassword", "currentBackupPassword", "deviceLabel", "joinStrategy", "mode", "newBackupPassword"]);
+  // The first-join question is transient form memory: it never reaches the
+  // stored draft, and it is left out of the request until a probe asks for it.
   assert.deepEqual(form, {
     mode: "sync", automaticSync: true, deviceLabel: "",
     backupPassword: "", currentBackupPassword: "", newBackupPassword: "",
+    joinStrategy: "merge",
   });
   assert.equal("configSyncTestInput" in formModule, false);
 });
