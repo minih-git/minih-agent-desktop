@@ -28,6 +28,7 @@ import { ConfigSyncError } from "./ConfigSyncError";
 import { ConfigSyncApprovals } from "./ConfigSyncApprovals";
 import { ConfigSyncSetupCard } from "./ConfigSyncSetupCard";
 import { ConfigSyncStatusCard } from "./ConfigSyncStatusCard";
+import { ConfigSyncProgressPanel } from "./ConfigSyncProgressPanel";
 import { ConfigSyncHistory } from "./ConfigSyncHistory";
 import { ConfigSyncResolutions } from "./ConfigSyncResolutions";
 import { ConfigSyncDevices } from "./ConfigSyncDevices";
@@ -458,44 +459,7 @@ export function ConfigSyncPage() {
       ) : null}
 
       {/* Progress is independent of setup, including the first configuration. */}
-      {syncProgress ? (
-        <div className="settings-config-sync-progress">
-          <div className="settings-config-sync-progress-head">
-            <span className="settings-config-sync-progress-title">
-              {t("settings.configSync.progressTitle")}
-            </span>
-            <span className="settings-config-sync-progress-phase" role="status">
-              {t(syncProgress.phaseKey)}
-            </span>
-          </div>
-          {syncProgress.determinate ? (
-            <div
-              className="settings-config-sync-progress-bar"
-              role="progressbar"
-              aria-label={t("settings.configSync.progressTitle")}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={syncProgress.percent}
-              aria-valuetext={syncProgress.fraction ?? undefined}
-            >
-              <span
-                className="settings-config-sync-progress-bar-fill"
-                style={{ width: `${syncProgress.percent}%` }}
-              />
-            </div>
-          ) : null}
-          {syncProgress.determinate ? (
-            <div className="settings-config-sync-progress-figures">
-              {syncProgress.objects ? (
-                <span>{t("settings.configSync.progress.objects", syncProgress.objects)}</span>
-              ) : null}
-              {syncProgress.bytes ? (
-                <span>{t("settings.configSync.progress.bytes", syncProgress.bytes)}</span>
-              ) : null}
-            </div>
-          ) : null}
-        </div>
-      ) : null}
+      {syncProgress ? <ConfigSyncProgressPanel view={syncProgress} /> : null}
 
       <ConfigSyncSetupCard
         state={state}
