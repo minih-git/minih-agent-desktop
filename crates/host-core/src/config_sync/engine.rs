@@ -63,6 +63,9 @@ mod behavior_tests;
 #[path = "coordinator.rs"]
 pub(super) mod coordinator;
 #[cfg(test)]
+#[path = "engine_credential_key_tests.rs"]
+mod credential_key_tests;
+#[cfg(test)]
 #[path = "engine_test_support.rs"]
 pub(crate) mod engine_test_support;
 #[path = "handlers.rs"]
@@ -73,6 +76,9 @@ mod history;
 mod progress;
 #[path = "engine_remote.rs"]
 pub(super) mod remote;
+#[cfg(test)]
+#[path = "engine_state_tests.rs"]
+mod state_tests;
 #[cfg(test)]
 #[path = "engine_v2_tests.rs"]
 mod v2_tests;
