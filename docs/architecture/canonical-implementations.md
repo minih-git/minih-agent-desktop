@@ -95,6 +95,25 @@ Allowed with a reason:
 - `apps/desktop/resources/plugins/pi.file-manager/main.js` — A bundled plugin's own main.js normalises a panel-relative path inside the plugin sandbox; it cannot import the shared module.
 - `packages/agent-runtime/src/prompt-templates.ts` — Normalises a template NAME inside a plugin package (never a project path); it only shares the two string operations.
 
+## relative-moment: Phrasing how long ago or how far ahead a moment is
+
+- Canonical module: `apps/desktop/src/lib/relative-moment.ts`
+- Exports: `formatRelativeMoment`, `RelativeMomentOptions`
+- Rule: One phrasing per moment. The window a surface calls "now", the finest unit it counts, whether it describes the future at all, and whether a date past a week carries its clock are options its callers set; the rounding, the unit steps and the week boundary are not. The moment to compare against is always injected, so a test never races the clock.
+
+Forbidden outside the canonical module:
+
+- `function (formatRelativeTime|formatRelativeMoment|formatUpdated|relativeTimeAgo|relativeTimeText)\s*\(` — Declares a second relative-time formatter; call formatRelativeMoment from lib/relative-moment.ts.
+- `new Intl\.RelativeTimeFormat` — Builds a relative-time phrase by hand; formatRelativeMoment already words every count.
+
+Allowed with a reason:
+
+- `apps/desktop/src/lib/relative-moment.ts` — The canonical formatter itself.
+- `apps/desktop/test/relative-moment.test.mjs` — The behaviour table the formatter is defined by.
+- `apps/desktop/src/lib/project-archive.ts` — formatUpdated delegates: it passes pastOnly and the row's never-label and carries no phrasing of its own.
+- `apps/desktop/src/features/scheduled/scheduled-format.ts` — formatRelativeMoment delegates: it passes the schedule's countdown options and carries no phrasing of its own.
+- `apps/remote-web/src/lib/session-format.ts` — Separate app, separate contract: compact "5m"/"2h" tokens with no locale and no future direction, so joining the renderer's wording would change its visible output for no shared gain.
+
 ## rpc-error-code: Reading the application error code of a failed call
 
 - Canonical module: `packages/shared/src/rpc-error.ts`

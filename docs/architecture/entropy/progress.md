@@ -915,3 +915,68 @@ passed / 0 failed. `apps/remote-web` and `packages/plugin-devkit` typecheck and
 pass. `packages/shared` builds and its 9 new cases pass. `biome lint` 431 files
 clean; `check-canonical-implementations` 7 concepts, no violations and its test 6
 passed; `check-architecture` passes.
+
+## Batch 9 — one relative moment, one wording (2026-12-08)
+
+**Concept before → after.** "Say how long ago or how far ahead a moment is" had
+three implementations in the desktop renderer, and each had a different answer to
+three questions:
+
+| Surface | Under 45 s | Finest unit | Future |
+| --- | --- | --- | --- |
+| `components/NotificationRow.tsx` | translated "just now" | minute | described |
+| `features/scheduled/scheduled-format.ts` | a second count | second | described |
+| `lib/project-archive.ts` | "this minute" | minute | clamped to zero |
+
+After: `apps/desktop/src/lib/relative-moment.ts` exports `formatRelativeMoment`,
+and all three call it. The clock is a parameter, so every case is testable
+without waiting.
+
+**Options, and only the ones a caller needs.** Four, each with a caller:
+
+- `justNow` — the row says the user's own word under 45 s. A caller that passes
+  no phrase gets no window, which is what a countdown needs.
+- `smallestUnit: "second"` — a schedule's next run counts seconds, because the
+  countdown is the point; everything else floors at minutes.
+- `pastOnly` — a project or session row only ever describes what happened, so a
+  moment ahead of the clock reads as the current instant instead of a countdown.
+- `absolute: "date-and-time"` — past a week a row prints `Jan 10` and a schedule
+  prints `Jan 10, 2026, 12:00 PM`, because a next run without its hour answers
+  nothing.
+
+**Two bugs found while diffing the copies.**
+
+- B8: the row and the schedule rounded the *signed* gap, so a past 90 minutes read
+  "1 hour ago" while "in 2 hours" described the same distance. The archive got it
+  right. JavaScript rounds a half-step toward positive infinity, so every past
+  half-step was one smaller than its future mirror. The canonical rule rounds the
+  size of the gap, and `relative-moment-legacy.test.mjs` records the case.
+- B9: the row's own minute branch could reach "60 minutes ago" before the hour
+  branch took over. A count that rounds up to a whole next unit now steps up.
+
+**Wording changes, all of them consequences of one rule.** The row keeps its
+translated "just now" and gains the step-up at half-steps; the archive keeps "this
+minute" and its never-label; the schedule is unchanged. The one visible change
+that is not a wording option is the half-step rounding above.
+
+**`apps/remote-web` keeps its own formatter, with a recorded reason.** It returns
+compact `5m`/`2h`/`4d` tokens with no locale and no future direction, and its
+`justNow`/`yesterday` words are translated by the caller. Joining the renderer's
+locale-driven wording would change its visible output for no shared gain.
+
+**Guard.** Two patterns: a second `formatRelativeTime`/`formatRelativeMoment`/
+`formatUpdated`/`relativeTimeAgo`/`relativeTimeText` declaration, and any
+`new Intl.RelativeTimeFormat` outside the canonical module. Proved on a real
+violation in this worktree: appending a probe to `lib/tool-presentation.ts`
+reported 2 violations at lines 841–842 and exited 1; restoring the file returned
+`8 concepts, no violations` and exit 0.
+
+**Legend for the two delegating wrappers.** `formatUpdated` and
+`scheduled-format`'s `formatRelativeMoment` keep their names because their own
+callers and two test files reference them; both are argument adapters with no
+phrasing of their own, and the allow entries say so.
+
+**Checks run.** `apps/desktop` typechecks clean; `relative-moment.test.mjs` 8 cases
+pass, `relative-moment-legacy.test.mjs` 9 pass, and the touched surfaces'
+suites (`project-archive`, `scheduled-workspace`, `composer-session-target-flow`,
+`settings-project-archive`) pass.

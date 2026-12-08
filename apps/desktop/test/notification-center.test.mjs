@@ -61,8 +61,10 @@ test("notification popover preserves keyboard and focus behavior", () => {
 });
 
 test("notification content is localized and timestamps are relative", () => {
-  assert.match(rowSource, /Intl\.RelativeTimeFormat/);
-  assert.match(rowSource, /Intl\.DateTimeFormat/);
+  // The row reads its moment through the renderer's one relative-time
+  // formatter (lib/relative-moment.ts) instead of building a phrase by hand.
+  assert.match(rowSource, /formatRelativeMoment\(notification\.createdAt/);
+  assert.match(rowSource, /justNow: t\("notifications\.justNow"\)/);
   assert.match(englishCatalog, /notifications:\s*\{/);
   assert.match(englishCatalog, /failedBodyWithCode:/);
   assert.match(chineseCatalog, /notifications:\s*\{/);

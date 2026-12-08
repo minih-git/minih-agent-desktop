@@ -470,6 +470,40 @@ same function.
   broad forces allow entries that will look arbitrary later; the fixture test
   and the allow reasons are what keep that honest.
 
+## Batch 9 — relative time (2026-12-08)
+
+**One rule, four options.** `apps/desktop/src/lib/relative-moment.ts` is the only
+relative-time formatter in the renderer. The options are the four things the three
+copies actually disagreed about: the word for a gap under 45 s, the finest unit a
+count uses, whether the future is describable at all, and whether a date past a
+week carries its clock. The rounding, the unit steps and the week boundary are the
+same for every caller.
+
+**Impact: one visible change, and it is a fix.** The row and the schedule rounded
+the signed gap, so a past 90 minutes read "1 hour ago" while "in 2 hours"
+described the same distance; JavaScript rounds a half-step toward positive
+infinity, so every past half-step was one smaller than its mirror. The canonical
+rule rounds the size of the gap, so the pair now agrees. The row also stops being
+able to say "60 minutes ago". Nothing else about a reading changed:
+`relative-moment-legacy.test.mjs` replays all three deleted implementations over a
+sampled range in three locales and asserts equality everywhere else.
+
+**The wording each surface keeps is the option it passes.** The row keeps its
+translated "just now", the archive keeps "this minute" and its never-label, and the
+schedule keeps seconds and its date-with-clock. Those are the caller's choices, not
+modes invented in the module.
+
+**`apps/remote-web` is recorded, not merged.** Its `formatRelativeTime` returns
+compact `5m`/`2h`/`4d` tokens, has no locale, has no future direction, and leaves
+its two words to the caller's translation. It is a different contract in a
+different app, so the allow entry records that reason instead of forcing a shared
+wording that would change what its users see.
+
+**Two delegating wrappers stay, and say so.** `formatUpdated` and
+`scheduled-format`'s `formatRelativeMoment` keep their names for their callers;
+each is argument adaptation with no phrasing of its own, and the allow entries
+name them as such rather than leaving a bare allow list.
+
 ## Decisions recorded for later batches (2026-12-08)
 
 Recorded so a later batch does not have to re-ask.

@@ -347,6 +347,48 @@
           "reason": "The published CLI declares only @minih-agent/plugin-sdk and cannot resolve @minih-agent/shared at runtime; its copy stays until the package can depend on shared."
         }
       ]
+    },
+    {
+      "id": "relative-moment",
+      "concept": "Phrasing how long ago or how far ahead a moment is",
+      "canonical": "apps/desktop/src/lib/relative-moment.ts",
+      "exports": [
+        "formatRelativeMoment",
+        "RelativeMomentOptions"
+      ],
+      "rule": "One phrasing per moment. The window a surface calls \"now\", the finest unit it counts, whether it describes the future at all, and whether a date past a week carries its clock are options its callers set; the rounding, the unit steps and the week boundary are not. The moment to compare against is always injected, so a test never races the clock.",
+      "patterns": [
+        {
+          "regex": "function (formatRelativeTime|formatRelativeMoment|formatUpdated|relativeTimeAgo|relativeTimeText)\\s*\\(",
+          "message": "Declares a second relative-time formatter; call formatRelativeMoment from lib/relative-moment.ts."
+        },
+        {
+          "regex": "new Intl\\.RelativeTimeFormat",
+          "message": "Builds a relative-time phrase by hand; formatRelativeMoment already words every count."
+        }
+      ],
+      "allow": [
+        {
+          "glob": "apps/desktop/src/lib/relative-moment.ts",
+          "reason": "The canonical formatter itself."
+        },
+        {
+          "glob": "apps/desktop/test/relative-moment.test.mjs",
+          "reason": "The behaviour table the formatter is defined by."
+        },
+        {
+          "glob": "apps/desktop/src/lib/project-archive.ts",
+          "reason": "formatUpdated delegates: it passes pastOnly and the row's never-label and carries no phrasing of its own."
+        },
+        {
+          "glob": "apps/desktop/src/features/scheduled/scheduled-format.ts",
+          "reason": "formatRelativeMoment delegates: it passes the schedule's countdown options and carries no phrasing of its own."
+        },
+        {
+          "glob": "apps/remote-web/src/lib/session-format.ts",
+          "reason": "Separate app, separate contract: compact \"5m\"/\"2h\" tokens with no locale and no future direction, so joining the renderer's wording would change its visible output for no shared gain."
+        }
+      ]
     }
   ]
 }
