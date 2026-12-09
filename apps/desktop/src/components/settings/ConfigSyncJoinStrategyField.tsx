@@ -3,10 +3,15 @@ import type { ConfigSyncJoinStrategy } from "@minih-agent/shared";
 import { SettingsRow } from "../../features/settings/primitives";
 import { SettingsMenuSelect } from "./SettingsMenuSelect";
 
-/** The three answers a first join can give, in the order the menu lists them. */
+/**
+ * The two answers a first join can give, in the order the menu lists them.
+ *
+ * `preferRemote` is not offered: the host still accepts it as a compatibility
+ * alias for `merge`, but a second button that promised the same outcome only
+ * asked the user to choose between two names for one decision.
+ */
 const STRATEGIES: Array<{ id: ConfigSyncJoinStrategy; labelKey: string }> = [
   { id: "merge", labelKey: "settings.configSync.joinStrategyMerge" },
-  { id: "preferRemote", labelKey: "settings.configSync.joinStrategyPreferRemote" },
   { id: "preferLocal", labelKey: "settings.configSync.joinStrategyPreferLocal" },
 ];
 

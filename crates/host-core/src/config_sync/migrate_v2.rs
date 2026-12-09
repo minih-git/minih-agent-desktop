@@ -184,8 +184,9 @@ pub(crate) fn fold_v1_revision(
 /// device both hold would look like two independent edits and be ordered by
 /// wall clock — the coin flip the join strategy exists to avoid:
 ///
-/// * `merge` and `preferRemote` keep the vault's version and record this
-///   device's difference in the resolution log, so it can be restored.
+/// * `merge` (and its compatibility alias `preferRemote`) keeps the vault's
+///   version and records this device's difference in the resolution log, so it
+///   can be restored.
 /// * `preferLocal` stamps this device's entities now, so they win; a vault-only
 ///   entity still arrives.
 ///

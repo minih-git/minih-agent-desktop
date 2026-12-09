@@ -452,6 +452,8 @@ async fn a_new_device_joins_without_a_conflict_under_each_strategy() -> Result<(
     )? {
         return Ok(());
     }
+    // `preferRemote` is a compatibility alias: the host still accepts it from an
+    // older draft or renderer, and it must land on `merge` exactly.
     for (strategy, expected_theme) in [
         ("merge", "dark"),
         ("preferRemote", "dark"),

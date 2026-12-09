@@ -97,7 +97,7 @@ test("Turkish cloud sync recovery copy stays localized", () => {
     "settings.configSync.passwordTooShort",
     "settings.configSync.previewPending",
     "settings.configSync.retryLoad",
-    "settings.configSync.joinStrategyPreferRemote",
+    "settings.configSync.joinStrategyMerge",
     "settings.configSync.restoreResolution",
     "settings.configSync.skippedEntitySymlinkRoot",
     "settings.configSync.status.versionSkew",
