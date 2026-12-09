@@ -1,6 +1,8 @@
 # ADR: Single-owner last-writer-wins configuration sync (v2)
 
-Status: accepted and implemented.
+- Status: Accepted and implemented
+- Date: 2026-12-08
+- Supersedes: the conflict-candidate model in [Router-account hosted configuration backup](router-account-configuration-backup.md)
 
 ## Context
 

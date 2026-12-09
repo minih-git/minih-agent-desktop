@@ -427,3 +427,4 @@ Each ADR includes:
 | plugin-webhook-listener-boundary | [Webhook listener boundary and isolated token presentation](plugin-webhook-listener-boundary.md) | Accepted for implementation |
 | persisted-session-origin | [A session records how it was created](persisted-session-origin.md) | Accepted for implementation (2026-11-23; schema v44; supersedes the derived-only ownership that hid automation transcripts, issue #1291) |
 | session-create-model-and-role | [The AI picks the model and a role for a session it creates](session-create-model-and-role.md) | Accepted for implementation (2026-11-23; schema v45; supersedes session-create-tool decision 2 and its `availableForSubagents` rejection) |
+| config-sync-v2-single-owner-lww | [Single-owner last-writer-wins configuration sync](config-sync-v2-single-owner-lww.md) | Accepted and implemented (2026-12-08; supersedes the conflict-candidate model in router-account-configuration-backup) |

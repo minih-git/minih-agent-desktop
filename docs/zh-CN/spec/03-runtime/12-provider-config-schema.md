@@ -865,3 +865,41 @@ Anthropic Messages 行仍使用 Anthropic 自己的形状。模型 ID 不参与�
 服务实际返回的原值。
 
 无效或带凭据的地址仍然不给建议，取消仍然不写入草稿。
+
+### 客户端备份契约（Router）
+
+配置同步把加密对象存放在 Minih Router 的按账户 client-backup 命名空间中。
+桌面客户端只使用四个端点；网关的其余部分不属于该契约。
+
+| 端点 | 请求 | 响应 |
+|---|---|---|
+| `POST <root>/api/client-backup/probe` | 无 body | `{ conditionalWrites: boolean, namespaceId?: string, usedBytes?: number, quotaBytes?: number }` |
+| `GET <root>/api/client-backup/list?prefix=<p>&cursor=<c>&limit=<n>` | `limit` 限制在 1–1000 | `{ items: [{ name, size, updatedAtMs }], nextCursor? }` |
+| `GET <root>/api/client-backup/objects/<path>` | — | 对象字节，带强 `ETag` |
+| `PUT <root>/api/client-backup/objects/<path>` | 对象字节；可选 `If-Match` / `If-None-Match` | 已存对象；前置条件失败时 `412` |
+| `DELETE <root>/api/client-backup/objects/<path>` | 可选 `If-Match` | 删除成功 `200`，对象不存在 `404`，前置条件失败 `412` |
+
+`<root>` 是账户网关基址去掉结尾的 `/v1`；每个请求都以 `Authorization: Bearer`
+携带 AccessKey。信封使用网关的 `{ code, data, message }` 形状：`code !== 0`
+即失败，客户端从不展示服务端文本。
+
+`namespaceId` 是网关由 AccessKey 派生出的不透明字符串，且能在密钥轮换后保持不变
+（AccessKey 行原地更新，因此命名空间不移动）。桌面端保存它，并把它当作目的地的
+身份：令牌指纹变化而 `namespaceId` 不变即视为轮换，而不是换了账户。客户端从不
+发送它，管理员范围的密钥也不会得到它。
+
+`usedBytes` 与 `quotaBytes` 描述账户的备份占用。页面在有值时显示，无值时不显示
+任何数字。
+
+降级是契约的一部分，而不是错误路径：
+
+- 只返回 `conditionalWrites` 的 Router 保持此前行为：身份取令牌指纹，页面不显示占用。
+- `GET /api/client-backup/list` 返回 `404` 或 `405` 时，列表不可用。此时垃圾回收
+  变成空操作（绝不按对象逐个重试），其余行为不变。
+- `DELETE` 返回 `404` 表示对象已不存在；返回 `405` 时回收跳过该对象，而不是让整轮失败。
+- 条件写入是必需的。探测未能证明 `conditionalWrites` 时，宁可拒绝启用同步，也不
+  退回后写者胜的上传。
+
+对象都位于 vault 自己的前缀下（`vault/<state-id>/…` 与 `backup-head`），因此列表
+或删除绝不会越过别人的命名空间。没有任何保留修订引用、且早于七天的暂存上传，是
+回收的唯一候选。
