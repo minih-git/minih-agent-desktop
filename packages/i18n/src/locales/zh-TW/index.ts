@@ -1387,6 +1387,7 @@ sklm: {
         invalid: "請檢查已連接的 Minih Router 帳戶和必填憑據。",
         password: "請使用此保管庫的備份密碼，而不是 Minih Router 存取金鑰。",
         limit: "備份超過支援的大小。請減少同步類別後再試。",
+        skippedSymlink: "這一項在本機是指向其他位置的資料夾或檔案，同步不會改寫它。",
         unknown: "同步沒有完成。請檢查連線後再試；如果反覆失敗，展開技術詳情排查。",
       },
       accountTitle: "Minih Router 帳戶",

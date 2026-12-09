@@ -37,6 +37,17 @@ test("a newer vault format asks for an upgrade, not a retry", () => {
   );
 });
 
+test("a linked local target is not a retry", () => {
+  // The write is refused because the folder belongs to an installer, not
+  // because the connection failed, so the page must not invite a retry.
+  assert.equal(
+    configSyncErrorKind(
+      "CONFIG_SYNC_SKIPPED_SYMLINK: skill package root is a symbolic link",
+    ),
+    "skippedSymlink",
+  );
+});
+
 test("a code from another subsystem reads as a skipped record", () => {
   // A capture can fail one record through a neighbour's validation rule; that is
   // a partial sync, not a broken connection, so it must not land on "unknown".

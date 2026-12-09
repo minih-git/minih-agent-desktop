@@ -26,6 +26,12 @@ const ERROR_KINDS = {
   PASSWORD: "password",
   CRYPTO: "password",
   LIMIT_EXCEEDED: "limit",
+  /**
+   * The local target is a link owned by something else, so this device leaves
+   * it alone instead of writing through it. Not a retry: the same write fails
+   * the same way until the link is a real folder or file.
+   */
+  SKIPPED_SYMLINK: "skippedSymlink",
 } as const;
 
 /**

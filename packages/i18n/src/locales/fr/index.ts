@@ -1391,6 +1391,7 @@ sklm: {
         invalid: "Vérifiez le compte Minih Router connecté et les identifiants requis.",
         password: "Utilisez le mot de passe du coffre, pas la clé d’accès Minih Router.",
         limit: "The backup is larger than the supported size. Sync fewer categories and retry.",
+        skippedSymlink: "Cet élément est un dossier ou un fichier qui pointe ailleurs sur cet appareil ; la synchronisation ne le réécrit pas.",
         unknown: "Sync did not finish. Check the connection and retry. Open the technical details if it keeps failing.",
       },
       accountTitle: "Compte Minih Router",

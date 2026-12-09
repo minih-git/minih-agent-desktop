@@ -1394,6 +1394,7 @@ sklm: {
         invalid: "연결된 Minih Router 계정과 필수 자격 증명을 확인하세요.",
         password: "Minih Router 액세스 키가 아닌 이 볼트의 백업 비밀번호를 사용하세요.",
         limit: "The backup is larger than the supported size. Sync fewer categories and retry.",
+        skippedSymlink: "이 항목은 이 기기의 다른 위치를 가리키는 폴더나 파일이라 동기화가 다시 쓰지 않습니다.",
         unknown: "Sync did not finish. Check the connection and retry. Open the technical details if it keeps failing.",
       },
       accountTitle: "Minih Router 계정",

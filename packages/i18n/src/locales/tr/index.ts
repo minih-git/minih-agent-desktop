@@ -1394,6 +1394,7 @@ sklm: {
         invalid: "Bağlı Minih Router hesabını ve gerekli kimlik bilgilerini kontrol edin.",
         password: "Minih Router erişim anahtarı yerine bu kasanın yedekleme parolasını kullanın.",
         limit: "Yedek, desteklenen boyuttan büyük. Daha az kategoriyi senkronize edip yeniden deneyin.",
+        skippedSymlink: "Bu öğe, bu cihazda başka bir konuma bağlanan bir klasör veya dosya; eşitleme onu yeniden yazmaz.",
         unknown: "Senkronizasyon tamamlanmadı. Bağlantıyı kontrol edip yeniden deneyin. Sorun sürerse teknik ayrıntıları açın.",
       },
       accountTitle: "Minih Router hesabı",

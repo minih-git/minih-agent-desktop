@@ -1790,6 +1790,7 @@ export const ptBR = {
         invalid: "Verifique a conta conectada do Minih Router e as credenciais necessárias.",
         password: "Use a senha deste cofre, não a chave de acesso do Minih Router.",
         limit: "O backup é maior do que o tamanho suportado. Sincronize menos categorias e tente novamente.",
+        skippedSymlink: "Este item é uma pasta ou arquivo que aponta para outro local deste dispositivo, então a sincronização não o reescreve.",
         unknown: "A sincronização não foi concluída. Verifique a conexão e tente novamente. Abra os detalhes técnicos se o problema persistir.",
       },
       accountTitle: "Conta do Minih Router",

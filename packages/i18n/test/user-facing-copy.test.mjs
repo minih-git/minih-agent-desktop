@@ -115,6 +115,7 @@ test("Turkish cloud sync recovery copy stays localized", () => {
     "settings.configSync.errors.invalid",
     "settings.configSync.errors.password",
     "settings.configSync.errors.limit",
+    "settings.configSync.errors.skippedSymlink",
     "settings.configSync.errors.unknown",
   ];
 

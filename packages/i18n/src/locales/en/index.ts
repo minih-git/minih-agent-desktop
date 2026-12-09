@@ -1846,6 +1846,7 @@ sklm: {
         invalid: "Check the connected Minih Router account and the required credentials.",
         password: "Use the backup password for this vault, not the Minih Router access key.",
         limit: "The backup is larger than the supported size. Sync fewer categories and retry.",
+        skippedSymlink: "This item is a folder or file that links elsewhere on this device, so sync does not rewrite it.",
         unknown: "Sync did not finish. Check the connection and retry. Open the technical details if it keeps failing.",
       },
       accountTitle: "Minih Router account",

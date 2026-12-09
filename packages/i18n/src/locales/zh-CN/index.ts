@@ -1409,6 +1409,7 @@ sklm: {
         invalid: "请检查已连接的 Minih Router 账户和必填凭据。",
         password: "请使用此保管库的备份密码，而不是 Minih Router 访问密钥。",
         limit: "备份超过支持的大小。请减少同步类别后再试。",
+        skippedSymlink: "这一项在本机是指向其他位置的文件夹或文件，同步不会改写它。",
         unknown: "同步没有完成。请检查连接后再试；如果反复失败，展开技术详情排查。",
       },
       accountTitle: "Minih Router 账户",

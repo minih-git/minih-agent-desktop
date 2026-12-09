@@ -1391,6 +1391,7 @@ sklm: {
         invalid: "Revisa la cuenta conectada de Minih Router y las credenciales necesarias.",
         password: "Usa la contraseña de la bóveda, no la clave de acceso de Minih Router.",
         limit: "The backup is larger than the supported size. Sync fewer categories and retry.",
+        skippedSymlink: "Este elemento es una carpeta o un archivo que enlaza a otra ubicación de este equipo, así que la sincronización no lo reescribe.",
         unknown: "Sync did not finish. Check the connection and retry. Open the technical details if it keeps failing.",
       },
       accountTitle: "Cuenta de Minih Router",
