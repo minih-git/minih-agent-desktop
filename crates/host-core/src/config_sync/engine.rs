@@ -119,8 +119,10 @@ pub(crate) const VERSION_SKEW_CODE: &str = "VERSION_SKEW";
 ///
 /// * `merge` keeps the vault's version and records this device's differences in
 ///   the resolution log, so they can be restored.
-/// * `preferRemote` is the same operation with a different label; the interface
-///   names it "use the vault" and both exist so the wording can differ.
+/// * `preferRemote` is a compatibility alias for `merge`, kept so an older
+///   draft or an older renderer cannot fail to configure. The interface no
+///   longer offers it: two names for one outcome made the user choose between
+///   two labels for a single decision.
 /// * `preferLocal` keeps this device's version, and a vault-only item still
 ///   arrives.
 ///

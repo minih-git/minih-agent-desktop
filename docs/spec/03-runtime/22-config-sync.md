@@ -417,9 +417,13 @@ version of the same entity. The answer is a clock seed, not a second algorithm:
 
 | Strategy | Result |
 | --- | --- |
-| `merge` (default) | The vault wins for an entity both sides have; this device's version goes to the resolution log. A device-only entity uploads. |
-| `preferRemote` | Same outcome as `merge`; the label states the intent explicitly. |
+| `merge` (default) | The vault wins for an entity both sides have, and this device's version goes to the resolution log so it stays restorable; a device-only entity uploads. |
 | `preferLocal` | This device wins for an entity both sides have; a vault-only entity still arrives. |
+
+The interface offers these two answers, because they are the two outcomes. The
+host still accepts `preferRemote` as a compatibility alias for `merge`, so an
+older draft or an older renderer cannot fail to configure; it is not a third
+choice and the page no longer shows it.
 
 The strategy is read only while this device has no acknowledged baseline. A join
 produces no conflict candidates.
