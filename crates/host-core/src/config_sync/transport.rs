@@ -18,6 +18,9 @@ pub struct RouterConfig {
     /// A `/v1` data-plane suffix is not allowed here; `connection::control_root`
     /// strips it before a transport is built.
     pub root: String,
+    /// The address to retry once on when `root` is a LAN forward that does not
+    /// answer. It is validated exactly like `root`.
+    pub fallback_root: Option<String>,
     pub access_key: String,
     pub allow_insecure_http: bool,
 }
@@ -42,7 +45,12 @@ pub struct RouterTransport {
     client: Client,
     base: Url,
     authorization: HeaderValue,
+    /// The public address this transport retries once on, when the request went
+    /// to a LAN forward that never answered. A LAN forward can accept the
+    /// connection and stay silent, so the first failed request discovers it.
+    fallback: Option<Url>,
 }
+
 
 fn safe_path(value: &str) -> Result<()> {
     if value.is_empty() || value.len() > 1024 {
@@ -78,7 +86,7 @@ fn is_lan_http_host(host: &str) -> bool {
     }
 }
 
-fn validate_root(raw: &str, allow_insecure_http: bool) -> Result<Url> {
+pub(super) fn validate_root(raw: &str, allow_insecure_http: bool) -> Result<Url> {
     let url =
         Url::parse(raw.trim()).map_err(|_| anyhow!("CONFIG_SYNC_INVALID: invalid router root"))?;
     if !matches!(url.scheme(), "https" | "http")
@@ -118,9 +126,17 @@ impl RouterTransport {
             .timeout(Duration::from_secs(60))
             .build()
             .map_err(|_| anyhow!("CONFIG_SYNC_NETWORK: could not create router client"))?;
+        let fallback = match config.fallback_root.as_deref() {
+            Some(root) if !root.trim().is_empty() => {
+                let url = validate_root(root, config.allow_insecure_http)?;
+                (url != base).then_some(url)
+            }
+            _ => None,
+        };
         Ok(Self {
             client,
             base,
+            fallback,
             authorization,
         })
     }
@@ -149,14 +165,33 @@ impl RouterTransport {
             bail!("CONFIG_SYNC_LIMIT_EXCEEDED: backup object is too large");
         }
         headers.insert(reqwest::header::AUTHORIZATION, self.authorization.clone());
-        let response = self
+        let first = self
             .client
-            .request(method, url)
-            .headers(headers)
-            .body(body)
+            .request(method.clone(), url.clone())
+            .headers(headers.clone())
+            .body(body.clone())
             .send()
-            .await
-            .map_err(request_error)?;
+            .await;
+        // A LAN forward can accept the connection and never answer, so the
+        // first failed request is what reveals it. One retry on the public
+        // address keeps a healthy vault reachable without a policy change.
+        let retry = match (&first, &self.fallback) {
+            (Err(error), Some(fallback)) if error.is_connect() || error.is_timeout() => Some(fallback),
+            _ => None,
+        };
+        let response = match retry {
+            Some(fallback) => {
+                let retried = url_with_base(fallback, &url);
+                self.client
+                    .request(method, retried)
+                    .headers(headers)
+                    .body(body)
+                    .send()
+                    .await
+                    .map_err(request_error)?
+            }
+            None => first.map_err(request_error)?,
+        };
         if response.status().is_redirection() {
             bail!("CONFIG_SYNC_REDIRECT: use the direct Minih Router address; redirects are not followed");
         }
@@ -395,6 +430,15 @@ fn valid_etag(value: &str) -> bool {
         && value[1..value.len() - 1]
             .bytes()
             .all(|c| c.is_ascii_graphic() && c != b'"')
+}
+
+/// The same object on another root: the LAN forward and the public address
+/// serve one namespace, so only the origin changes.
+fn url_with_base(base: &Url, url: &Url) -> Url {
+    let mut next = base.clone();
+    next.set_path(url.path());
+    next.set_query(url.query());
+    next
 }
 
 fn request_error(error: reqwest::Error) -> anyhow::Error {
