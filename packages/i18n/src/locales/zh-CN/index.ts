@@ -1528,6 +1528,8 @@ sklm: {
       previewMapping: "需要映射：{{count}}",
       skippedPackagesTitle: "技能目录过大，需要你确认",
       skippedPackagesDescription: "这些目录超过单个加密资源包的上限，文件无法一起上传。请选择本机同步的内容：只同步 SKILL.md，或者完全不同步——之前同步过的技能会从其他设备上移除。",
+      skippedNoticesTitle: "未参与同步的项目",
+      skippedNoticesDescription: "本机无法读取或不属于本机的项目会在这里列出，无需你处理。",
       skillPackageChoice: {
         document: "只同步文档",
         skip: "不同步",

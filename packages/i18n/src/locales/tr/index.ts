@@ -1513,6 +1513,8 @@ sklm: {
       previewMapping: "Eşleme gerekli: {{count}}",
       skippedPackagesTitle: "Eşitlemek için çok büyük beceriler",
       skippedPackagesDescription: "Bu klasörler tek bir şifreli paketten büyük olduğu için dosyaları taşınamaz. Bu cihazın neyi eşitleyeceğini seçin: yalnızca SKILL.md veya hiçbiri — daha önce eşitlenmiş bir beceri diğer cihazlardan kaldırılır.",
+      skippedNoticesTitle: "Eşitlemeye alınmayanlar",
+      skippedNoticesDescription: "Bu cihaz okuyamadığı veya sahibi olmadığı öğeleri bildirir. Yanıtlanacak bir şey yok.",
       skillPackageChoice: {
         document: "Belgeyi eşitle",
         skip: "Eşitleme",

@@ -1514,6 +1514,8 @@ sklm: {
       previewMapping: "Mapping required: {{count}}",
       skippedPackagesTitle: "Skills trop volumineux pour être synchronisés",
       skippedPackagesDescription: "Ces dossiers dépassent un seul paquet chiffré : leurs fichiers ne peuvent pas être transférés. Choisissez ce que cet appareil synchronise : le SKILL.md seul, ou rien du tout — un skill déjà synchronisé est retiré des autres appareils.",
+      skippedNoticesTitle: "Exclus de la synchronisation",
+      skippedNoticesDescription: "Cet appareil signale ce qu’il ne peut pas lire ou ne possède pas. Rien à décider.",
       skillPackageChoice: {
         document: "Synchroniser le document",
         skip: "Ne pas synchroniser",

@@ -1909,6 +1909,8 @@ export const ptBR = {
       previewMapping: "Mapeamento necessário: {{count}}",
       skippedPackagesTitle: "Skills grandes demais para sincronizar",
       skippedPackagesDescription: "Estas pastas excedem um único pacote criptografado, então os arquivos não podem viajar. Escolha o que este dispositivo sincroniza: apenas o SKILL.md, ou nada — um skill já sincronizado é removido dos outros dispositivos.",
+      skippedNoticesTitle: "Fora da sincronização",
+      skippedNoticesDescription: "Este dispositivo informa o que não consegue ler ou não possui. Não há nada a responder.",
       skillPackageChoice: {
         document: "Sincronizar o documento",
         skip: "Não sincronizar",

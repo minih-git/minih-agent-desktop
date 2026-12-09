@@ -14,8 +14,8 @@ use super::clock::EntityClock;
 #[path = "domains_capture.rs"]
 mod capture_impl;
 pub(crate) use capture_impl::{
-    capture, capture_one, global_instruction_path_for_sync, remove_instruction_file, skipped_keys,
-    write_instruction_file,
+    capture, capture_one, global_instruction_path_for_sync, remove_instruction_file,
+    skill_entity_id, skipped_keys, write_instruction_file,
 };
 pub const DOMAIN_APPLICATION: &str = "application";
 pub const DOMAIN_PROVIDERS: &str = "providers";

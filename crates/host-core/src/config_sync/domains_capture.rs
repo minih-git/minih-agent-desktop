@@ -54,7 +54,7 @@ impl CaptureScope<'_> {
     }
 }
 
-fn skill_entity_id(record_id: &str) -> String {
+pub(crate) fn skill_entity_id(record_id: &str) -> String {
     format!(
         "skill:{}",
         stable_id("skill", &format!("global:{record_id}"))
