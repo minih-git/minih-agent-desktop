@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import type { ConfigSyncDevice, ConfigSyncStorage } from "@minih-agent/shared";
+import { formatByteSize, type ConfigSyncDevice, type ConfigSyncStorage } from "@minih-agent/shared";
 import { SettingsCard } from "../../features/settings/primitives";
 import { SettingsDisclosure } from "./SettingsDisclosure";
 import { sharedKeySuspected, storageUsage } from "../../features/settings/config-sync-join";
@@ -7,18 +7,6 @@ import { sharedKeySuspected, storageUsage } from "../../features/settings/config
 function formatStamp(value: string): string {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
-}
-
-/** Bytes as the unit the vault itself is measured in. */
-function formatBytes(value: number): string {
-  const units = ["B", "KB", "MB", "GB"];
-  let size = value;
-  let unit = 0;
-  while (size >= 1024 && unit < units.length - 1) {
-    size /= 1024;
-    unit += 1;
-  }
-  return `${size < 10 && unit > 0 ? size.toFixed(1) : Math.round(size)} ${units[unit]}`;
 }
 
 /**
@@ -77,11 +65,11 @@ export function ConfigSyncDevices({
           <p className="settings-config-sync-note">
             {usage.quota
               ? t("settings.configSync.storageUsage", {
-                  used: formatBytes(usage.used),
-                  quota: formatBytes(usage.quota),
+                  used: formatByteSize(usage.used, { zero: "zero", maximumFractionDigits: 1 }),
+                  quota: formatByteSize(usage.quota, { zero: "zero", maximumFractionDigits: 1 }),
                 })
               : t("settings.configSync.storageUsageUnknownQuota", {
-                  used: formatBytes(usage.used),
+                  used: formatByteSize(usage.used, { zero: "zero", maximumFractionDigits: 1 }),
                 })}
           </p>
         ) : null}
