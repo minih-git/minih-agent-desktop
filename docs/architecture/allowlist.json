@@ -79,12 +79,8 @@
       "reason": "User-skill catalog crossed the Rust 1000-LOC limit when the scan-and-batch-import path landed (PR #515); the file still holds one cohesive discovery/import lifecycle and is exempted until the batch-import surface is separated."
     },
     "crates/host-core/src/config_sync/engine.rs": {
-      "maxLoc": 1555,
+      "maxLoc": 1244,
       "reason": "Configuration-sync orchestration keeps capture, reconciliation, approval gating, journal recovery, and public state projection in one lifecycle; transport, domain capture, remote history, and apply responsibilities are already separated, and the remaining orchestration will be split after the sync lifecycle stabilises."
-    },
-    "crates/host-core/src/config_sync/engine_router_tests.rs": {
-      "maxLoc": 1142,
-      "reason": "Two-device engine tests for the sync lifecycle; the global-scope, plugin-intent, and global-skill convergence cases all drive one in-process router fixture with the same vault, guard, and approval helpers, so splitting by scenario would duplicate that harness instead of isolating a responsibility."
     },
     "crates/host-core/src/project_archive_tests.rs": {
       "maxLoc": 1027,

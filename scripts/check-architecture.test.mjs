@@ -112,6 +112,21 @@ test("a rust file over the limit with a ceiling is reported the same way", (t) =
   assert.match(result.output, /grew past its allowlisted ceiling of 1050 LOC/);
 });
 
+test("an entry left behind by a deleted file fails, so its ceiling cannot shelter a replacement", (t) => {
+  const { root } = fixtureRepo(
+    { "packages/big/src/replacement.ts": lines(900) },
+    {
+      typescript: {},
+      rust: { "crates/host-core/src/deleted.rs": { maxLoc: 1_142, reason: "historical" } },
+    },
+  );
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const result = run(root);
+  assert.equal(result.status, 1, "a ceiling on a missing file must fail the check");
+  assert.match(result.output, /crates\/host-core\/src\/deleted\.rs is allowlisted but no longer exists/);
+  assert.match(result.output, /0 over, 1 pointing at deleted files/);
+});
+
 test("a large untracked directory no longer breaks the scan", (t) => {
   const { root } = fixtureRepo(
     { "packages/small/src/ok.ts": "export const x = 1;\n" },

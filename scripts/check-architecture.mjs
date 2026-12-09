@@ -226,9 +226,23 @@ function allowlistMaxLoc(entries, path) {
  * A grandfathered file may not grow. The entry records the LOC it had when the
  * ratchet was introduced, so a later change either shrinks it or raises the
  * ceiling deliberately in the same diff — where a reviewer sees it.
+ *
+ * An entry whose file no longer exists is a dead ceiling: it protects nothing
+ * and reads as a live exemption, so the file that replaced it can grow into the
+ * hole. Deleting such a file in the same change means deleting its entry.
  */
 function checkAllowlistCeilings(entries, kind) {
   for (const [path, entry] of Object.entries(entries)) {
+    if (!byPath.has(path)) {
+      deadEntries += 1;
+      failures.push(
+        path +
+          " is allowlisted but no longer exists (" +
+          kind +
+          "). Delete its entry; a ceiling on a missing file exempts whatever grows in its place",
+      );
+      continue;
+    }
     const maxLoc = allowlistMaxLoc(entries, path);
     if (maxLoc === null) {
       failures.push(
@@ -240,7 +254,6 @@ function checkAllowlistCeilings(entries, kind) {
       continue;
     }
     const metric = byPath.get(path);
-    if (!metric) continue;
     if (metric.loc > maxLoc) {
       ceilingBreaches += 1;
       failures.push(
@@ -256,6 +269,7 @@ function checkAllowlistCeilings(entries, kind) {
 }
 
 let ceilingBreaches = 0;
+let deadEntries = 0;
 
 /** How many allowlisted files are over their ceiling, for the summary line. */
 function allowlistCeilingBreachCount() {
@@ -391,7 +405,9 @@ console.log(
     (Object.keys(allowlist.typescript).length + Object.keys(allowlist.rust).length) +
     " files, " +
     allowlistCeilingBreachCount() +
-    " over",
+    " over, " +
+    deadEntries +
+    " pointing at deleted files",
 );
 
 if (largeNewTypeScript.length > 0) {
