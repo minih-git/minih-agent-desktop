@@ -38,6 +38,90 @@ const catalogPath = new URL("../resources/models.dev/api.json", import.meta.url)
 const publishedSnapshot = JSON.parse(readFileSync(catalogPath, "utf8"));
 const publishedOutput = (modelId) => publishedSnapshot.kilo.models[modelId].limit.output;
 
+/**
+ * The providers whose records answer for the weights they own. This mirrors
+ * `OFFICIAL_PROVIDER_FAMILIES` in `models-dev-catalog.ts`; a model id that
+ * starts with one of these names only counts as official for that family.
+ */
+const OFFICIAL_PROVIDER_KEYS = [
+  "anthropic",
+  "openai",
+  "google",
+  "google-ai-studio",
+  "google-vertex",
+  "xai",
+  "x-ai",
+];
+const OFFICIAL_MODEL_PREFIX = {
+  anthropic: "anthropic",
+  openai: "openai",
+  google: "google",
+  "google-ai-studio": "google",
+  "google-vertex": "google",
+  xai: "xai",
+  "x-ai": "xai",
+};
+
+/**
+ * An id the catalog actually answers from an official record today: exactly
+ * one official family states it, at least one reseller states it too, and that
+ * reseller disagrees on a limit — so "the official record wins" is a real
+ * distinction the assertions below can prove.
+ *
+ * Upstream deletes models between refreshes (it dropped `claude-sonnet-4-5`
+ * from `anthropic`), so a pinned id fails a release for a data change. The id
+ * is therefore read from the bundled snapshot, and `officialSharedModel`
+ * refuses loudly when the snapshot no longer offers one.
+ */
+function officialSharedModel(snapshot) {
+  const publishersOf = new Map();
+  for (const [providerKey, provider] of Object.entries(snapshot)) {
+    for (const modelId of Object.keys(provider.models ?? {})) {
+      if (!publishersOf.has(modelId)) publishersOf.set(modelId, new Set());
+      publishersOf.get(modelId).add(providerKey);
+    }
+  }
+  const isOfficialFor = (providerKey, modelId) => {
+    const family = OFFICIAL_MODEL_PREFIX[providerKey];
+    if (!family) return false;
+    const prefix = modelId.split("/", 1)[0];
+    const explicit = OFFICIAL_MODEL_PREFIX[prefix];
+    return !explicit || explicit === family;
+  };
+  for (const [modelId, providerKeys] of publishersOf) {
+    const officialKeys = OFFICIAL_PROVIDER_KEYS.filter(
+      (key) => providerKeys.has(key) && isOfficialFor(key, modelId),
+    );
+    if (officialKeys.length !== 1) continue;
+    const record = snapshot[officialKeys[0]].models[modelId];
+    const limit = record?.limit;
+    if (!limit?.context || !limit?.output || !record.tool_call) continue;
+    const resellers = [...providerKeys].filter((key) => !isOfficialFor(key, modelId));
+    const disagrees = resellers.some((key) => {
+      const theirs = snapshot[key].models[modelId].limit;
+      return Boolean(
+        theirs && (theirs.context !== limit.context || theirs.output !== limit.output),
+      );
+    });
+    if (!disagrees) continue;
+    return { id: modelId, officialKey: officialKeys[0], limit };
+  }
+  return undefined;
+}
+
+/**
+ * The shared official record these cases are about. A missing answer is a
+ * snapshot problem, not a client regression, and says so directly.
+ */
+function requireOfficialSharedModel(snapshot = publishedSnapshot) {
+  const found = officialSharedModel(snapshot);
+  assert.ok(
+    found,
+    "the bundled models.dev snapshot has no id that one official publisher records while a reseller also states it with different limits. Refresh the snapshot and pick a replacement id from the official publisher's own records.",
+  );
+  return found;
+}
+
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
@@ -144,17 +228,18 @@ test("a relay's list reads the shipped publisher's record for a known id", async
     name: "Relay",
     baseUrl: "https://relay.example/v1",
   });
+  const known = requireOfficialSharedModel();
   const { result } = await handlersFor(t, row, {
-    data: [{ id: "claude-sonnet-4-5" }, { id: "some-private-model" }],
+    data: [{ id: known.id }, { id: "some-private-model" }],
   });
 
   const byId = new Map(result.models.map((model) => [model.modelId, model]));
-  const known = byId.get("claude-sonnet-4-5");
-  assert.equal(known.catalogSource, "models.dev", "several publishers state this id");
-  // Anthropic's current published window, not larger reseller deployment values.
-  assert.equal(known.contextWindow, 200_000);
-  assert.equal(known.maxTokens, 64_000);
-  assert.ok(known.capabilities.includes("tools"));
+  const found = byId.get(known.id);
+  assert.equal(found.catalogSource, "models.dev", "several publishers state this id");
+  // The official publisher's current window, not the reseller copies above.
+  assert.equal(found.contextWindow, known.limit.context);
+  assert.equal(found.maxTokens, known.limit.output);
+  assert.ok(found.capabilities.includes("tools"));
   // An id no publisher states still lands on the generic seed.
   const unknown = byId.get("some-private-model");
   assert.equal(unknown.catalogSource, undefined);
@@ -168,8 +253,9 @@ test("a model-list capacity report takes precedence over catalog limits", async 
     name: "Relay",
     baseUrl: "https://relay.example/v1",
   });
+  const known = requireOfficialSharedModel();
   const { result } = await handlersFor(t, row, {
-    data: [{ id: "claude-sonnet-4-5", context_length: 321_000, max_tokens: 12_345 }],
+    data: [{ id: known.id, context_length: 321_000, max_tokens: 12_345 }],
   });
 
   const [model] = result.models;
@@ -184,17 +270,18 @@ test("a hand-typed id on the same relay answers with the same record", async (t)
     name: "Relay",
     baseUrl: "https://relay.example/v1",
   });
+  const known = requireOfficialSharedModel();
   const { lookup } = await handlersFor(t, row, { data: [] });
 
-  const known = await lookup({
-    modelId: "claude-sonnet-4-5",
+  const found = await lookup({
+    modelId: known.id,
     baseUrl: row.baseUrl,
     vendorKey: row.vendorKey,
     providerId: row.id,
   });
-  assert.ok(known.info, "a typed id the catalog knows must reach its record");
-  assert.equal(known.info.modelId, "claude-sonnet-4-5");
-  assert.ok(known.info.capabilities.includes("tools"));
+  assert.ok(found.info, "a typed id the catalog knows must reach its record");
+  assert.equal(found.info.modelId, known.id);
+  assert.ok(found.info.capabilities.includes("tools"));
 
   // A private id stays generic, and the lookup never contacts the network.
   const unknown = await lookup({ modelId: "some-private-model", baseUrl: row.baseUrl });
@@ -208,8 +295,8 @@ test("a relay enriches official IDs, strips safe deployment labels, and preserve
     stripped as a fallback; semantic variants and release dates stay distinct.
   */
   const row = rowOf({ id: "row-4", name: "Relay", baseUrl: "https://relay.example/v1" });
-  // Pin this rule's official publisher: refreshed snapshots can remove older
-  // models, leaving reseller records with deliberately conflicting limits.
+  // Pin this rule's Xiaomi records: refreshed snapshots can remove older
+  // models, leaving reseller copies with deliberately different limits.
   const snapshot = structuredClone(publishedSnapshot);
   snapshot.xiaomi.models["mimo-v2.5-pro"] = {
     id: "mimo-v2.5-pro", name: "MiMo fixture", family: "mimo",
@@ -222,6 +309,9 @@ test("a relay enriches official IDs, strips safe deployment labels, and preserve
     modalities: { input: ["text"], output: ["audio"] },
     limit: { context: 8_192, output: 8_192 },
   };
+  // The official-publisher case reads its id from this same snapshot, so a
+  // refreshed catalog cannot make the assertion describe a deleted model.
+  const known = requireOfficialSharedModel(snapshot);
   const { result } = await handlersFor(t, row, {
     data: [
       { id: "deepseek-v4-flash" },
@@ -229,7 +319,7 @@ test("a relay enriches official IDs, strips safe deployment labels, and preserve
       { id: "mimo-v2.5-pro-1m" },
       { id: "mimo-v2.5-tts" },
       { id: "gemini-2.5-pro-1m" },
-      { id: "claude-sonnet-4-5" },
+      { id: known.id },
     ],
   }, snapshot);
 
@@ -264,10 +354,10 @@ test("a relay enriches official IDs, strips safe deployment labels, and preserve
   assert.equal(gemini.catalogSource, "models.dev");
   assert.equal(gemini.contextWindow, 1_048_576);
 
-  // Official Anthropic disambiguation still enriches exact leaves.
-  const claude = byId.get("claude-sonnet-4-5");
-  assert.equal(claude.catalogSource, "models.dev");
-  assert.equal(claude.contextWindow, 200_000);
+  // A unique official publisher still disambiguates exact leaves.
+  const official = byId.get(known.id);
+  assert.equal(official.catalogSource, "models.dev");
+  assert.equal(official.contextWindow, known.limit.context);
 });
 test("a relay enriches a uniquely published dated leaf without reseller majority voting", async (t) => {
   /*
