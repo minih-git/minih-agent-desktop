@@ -25,22 +25,7 @@ import { createServer as createHttpsServer } from "node:https";
 import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
 
-import {
-  RACP_ACCOUNT_SESSION_TOKEN_PREFIX,
-  RACP_DEVICE_TOKEN_PREFIX,
-  RACP_HTTP_CORS_ALLOW_HEADERS,
-  RACP_HTTP_CORS_EXPOSE_HEADERS,
-  RACP_HTTP_QUERY_PARAMS,
-  RACP_HTTP_ROUTE_LIST,
-  RACP_METHOD_HTTP_ROUTES,
-  RACP_PAIRING_TOKEN_PREFIX,
-  RacpPushRegistrationRequestSchema,
-  isRacpTraceId,
-  type RacpGatewayHostSummary,
-  type RacpHttpQueryParamType,
-  type RacpHttpRouteName,
-  type RacpPushRegistrationResponse,
-} from "@minih-agent/shared";
+import { RACP_ACCOUNT_SESSION_TOKEN_PREFIX, RACP_DEVICE_TOKEN_PREFIX, RACP_HTTP_CORS_ALLOW_HEADERS, RACP_HTTP_CORS_EXPOSE_HEADERS, RACP_HTTP_QUERY_PARAMS, RACP_HTTP_ROUTE_LIST, RACP_METHOD_HTTP_ROUTES, RACP_PAIRING_TOKEN_PREFIX, RacpPushRegistrationRequestSchema, isRacpTraceId, isRecord, type RacpGatewayHostSummary, type RacpHttpQueryParamType, type RacpHttpRouteName, type RacpPushRegistrationResponse } from "@minih-agent/shared";
 import * as Value from "typebox/value";
 
 import { ACCOUNT_COOKIE, type AccountSessionService } from "./account.js";
@@ -265,9 +250,6 @@ function parseQueryParams(url: URL, route: HostRoute): Record<string, unknown> {
 }
 
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 /**
  * How much Origin evidence a request must carry (security §3.1, gate 24).
  *

@@ -8,6 +8,11 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { JsonObject, JsonValue, Usage } from "@earendil-works/pi-ai";
 import type { MessageUsage, UsageProvenance } from "@minih-agent/shared";
+// Five sibling modules import the guard from this module, which is where the
+// transcript helpers read a block; the guard itself lives in @minih-agent/shared.
+import { isRecord } from "@minih-agent/shared";
+
+export { isRecord };
 
 export function nowIso(): string {
   return new Date().toISOString();
@@ -25,10 +30,6 @@ export function timestampMs(timestamp: unknown): number {
     if (Number.isFinite(parsed)) return parsed;
   }
   return Date.now();
-}
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** JSON-clone an opaque value so it satisfies pi 0.86 `JsonValue`. */

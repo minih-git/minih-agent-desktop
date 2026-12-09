@@ -38,6 +38,7 @@ import {
   safeRegExp,
   urlWildcardRegExpSource,
 } from "./browser-proxy-pattern.js";
+import { isRecord } from "./record.js";
 
 export const BROWSER_PROXY_RULE_KINDS = [
   "host-wildcard",
@@ -131,10 +132,6 @@ export function emptyBrowserProxyRouting(): BrowserProxyRouting {
     rules: [],
     defaultTarget: BROWSER_PROXY_DIRECT,
   };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
 function asArray(value: unknown): unknown[] {

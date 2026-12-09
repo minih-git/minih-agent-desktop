@@ -13,7 +13,7 @@ fn remote_workspace_of(
         .map(|path| state.db.remote_workspace_for_path(path))
         .transpose()
         .map(Option::flatten)
-        .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))
+        .map_err(|e| invalid_params(e.to_string()))
 }
 
 /// The remote binding of a session that must exist.
@@ -22,8 +22,8 @@ pub(super) fn session_remote_workspace(
     session_id: &str,
 ) -> Result<Option<RemoteWorkspace>, JsonRpcError> {
     let summary = sessions::session_summary(&state.db, session_id)
-        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-        .ok_or_else(|| rpc_err(1007, "session not found", "SESSION_NOT_FOUND"))?;
+        .map_err(|e| internal(e.to_string()))?
+        .ok_or_else(|| session_not_found("session not found"))?;
     remote_workspace_of(state, &summary)
 }
 
@@ -35,9 +35,7 @@ pub(super) fn session_remote_workspace_optional(
     state: &AppState,
     session_id: &str,
 ) -> Result<Option<RemoteWorkspace>, JsonRpcError> {
-    match sessions::session_summary(&state.db, session_id)
-        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
-    {
+    match sessions::session_summary(&state.db, session_id).map_err(|e| internal(e.to_string()))? {
         Some(summary) => remote_workspace_of(state, &summary),
         None => Ok(None),
     }
@@ -47,7 +45,7 @@ pub(super) fn decorate_session(db: &Database, mut value: Value) -> Result<Value,
     if let Some(path) = value.get("projectPath").and_then(Value::as_str) {
         if let Some(remote) = db
             .remote_workspace_for_path(path)
-            .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?
+            .map_err(|e| invalid_params(e.to_string()))?
         {
             value["remoteWorkspace"] = json!(remote);
         }
@@ -60,7 +58,7 @@ pub(super) fn session_value(
 ) -> Result<Value, JsonRpcError> {
     decorate_session(
         db,
-        serde_json::to_value(summary).map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?,
+        serde_json::to_value(summary).map_err(|e| internal(e.to_string()))?,
     )
 }
 
@@ -237,17 +235,17 @@ pub(super) async fn handle(
         let id = params
             .get("requestId")
             .and_then(Value::as_str)
-            .ok_or_else(|| rpc_err(1002, "requestId required", "INVALID_PARAMS"))?;
+            .ok_or_else(|| invalid_params("requestId required"))?;
         let result = params
             .get("result")
             .cloned()
-            .ok_or_else(|| rpc_err(1002, "result required", "INVALID_PARAMS"))?;
+            .ok_or_else(|| invalid_params("result required"))?;
         let sender = state
             .lock()
             .await
             .remote_execs
             .remove(id)
-            .ok_or_else(|| rpc_err(1007, "remote tool request not found", "NOT_FOUND"))?;
+            .ok_or_else(|| not_found("remote tool request not found"))?;
         let _ = sender.send(result);
         return Ok(json!({"ok":true}));
     }
@@ -255,12 +253,12 @@ pub(super) async fn handle(
         .get("sessionId")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty() && s.len() <= 256)
-        .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
+        .ok_or_else(|| invalid_params("sessionId required"))?;
     let tool_call_id = params
         .get("toolCallId")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty() && s.len() <= 256)
-        .ok_or_else(|| rpc_err(1002, "toolCallId required", "INVALID_PARAMS"))?;
+        .ok_or_else(|| invalid_params("toolCallId required"))?;
     if method == "tools.workspaceAbort" {
         let (found, queued) = state
             .lock()
@@ -271,26 +269,22 @@ pub(super) async fn handle(
     let raw_path = params
         .get("path")
         .and_then(Value::as_str)
-        .ok_or_else(|| rpc_err(1002, "path required", "INVALID_PARAMS"))?;
+        .ok_or_else(|| invalid_params("path required"))?;
     if !Path::new(raw_path).is_absolute()
         || raw_path.len() > 4096
         || raw_path.chars().any(char::is_control)
     {
-        return Err(rpc_err(1002, "invalid workspace path", "INVALID_PARAMS"));
+        return Err(invalid_params("invalid workspace path"));
     }
     let root = workspace::simple_canonicalize(Path::new(raw_path))
-        .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+        .map_err(|e| invalid_params(e.to_string()))?;
     if !root.is_dir() {
-        return Err(rpc_err(
-            1002,
-            "workspace must be a directory",
-            "INVALID_PARAMS",
-        ));
+        return Err(invalid_params("workspace must be a directory"));
     }
     let mut input = params.clone();
     input["mode"] = json!("agent");
-    let p: ToolsExecuteParams = serde_json::from_value(input)
-        .map_err(|e| rpc_err(1002, e.to_string(), "INVALID_PARAMS"))?;
+    let p: ToolsExecuteParams =
+        serde_json::from_value(input).map_err(|e| invalid_params(e.to_string()))?;
     let started = std::time::Instant::now();
     if p.run_in_background {
         return serde_json::to_value(failure(
@@ -299,7 +293,7 @@ pub(super) async fn handle(
             "background Bash is unavailable for remote workspaces",
             started,
         ))
-        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"));
+        .map_err(|e| internal(e.to_string()));
     }
     if !matches!(
         p.tool_name.as_str(),
@@ -311,17 +305,16 @@ pub(super) async fn handle(
             "remote runner tool unavailable",
             started,
         ))
-        .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"));
+        .map_err(|e| internal(e.to_string()));
     }
-    tools::validate_timeout_ms(p.timeout_ms)
-        .map_err(|(code, message)| rpc_err(1002, message, &code))?;
+    tools::validate_timeout_ms(p.timeout_ms).map_err(|(_code, message)| invalid_params(message))?;
     let (mut cancellation, hashline, shell) = {
         let mut st = state.lock().await;
         let shell = if p.tool_name == "Bash" {
             let catalog = command_shell_catalog(&st)?;
             let shell = catalog
                 .effective
-                .ok_or_else(|| rpc_err(1002, "command shell unavailable", "SHELL_NOT_FOUND"))?;
+                .ok_or_else(|| host_error("SHELL_NOT_FOUND", "command shell unavailable"))?;
             if p.expected_command_shell_id.as_deref() != Some(shell.id.as_str())
                 || p.expected_command_shell_dialect.as_deref() != Some(shell.dialect.as_str())
             {
@@ -333,7 +326,7 @@ pub(super) async fn handle(
                     Some(shell.dialect.as_str()),
                     started,
                 ))
-                .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"));
+                .map_err(|e| internal(e.to_string()));
             }
             shell.id
         } else {
@@ -341,7 +334,7 @@ pub(super) async fn handle(
         };
         let cancellation = st
             .register_bash_cancellation(&p.session_id, &p.tool_call_id)
-            .map_err(|code| rpc_err(1008, "tool already executing", &code))?;
+            .map_err(|code| host_error(&code, "tool already executing"))?;
         (Some(cancellation), st.hashline.clone(), shell)
     };
     if tool_cancellation_requested(&cancellation) {
@@ -350,7 +343,7 @@ pub(super) async fn handle(
             .await
             .clear_bash_cancellation(&p.session_id, &p.tool_call_id);
         return serde_json::to_value(failure(&p, "TOOL_ABORTED", "tool aborted", started))
-            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"));
+            .map_err(|e| internal(e.to_string()));
     }
     let options = tools::ToolExecutionOptions {
         timeout_ms: tools::effective_timeout_ms(&p.tool_name, p.timeout_ms),
@@ -385,7 +378,7 @@ pub(super) async fn handle(
         .lock()
         .await
         .clear_bash_cancellation(&p.session_id, &p.tool_call_id);
-    serde_json::to_value(result).map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))
+    serde_json::to_value(result).map_err(|e| internal(e.to_string()))
 }
 
 #[cfg(test)]

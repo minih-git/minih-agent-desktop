@@ -27,14 +27,6 @@ pub(crate) const SESSION_COLLABORATION_HOST_TURN_COLUMNS: [(&str, &str); 1] =
 const HOST_TURN_INDEX: &str = "CREATE INDEX IF NOT EXISTS idx_session_collaboration_host_turn
   ON session_collaboration_messages(host_turn_id) WHERE host_turn_id IS NOT NULL;";
 
-fn has_column(tx: &Transaction<'_>, table: &str, name: &str) -> Result<bool> {
-    Ok(tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
-        params![table, name],
-        |row| row.get(0),
-    )?)
-}
-
 /// Apply the v46 shape inside the caller's transaction.
 pub(crate) fn migrate_v45_to_v46_tx(tx: &Transaction<'_>) -> Result<()> {
     for (column, definition) in SESSION_COLLABORATION_HOST_TURN_COLUMNS {

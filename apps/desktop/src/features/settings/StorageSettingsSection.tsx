@@ -1,17 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { StorageInfo } from "@minih-agent/shared";
+import { formatByteSize } from "@minih-agent/shared";
 import { api } from "../../lib/api";
 import { Button } from "../../components/ui";
 import { SettingsCard, SettingsRow } from "./primitives";
 
 type StorageAction = "migrate" | "cache" | "backup";
 
-function formatSize(bytes: number, language: string): string {
-  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
-  const size = Math.max(0, bytes);
-  const index = size > 0 ? Math.min(4, Math.floor(Math.log(size) / Math.log(1024))) : 0;
-  return `${new Intl.NumberFormat(language, { maximumFractionDigits: 1 }).format(size / 1024 ** index)} ${units[index]}`;
+/** The storage card prints IEC units in the user's language, one decimal. */
+function storageSize(bytes: number, language: string): string {
+  return formatByteSize(bytes, {
+    units: "iec",
+    locale: language,
+    zero: "zero",
+    maximumFractionDigits: 1,
+  });
 }
 
 /** Storage changes are completed by Main's offline restart workflow. */
@@ -118,7 +122,7 @@ export function StorageSettingsSection() {
           <SettingsRow
             title={t("settings.storage.cache")}
             description={t("settings.storage.cacheScope")}
-            detail={formatSize(info.cacheBytes, language)}
+            detail={storageSize(info.cacheBytes, language)}
           >
             <Button variant="secondary" disabled={disabled || info.cacheBytes === 0} onClick={() => setConfirmation("cache")}>
               {t("settings.storage.clearCache")}
@@ -151,7 +155,7 @@ export function StorageSettingsSection() {
             </dl>
             <p>{t("settings.storage.migrateHint")}</p>
             <p>{t("settings.storage.scope")}</p>
-          </> : <p>{confirmation === "cache" ? t("settings.storage.cacheHint", { size: formatSize(info.cacheBytes, language) }) : t("settings.storage.backupHint")}</p>}
+          </> : <p>{confirmation === "cache" ? t("settings.storage.cacheHint", { size: storageSize(info.cacheBytes, language) }) : t("settings.storage.backupHint")}</p>}
           <div className="settings-storage-actions">
             <Button variant="secondary" disabled={busy} onClick={() => { setConfirmation(null); setDestination(null); }}>{t("common.cancel")}</Button>
             <Button disabled={disabled} onClick={() => void confirm()}>{busy ? t("settings.storage.restarting") : t(confirmation === "migrate" ? "settings.storage.migrateRestart" : confirmation === "cache" ? "settings.storage.cacheRestart" : "settings.storage.backupRestart")}</Button>

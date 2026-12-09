@@ -129,12 +129,85 @@ function addedSourceFiles(base) {
 
 function readAllowlist() {
   const path = resolve(root, "docs/architecture/allowlist.json");
-  if (!existsSync(path)) return { typescript: {}, rust: {} };
+  if (!existsSync(path)) return { typescript: {}, rust: {}, typeEscapes: {} };
   const value = JSON.parse(readFileSync(path, "utf8"));
   return {
     typescript: value.typescript || {},
     rust: value.rust || {},
+    typeEscapes: value.typeEscapes || {},
   };
+}
+
+/**
+ * The `any` escapes in one file.
+ *
+ * AGENTS § 11 avoids `any` because it turns off the type system at the one place a
+ * value from outside the program arrives. A count per package is the cheapest
+ * honest measure: it cannot be satisfied by moving a cast to another file in the
+ * same package, which is what a per-file ceiling would invite.
+ */
+const TYPE_ESCAPE_PATTERN = /\bas any\b|:\s*any\b|<any>|\bany\[\]/g;
+
+export function countTypeEscapes(text) {
+  return (text.match(TYPE_ESCAPE_PATTERN) || []).length;
+}
+
+/** The package a source path belongs to: `apps/<name>` or `packages/<name>`. */
+export function packageOf(filePath) {
+  const segments = filePath.split("/");
+  if (segments.length < 2) return null;
+  if (segments[0] === "apps" || segments[0] === "packages") return segments[0] + "/" + segments[1];
+  return null;
+}
+
+/**
+ * Whether this file's `any` casts are the ones the baseline counts: a test file
+ * may cast a fixture, and generated or declaration files are not hand-written.
+ */
+function countsTypeEscapes(filePath) {
+  if (!filePath.endsWith(".ts") && !filePath.endsWith(".tsx")) return false;
+  if (filePath.endsWith(".d.ts")) return false;
+  if (/\.test\.tsx?$/.test(filePath) || filePath.includes("/__tests__/")) return false;
+  return true;
+}
+
+/** Per-package `any` counts over the files this check reads. */
+function collectTypeEscapes(filePaths) {
+  const counts = new Map();
+  for (const filePath of filePaths) {
+    if (!countsTypeEscapes(filePath)) continue;
+    const pkg = packageOf(filePath);
+    if (!pkg) continue;
+    const found = countTypeEscapes(readFileSync(resolve(root, filePath), "utf8"));
+    if (found > 0) counts.set(pkg, (counts.get(pkg) || 0) + found);
+  }
+  return counts;
+}
+
+/**
+ * The `any` ratchet: a package may not gain escapes, and one that gained lines
+ * without gaining escapes is fine. A package absent from the baseline is held to
+ * zero, so a new package cannot introduce the first one silently.
+ */
+function checkTypeEscapes(baseline, counts) {
+  let breach = false;
+  const names = new Set([...Object.keys(baseline), ...counts.keys()]);
+  for (const pkg of [...names].sort()) {
+    const budget = typeof baseline[pkg] === "number" ? baseline[pkg] : 0;
+    const actual = counts.get(pkg) || 0;
+    if (actual > budget) {
+      breach = true;
+      failures.push(
+        pkg +
+          " has " +
+          actual +
+          " `any` escapes, over the recorded " +
+          budget +
+          ". Remove one, or raise the typeEscapes entry in docs/architecture/allowlist.json with a reason a reviewer can weigh.",
+      );
+    }
+  }
+  return breach;
 }
 
 function allowlistReason(entries, path) {
@@ -205,7 +278,8 @@ if (requestedBase && requestedBase !== base) {
   );
 }
 
-const metrics = collectMetrics(trackedSourceFiles());
+const sourceFilePaths = trackedSourceFiles();
+const metrics = collectMetrics(sourceFilePaths);
 const byPath = new Map(metrics.map((entry) => [entry.path, entry]));
 const allowlist = readAllowlist();
 const failures = [];
@@ -227,6 +301,9 @@ for (const { path, max } of [limits.mainIndex, limits.appStore]) {
 
 checkAllowlistCeilings(allowlist.rust, "rust");
 checkAllowlistCeilings(allowlist.typescript, "typescript");
+
+const typeEscapes = collectTypeEscapes(sourceFilePaths);
+checkTypeEscapes(allowlist.typeEscapes, typeEscapes);
 
 const largeRust = metrics.filter(
   (entry) => extname(entry.path) === ".rs" && entry.loc > limits.rust.max,
@@ -301,6 +378,13 @@ console.log(
 console.log(
   "  New TS/TSX files checked: " +
     (base ? addedFiles.length : "skipped; no usable base"),
+);
+console.log(
+  "  `any` escapes: " +
+    [...typeEscapes.entries()]
+      .sort((left, right) => right[1] - left[1])
+      .map(([pkg, count]) => pkg + "=" + count)
+      .join(", "),
 );
 console.log(
   "  Allowlist ceilings: " +

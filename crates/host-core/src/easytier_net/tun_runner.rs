@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use easytier::instance::factory::{create_native_instance, NativeCoreInstance};
@@ -33,11 +33,13 @@ pub struct TunRunnerStatusSnapshot {
     pub updated_at_ms: u64,
 }
 
+/// Wall-clock milliseconds for a status snapshot.
+///
+/// The status file is written by the runner and read by the main process, so the
+/// value is wall time, like every other stored timestamp; `u64` is what the
+/// snapshot's own shape asks for.
 pub fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+    crate::clock::wall_ms().max(0) as u64
 }
 
 pub fn is_current_process_elevated() -> bool {

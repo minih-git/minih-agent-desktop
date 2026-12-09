@@ -21,6 +21,7 @@ import { composerDraftBridge } from "../../features/chat/composer/plugins/draft-
 import { api } from "../../lib/api";
 import { PluginRendererError } from "../renderer-error";
 import { isUserGesture, runComposerAction, type ComposerRoutes } from "./composer-actions";
+import { isRecord } from "@minih-agent/shared";
 
 /** Where the implemented words go. The defaults are the live app's. */
 export type DispatchRoutes = {
@@ -47,10 +48,6 @@ export type DispatchChannel = {
 
 function describe(value: unknown): string {
   return typeof value === "string" ? JSON.stringify(value) : typeof value;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** The JSON reading of `args`, which is exactly what the plugin receives. */

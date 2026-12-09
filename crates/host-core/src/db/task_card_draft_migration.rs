@@ -11,6 +11,7 @@
 //! The step is additive — no existing row changes — so it is not destructive and
 //! keeps no `pi.sqlite.v31.bak`, exactly like v30 -> v31.
 
+use super::schema_probe::{has_column, has_table};
 use super::{Connection, Context, Path, Result};
 use rusqlite::Transaction;
 
@@ -73,20 +74,11 @@ mod tests {
             .unwrap()
     }
 
-    fn has_table(conn: &Connection, name: &str) -> bool {
-        conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
-            [name],
-            |row| row.get(0),
-        )
-        .unwrap()
-    }
-
     #[test]
     fn a_fresh_database_has_the_draft_table_at_the_newest_version() {
         let (_dir, db) = database();
         assert_eq!(version(db.conn()), SCHEMA_VERSION);
-        assert!(has_table(db.conn(), "task_card_drafts"));
+        assert!(has_table(db.conn(), "task_card_drafts").unwrap());
         let empty: i64 = db
             .conn()
             .query_row("SELECT COUNT(*) FROM task_card_drafts", [], |row| {
@@ -116,12 +108,12 @@ mod tests {
                  PRAGMA user_version = 31;",
             )
             .unwrap();
-        assert!(!has_table(db.conn(), "task_card_drafts"));
+        assert!(!has_table(db.conn(), "task_card_drafts").unwrap());
         drop(db);
 
         let db = Database::open(&path).unwrap();
         assert_eq!(version(db.conn()), SCHEMA_VERSION);
-        assert!(has_table(db.conn(), "task_card_drafts"));
+        assert!(has_table(db.conn(), "task_card_drafts").unwrap());
         let summaries = crate::sessions::list_sessions(&db).unwrap();
         assert_eq!(summaries.len(), 1);
         assert_eq!(summaries[0].id, session.id);

@@ -22,12 +22,7 @@
  * - The AccessKey goes in the header only; no message, status or URL built here
  *   can contain it.
  */
-import {
-  decodeBase64ToBytes,
-  IMAGE_GENERATION_MAX_BYTES,
-  IMAGE_GENERATION_TIMEOUT_MS,
-  type MinihRouterModel,
-} from "@minih-agent/shared";
+import { decodeBase64ToBytes, IMAGE_GENERATION_MAX_BYTES, IMAGE_GENERATION_TIMEOUT_MS, isRecord, type MinihRouterModel } from "@minih-agent/shared";
 
 import { classifyGatewayRefusal, parseGatewayRefusal } from "./gateway-error.js";
 import { probeImageDimensions, validateRasterImageBytes } from "./media.js";
@@ -100,10 +95,6 @@ export const IMAGE_FAILURE_MESSAGES = {
   notRaster: "the model gateway returned something that is not a raster image",
   assetUnsupported: "Result received but asset download unsupported",
 } as const;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function text(value: unknown): string {
   return typeof value === "string" ? value : "";

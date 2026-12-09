@@ -27,22 +27,6 @@ pub(crate) const SESSION_ORIGIN_COLUMNS: [(&str, &str); 3] = [
     ("origin_task_id", "TEXT"),
 ];
 
-fn has_column(tx: &Transaction<'_>, table: &str, name: &str) -> Result<bool> {
-    Ok(tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
-        params![table, name],
-        |row| row.get(0),
-    )?)
-}
-
-fn has_table(tx: &Transaction<'_>, name: &str) -> Result<bool> {
-    Ok(tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
-        params![name],
-        |row| row.get(0),
-    )?)
-}
-
 /// Apply the v44 shape inside the caller's transaction.
 pub(crate) fn migrate_v43_to_v44_tx(tx: &Transaction<'_>) -> Result<()> {
     for (column, definition) in SESSION_ORIGIN_COLUMNS {

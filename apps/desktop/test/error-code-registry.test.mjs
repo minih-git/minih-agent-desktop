@@ -23,8 +23,24 @@ const documented = new Set(
 function hostEmittedCodes() {
   const codes = new Set();
   const rpc = read("crates/host-core/src/rpc/mod.rs");
-  for (const m of rpc.matchAll(/rpc_err\(\s*-?\d+,\s*[^;]*?"([A-Z][A-Z0-9_]+)"\s*,?\s*\)/gs)) {
+  // The dispatcher names a code either literally or through the canonical
+  // constructor, which fixes the string; both forms are read here so the
+  // one-table refactor cannot quietly shrink what this test covers.
+  for (const m of rpc.matchAll(/host_error(?:_with_data)?\(\s*"([A-Z][A-Z0-9_]+)"/g)) {
     codes.add(m[1]);
+  }
+  const constructors = {
+    invalid_params: "INVALID_PARAMS",
+    invalid_argument: "INVALID_ARGUMENT",
+    not_found: "NOT_FOUND",
+    session_not_found: "SESSION_NOT_FOUND",
+    conflict: "CONFLICT",
+    internal: "INTERNAL",
+    unauthorized: "UNAUTHORIZED",
+    unsupported: "UNSUPPORTED",
+  };
+  for (const [constructor, code] of Object.entries(constructors)) {
+    if (new RegExp(`\\b${constructor}\\(`).test(rpc)) codes.add(code);
   }
   for (const m of rpc.matchAll(/plan_rpc_err\("([A-Z][A-Z0-9_]+)/g)) codes.add(m[1]);
   const tools = read("crates/host-core/src/tools/mod.rs");

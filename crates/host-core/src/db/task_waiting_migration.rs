@@ -21,6 +21,7 @@
 //! `sessions` and one orphan row on a real user file refused the whole upgrade,
 //! so every later step to this table stays additive.
 
+use super::schema_probe::{has_column, has_table};
 use super::{anyhow, Connection, Path, Result};
 use rusqlite::Transaction;
 
@@ -43,14 +44,6 @@ pub(crate) fn task_waiting_ddl() -> String {
         .map(|(column, definition)| format!("ALTER TABLE tasks ADD COLUMN {column} {definition};"))
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-fn has_column(tx: &Transaction<'_>, table: &str, column: &str) -> Result<bool> {
-    Ok(tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
-        rusqlite::params![table, column],
-        |row| row.get(0),
-    )?)
 }
 
 pub(crate) fn migrate_v36_to_v37_tx(tx: &Transaction<'_>) -> Result<()> {

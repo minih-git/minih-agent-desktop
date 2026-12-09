@@ -1,6 +1,7 @@
 import type { AgentEvent, SessionSource } from "@minih-agent/shared";
 import type { AgentSidecar } from "../agent-sidecar";
 import type { RemoteHostsBoot } from "../bootstrap/remote-hosts";
+import { isRecord } from "@minih-agent/shared";
 
 type SidecarPort = Pick<AgentSidecar, "onNotification">;
 type RemoteEventPort = Pick<RemoteHostsBoot, "subscribeSession">;
@@ -91,10 +92,6 @@ export function subscribeLiveSessionEvents(input: {
       results.delete(envelope.turnId);
     }
   });
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {

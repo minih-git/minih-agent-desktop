@@ -3,6 +3,7 @@ import type {
   PluginCapability,
   PluginSummary,
 } from "@minih-agent/shared";
+import { formatByteSize } from "@minih-agent/shared";
 
 export type TabId = "installed" | "market" | "schedules";
 
@@ -185,13 +186,6 @@ export function orderPermissions(permissions: readonly string[] | undefined): st
       RISK_WEIGHT[permissionRisk(a)] - RISK_WEIGHT[permissionRisk(b)] ||
       a.localeCompare(b),
   );
-}
-
-export function formatBytes(size?: number): string {
-  if (!size || size <= 0) return "—";
-  if (size < 1024) return `${size} B`;
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
-  return `${(size / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 export function formatDate(value: string | undefined, locale: string): string {

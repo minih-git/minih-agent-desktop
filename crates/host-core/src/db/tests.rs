@@ -69,16 +69,6 @@ fn project_memory_is_path_scoped_and_bounded() {
     );
 }
 
-fn table_exists(conn: &Connection, name: &str) -> bool {
-    conn.query_row(
-        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
-        params![name],
-        |r| r.get::<_, i64>(0),
-    )
-    .map(|n| n > 0)
-    .unwrap_or(false)
-}
-
 #[test]
 fn v14_database_migrates_to_v15_with_the_turn_queue() {
     let dir = tempfile::tempdir().unwrap();
@@ -96,7 +86,7 @@ fn v14_database_migrates_to_v15_with_the_turn_queue() {
     }
     let db = Database::open(&path).unwrap();
     assert_eq!(schema_version(db.conn()), SCHEMA_VERSION);
-    assert!(table_exists(db.conn(), "turn_queue"));
+    assert!(has_table(db.conn(), "turn_queue").unwrap());
     assert!(migration_backup_path(&path, 14).exists());
 }
 
@@ -505,7 +495,7 @@ fn v20_database_migrates_the_session_checklist_with_a_backup() {
 
     let db = Database::open(&path).unwrap();
     assert_eq!(schema_version(db.conn()), SCHEMA_VERSION);
-    assert!(table_exists(db.conn(), "session_todo"));
+    assert!(has_table(db.conn(), "session_todo").unwrap());
     assert!(migration_backup_path(&path, 20).exists());
     assert_readable_migration_backup(&path, 20);
     let todo_columns: i64 = db
@@ -545,7 +535,7 @@ fn v20_database_migrates_the_session_checklist_with_a_backup() {
     downgrade_to_v20(&path);
     let db = Database::open(&path).unwrap();
     assert_eq!(schema_version(db.conn()), SCHEMA_VERSION);
-    assert!(table_exists(db.conn(), "session_todo"));
+    assert!(has_table(db.conn(), "session_todo").unwrap());
     drop(db);
     {
         let conn = Connection::open(&path).unwrap();
@@ -553,7 +543,7 @@ fn v20_database_migrates_the_session_checklist_with_a_backup() {
     }
     let db = Database::open(&path).unwrap();
     assert_eq!(schema_version(db.conn()), SCHEMA_VERSION);
-    assert!(table_exists(db.conn(), "session_todo"));
+    assert!(has_table(db.conn(), "session_todo").unwrap());
     assert_eq!(
         db.conn()
             .query_row("SELECT COUNT(*) FROM session_todo", [], |row| row
@@ -638,7 +628,7 @@ fn fresh_open_creates_latest_schema() {
         "session_import_origins",
         "session_todo",
     ] {
-        assert!(table_exists(db.conn(), table), "missing {table}");
+        assert!(has_table(db.conn(), table).unwrap(), "missing {table}");
     }
     let thinking_column: (String, String) = db
         .conn()
@@ -734,7 +724,7 @@ fn migrates_v13_plugin_session_schema() {
 
     let db = Database::open(&path).unwrap();
     assert_eq!(schema_version(db.conn()), SCHEMA_VERSION);
-    assert!(table_exists(db.conn(), "session_import_origins"));
+    assert!(has_table(db.conn(), "session_import_origins").unwrap());
     assert_eq!(
         db.conn()
             .query_row(
@@ -801,7 +791,7 @@ fn archives_pre_v7_database_and_starts_fresh() {
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
     assert_eq!(version, SCHEMA_VERSION);
-    assert!(table_exists(db.conn(), "messages"));
+    assert!(has_table(db.conn(), "messages").unwrap());
 }
 
 #[test]
@@ -932,7 +922,7 @@ fn migrates_v7_chat_modes_settings_and_scheduled_values_to_plan() {
             "nested": { "operatingMode": "chat" }
         })
     );
-    assert!(table_exists(db.conn(), "plan_approvals"));
+    assert!(has_table(db.conn(), "plan_approvals").unwrap());
     let index_count: i64 = db
         .conn()
         .query_row(
@@ -1566,7 +1556,7 @@ fn migrates_v12_by_dropping_a2a_tables() {
         "a2a_artifacts",
         "a2a_push_configs",
     ] {
-        assert!(!table_exists(db.conn(), table), "leftover {table}");
+        assert!(!has_table(db.conn(), table).unwrap(), "leftover {table}");
     }
     drop(db);
     assert_readable_migration_backup(&path, 12);

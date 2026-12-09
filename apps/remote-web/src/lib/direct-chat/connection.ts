@@ -18,6 +18,7 @@
 import type { MinihRouterModel } from "@minih-agent/shared";
 
 import { modelCapability } from "./catalog.js";
+import { isRecord } from "@minih-agent/shared";
 
 export const DIRECT_CHAT_CONNECTION_KEY = "minih.remote-web.direct-chat.v1";
 
@@ -53,10 +54,6 @@ export type DirectChatConnection = {
 };
 
 export type DirectChatStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function text(value: unknown): string {
   return typeof value === "string" ? value : "";

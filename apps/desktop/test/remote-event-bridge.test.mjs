@@ -317,3 +317,28 @@ test("recovery snapshot replaces pending cards, including after renderer reload 
   assert.deepEqual(states[1], states[0]);
   assert.deepEqual(states[2], { kind: "snapshot", sessionId: REMOTE_SESSION_ID, permissions: [], asks: [] });
 });
+
+test("an array payload is walked, because the bridge asks a different question than isRecord", async () => {
+  // `remote-event-bridge.ts` reads named fields off a payload without deciding it
+  // is a record, and the RACP protocol allows an array payload. The predicate is
+  // therefore not `@minih-agent/shared`'s `isRecord`, which refuses an array.
+  const { isRecord } = await import("@minih-agent/shared");
+  assert.equal(isRecord([]), false);
+
+  const bridge = createRemoteEventBridge({
+    hostKey: HOST_KEY,
+    emit: () => {},
+    setAttachState: () => {},
+  });
+  // A session-scoped envelope whose payload is an array must not throw: the
+  // bridge skips a payload whose fields it cannot read instead of rejecting the
+  // event outright.
+  assert.doesNotThrow(() =>
+    bridge.handle(
+      makeEnvelope({
+        kind: "session.updated",
+        payload: [{ id: HOST_SESSION_ID }],
+      }),
+    ),
+  );
+});

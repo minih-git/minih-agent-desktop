@@ -15,6 +15,7 @@
 import type { RacpPushPlatform } from "@minih-agent/shared";
 
 import { credentialHeaders, type HostCredential } from "./credential-port.js";
+import { isRecord } from "@minih-agent/shared";
 
 /** The pieces of `@capacitor/push-notifications` this module uses. */
 export type PushPlugin = {
@@ -63,10 +64,6 @@ export type PushRegistrationResult =
   | { ok: true; disabled: true }
   /** Nothing to register with: the plugin gave no token, or the request failed. */
   | { ok: false; reason: "permission" | "no-token" | "request-failed"; message?: string };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /**
  * `PUT /v1/push/registration`. The provider token travels in the body and is

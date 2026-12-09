@@ -15,6 +15,7 @@
  * token is still a valid entry (it simply yields no credential to the browser
  * port).
  */
+import { isRecord } from "@minih-agent/shared";
 
 export const HOST_REGISTRY_STORAGE_KEY = "minih.remote-web.hosts.v1";
 
@@ -79,10 +80,6 @@ export function createMemoryStorage(initial: Record<string, string> = {}): Regis
       values.delete(key);
     },
   };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /**

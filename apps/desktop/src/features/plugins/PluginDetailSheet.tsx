@@ -9,9 +9,10 @@ import {
   IconX,
 } from "../../components/icons";
 import { Markdown } from "../../components/Markdown";
+import { formatByteSize } from "@minih-agent/shared";
+
 import { openHttpUrl } from "../../lib/open-http-url";
 import {
-  formatBytes,
   formatDate,
   monogram,
   permissionLabel,
@@ -126,7 +127,7 @@ export function PluginDetailSheet({
                                   <span className="plugins-dot" aria-hidden>
                                     ·
                                   </span>
-                                  {formatBytes(activeVersion.sizeBytes)}
+                                  {formatByteSize(activeVersion.sizeBytes)}
                                 </>
                               ) : null}
                             </>
@@ -318,7 +319,7 @@ export function PluginDetailSheet({
                                   </span>
                                 ) : (
                                   <>
-                                    {formatBytes(version.sizeBytes)}
+                                    {formatByteSize(version.sizeBytes)}
                                     <span className="plugins-dot" aria-hidden>
                                       ·
                                     </span>

@@ -3,15 +3,17 @@ import test from "node:test";
 import { register } from "node:module";
 register(new URL("./helpers/ts-import-hooks.mjs", import.meta.url));
 const {
-  DEFAULT_DAILY_TOKEN_BUDGET,
-  MAX_DAILY_TOKEN_BUDGET,
-  MIN_DAILY_TOKEN_BUDGET,
   dailyTokenBudget,
   extractionEnabled,
   extractionModelOptions,
   extractionPaused,
   localDay,
 } = await import("../src/lib/learned-memory-extraction.ts");
+const {
+  DEFAULT_LEARNED_MEMORY_DAILY_TOKEN_BUDGET: DEFAULT_DAILY_TOKEN_BUDGET,
+  MAX_LEARNED_MEMORY_DAILY_TOKEN_BUDGET: MAX_DAILY_TOKEN_BUDGET,
+  MIN_LEARNED_MEMORY_DAILY_TOKEN_BUDGET: MIN_DAILY_TOKEN_BUDGET,
+} = await import("../../../packages/shared/src/learned-memory-budget.ts");
 
 // ADR agent-long-term-memory §4 and D668 item 1: learning is off by default,
 // cannot be on without a model, and its settings are device-local. These are

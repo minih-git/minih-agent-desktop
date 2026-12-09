@@ -32,7 +32,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
-use super::{rpc_err, AppState, JsonRpcError};
+use super::{host_error, internal, invalid_params, AppState, JsonRpcError};
 use crate::db::Database;
 
 #[cfg(test)]
@@ -69,10 +69,9 @@ pub(super) async fn handle(
         "plugin.tcpUsage.record" => record(state, &params).await,
         "plugin.tcpUsage.summary" => summary(state, &params).await,
         "plugin.tcpUsage.purge" => purge(state, &params).await,
-        _ => Err(rpc_err(
-            -32601,
-            format!("method not found: {method}"),
+        _ => Err(host_error(
             "METHOD_NOT_FOUND",
+            format!("method not found: {method}"),
         )),
     }
 }
@@ -102,10 +101,6 @@ struct RecordSample {
     bytes_in: i64,
     #[serde(default)]
     bytes_out: i64,
-}
-
-fn invalid_params(message: impl std::fmt::Display) -> JsonRpcError {
-    rpc_err(-32602, message.to_string(), "INVALID_PARAMS")
 }
 
 /// The host's own local calendar day. Read per request, never cached: a host
@@ -229,14 +224,10 @@ async fn record(state: Arc<Mutex<AppState>>, params: &Value) -> Result<Value, Js
     // keeps a flush that loses the uninstall race from recreating the rows the
     // purge just deleted.
     if st.plugins.get(&plugin_id).is_none() {
-        return Err(rpc_err(
-            -32602,
-            "plugin is not installed",
-            "PLUGIN_NOT_FOUND",
-        ));
+        return Err(host_error("PLUGIN_NOT_FOUND", "plugin is not installed"));
     }
     let applied = apply_batch(st.db.conn(), &plugin_id, &samples)
-        .map_err(|error| rpc_err(-32000, error.to_string(), "INTERNAL"))?;
+        .map_err(|error| internal(error.to_string()))?;
     tracing::debug!(
         method = "plugin.tcpUsage.record",
         plugin_id,
@@ -347,7 +338,7 @@ async fn summary(state: Arc<Mutex<AppState>>, params: &Value) -> Result<Value, J
     // rows left to read (they were purged), and an empty rollup is a truthful
     // answer for an id this host has never seen.
     summarize(&st.db, &request.plugin_id, local_today())
-        .map_err(|error| rpc_err(-32000, error.to_string(), "INTERNAL"))
+        .map_err(|error| internal(error.to_string()))
 }
 
 // ---- purge --------------------------------------------------------------
@@ -384,10 +375,8 @@ pub(crate) fn purge_plugin(db: &Database, plugin_id: &str) -> Result<usize> {
 pub(super) fn purge_after_uninstall(db: &Database, plugin_id: &str) -> Result<(), JsonRpcError> {
     purge_plugin(db, plugin_id).map(|_| ()).map_err(|error| {
         tracing::warn!(plugin = plugin_id, %error, "plugin tcp usage purge failed");
-        rpc_err(
-            -32000,
+        internal(
             "TCP traffic cleanup failed due to a storage error; the plugin may already be removed",
-            "INTERNAL",
         )
     })
 }
@@ -398,7 +387,7 @@ async fn purge(state: Arc<Mutex<AppState>>, params: &Value) -> Result<Value, Jso
         return Err(invalid_params("pluginId must not be empty"));
     }
     let st = state.lock().await;
-    let deleted = purge_plugin(&st.db, &request.plugin_id)
-        .map_err(|error| rpc_err(-32000, error.to_string(), "INTERNAL"))?;
+    let deleted =
+        purge_plugin(&st.db, &request.plugin_id).map_err(|error| internal(error.to_string()))?;
     Ok(json!({ "deleted": deleted }))
 }

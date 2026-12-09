@@ -12,13 +12,16 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { AppSettings, ProviderPublic } from "@minih-agent/shared";
+import {
+  MAX_LEARNED_MEMORY_DAILY_TOKEN_BUDGET,
+  MIN_LEARNED_MEMORY_DAILY_TOKEN_BUDGET,
+  type AppSettings,
+  type ProviderPublic,
+} from "@minih-agent/shared";
 import { SettingsRow } from "../../features/settings/primitives";
 import { api } from "../../lib/api";
 import { Input, SettingsToggle } from "../ui";
 import {
-  MAX_DAILY_TOKEN_BUDGET,
-  MIN_DAILY_TOKEN_BUDGET,
   dailyTokenBudget,
   extractionEnabled,
   extractionModelOptions,
@@ -207,8 +210,8 @@ export function ExtractionBudgetRow({
     const parsed = Number(draft.trim());
     const next =
       Number.isInteger(parsed) &&
-      parsed >= MIN_DAILY_TOKEN_BUDGET &&
-      parsed <= MAX_DAILY_TOKEN_BUDGET
+      parsed >= MIN_LEARNED_MEMORY_DAILY_TOKEN_BUDGET &&
+      parsed <= MAX_LEARNED_MEMORY_DAILY_TOKEN_BUDGET
         ? parsed
         : current;
     setDraft(String(next));
@@ -226,8 +229,8 @@ export function ExtractionBudgetRow({
       <div className="settings-number-control">
         <Input
           type="number"
-          min={MIN_DAILY_TOKEN_BUDGET}
-          max={MAX_DAILY_TOKEN_BUDGET}
+          min={MIN_LEARNED_MEMORY_DAILY_TOKEN_BUDGET}
+          max={MAX_LEARNED_MEMORY_DAILY_TOKEN_BUDGET}
           step={1000}
           inputMode="numeric"
           value={draft}

@@ -15,18 +15,18 @@ in batches 1–3.
 | B2 | Budget disagreement between Settings and the jobs | done (batch 2) |
 | D4 | Model key → `formatModelKey` / `parseModelKey` | done (batch 3) |
 | B3 | Embeddings key with an empty part reached a provider | done (batch 3) |
-| 4 | D3 Project path key + display name → shared project-path module | done (batch 4) |
+| 4 | D3 Project path key + display name → shared project-path module (B4, B5) | done (batch 4) |
 | 5 | S1 + S2 Size ratchet with per-file ceilings; `check-architecture.mjs` ENOBUFS | done (batch 5) |
-| 6 | D5 Rust host error constructors; spec-table drift (B7) | open, P1 decided |
-| 7 | D6 Rust RPC param readers ×3 (B5) | open |
-| 8 | D7 Byte formatting ×7 (B6) | open |
-| 9 | D8 Relative time ×3 in desktop | open |
-| 10 | D9 Rust `has_column` ×11 / `has_table` ×4 | open |
-| 11 | D10 `isRecord` ×38 | open |
-| 12 | S3 `any` ratchet | open |
-| 13 | D11 Dead `usageTokenTotal`; `positiveTokenCount` ×3 | open |
-| 14 | D12 Rust `now_ms` ×3 | open |
-| 15 | Final field test (three fresh plans) | open |
+| 6 | D5 Rust host error constructors; spec-table drift (B7) | done (batch 6) |
+| 7 | D6 Rust RPC param readers ×3 (B6) | done (batch 7) |
+| 8 | D7 Byte formatting ×7 (B9) | done (batch 8) |
+| 9 | D8 Relative time ×3 in desktop (B10, B11) | done (batch 9) |
+| 10 | D9 Rust `has_column` ×11 / `has_table` ×4 | done (batch 10) |
+| 11 | D10 `isRecord` ×38 | done (batch 11) |
+| 12 | S3 `any` ratchet | done (batch 12) |
+| 13 | D11 Dead `usageTokenTotal`; `positiveTokenCount` ×3 | done (batch 8) |
+| 14 | D12 Rust `now_ms` ×3 | done (batch 10) |
+| 15 | Final field test (three fresh plans) | done (field test, see [report.md](report.md)) |
 
 ## Item 5 sub-items
 
@@ -108,7 +108,21 @@ in batches 1–3.
   the shared module agree on every stored value) and
   `packages/shared/src/learned-memory-budget.test.ts` (the clamp table).
 
-### B3 (batch 4) — one folder was several projects, and one folder changed colour
+### B3 (batch 3) — an embeddings key with an empty part reached the provider
+
+- **Who is affected:** a plugin calling `pi.embeddings.embed` with `/model` or
+  `provider/`. The upstream check was `modelKey.includes("/")`, so both passed;
+  the call then took everything after the first `/` and sent either an empty
+  `providerId` upstream or an empty `model` to the provider.
+- **Repro:** `normalizeEmbeddingsInput({ modelKey: "/bge-m3", texts: ["ok"] })`
+  and `{ modelKey: "router/" }` were accepted; with the old validator restored,
+  `test/plugin-embeddings.test.mjs` fails those two cases.
+- **Fix:** validation and the model-id read both use `parseModelKey`, which
+  refuses a key with an empty part. The refusal is the documented
+  `INVALID_ARGUMENT`.
+- **Test:** `apps/desktop/test/plugin-embeddings.test.mjs` (two new cases).
+
+### B4 (batch 4) — one folder was several projects, and one folder changed colour
 
 - **Who is affected:** anyone on Windows, or with a path stored by an older
   build. The session-project list kept `C:/` as `C:/` but the sidebar's other
@@ -127,7 +141,7 @@ in batches 1–3.
 - **Tests:** `apps/desktop/test/project-path-key.test.mjs` (2 of 5 failed before
   the fix).
 
-### B4 (batch 4) — a whitespace-only project name blanked the topbar
+### B5 (batch 4) — a whitespace-only project name blanked the topbar
 
 - **Who is affected:** a project whose saved name is spaces only (hand-edited
   preferences, or a name field that once accepted them).
@@ -140,34 +154,26 @@ in batches 1–3.
 - **Test:** `apps/desktop/test/project-display-name.test.mjs`, which carries the
   pre-fix label rule inline and compares against it.
 
-### B3 — an embeddings key with an empty part reached the provider
+## G0 hardening — done (batch 13)
 
-- **Who is affected:** a plugin calling `pi.embeddings.embed` with `/model` or
-  `provider/`. The upstream check was `modelKey.includes("/")`, so both passed;
-  the call then took everything after the first `/` and sent either an empty
-  `providerId` upstream or an empty `model` to the provider.
-- **Repro:** `normalizeEmbeddingsInput({ modelKey: "/bge-m3", texts: ["ok"] })`
-  and `{ modelKey: "router/" }` were accepted; with the old validator restored,
-  `test/plugin-embeddings.test.mjs` fails those two cases.
-- **Fix:** validation and the model-id read both use `parseModelKey`, which
-  refuses a key with an empty part. The refusal is the documented
-  `INVALID_ARGUMENT`.
-- **Test:** `apps/desktop/test/plugin-embeddings.test.mjs` (two new cases).
+Recorded as follow-ups after batches 1–3 and closed by batch 13.
 
-## G0 hardening (follow-ups from the batch 1–3 review, not implemented)
+1. **Allow entries are whole-file globs** — done: an entry may carry `match` and
+   then exempts only the lines it names; no non-canonical, non-test entry is
+   whole-file any more, and a whole-file entry over a clean file now fails as dead.
+2. **The renderer's budget aliases** — done: `DEFAULT_/MIN_/MAX_DAILY_TOKEN_BUDGET`
+   are deleted and the component plus both desktop tests read the shared
+   `*_LEARNED_MEMORY_DAILY_TOKEN_BUDGET` names.
+3. **The `as \{[^}]*errorCode` pattern was too broad** — done: it now requires the
+   assertion to close a statement or expression, so a producer that only *builds*
+   the shape needs no allow.
 
-Recorded so the next batch does not rediscover them.
+## Follow-ups
 
-1. **Allow entries are whole-file globs.** `rpc-error-code` has 18 allow entries
-   covering whole files, including the 7.4k-LOC `plugin-runtime.ts`; any new copy
-   *inside* an allowed file passes today. Plan: allow by symbol or line range with
-   a reason, and narrow the `as \{[^}]*errorCode` pattern so producers (which only
-   *build* the shape) need no allow at all.
-2. **The renderer's budget aliases fail the deletion test.**
-   `DEFAULT_DAILY_TOKEN_BUDGET` / `MIN_` / `MAX_` in
-   `src/lib/learned-memory-extraction.ts` re-export the shared names; `DEFAULT`
-   has only test consumers and `LearnedMemoryRows.tsx` can import the shared names
-   directly. Deleting the aliases would push no complexity onto callers.
+The programme is complete; what it deliberately did not do is listed in
+[report.md](report.md) § Follow-ups (inline Rust parameter reads, inline TS `.code`
+casts, the learned-memory run gate, directory-exists checks, a missing spec row for
+`task.archive`, the baseline-flaky tests, and a local Windows cross-check).
 
 ## Recorded, not doing
 
@@ -186,12 +192,13 @@ Recorded so the next batch does not rediscover them.
 ### P1 — Rust numeric wire codes contradicting the spec table (decided 2026-12-08)
 
 Correct the numeric slot to the one the spec table documents; the string
-`errorCode` never changes. `crates/host-core/src/rpc/mod.rs:4088` writes
+`errorCode` never changes. `crates/host-core/src/rpc/mod.rs:4088` wrote
 `1001` for `INVALID_ARGUMENT` (documented as `1002`), and
-`plugin_tasks_rpc.rs:296` writes `1003` for `PERMISSION_DENIED`; the documented
-slot is used instead. Undocumented pairs (`INVALID_ARGUMENT` on `1002`) are
-*added* to the spec table. This belongs to item 6, a later batch: it is a wire
-change and gets its own commit with the table test.
+`plugin_tasks_rpc.rs:296` wrote `1003` for `PERMISSION_DENIED` (documented as
+`1013`); both use the documented slot now. Undocumented pairs
+(`INVALID_ARGUMENT` on `1002`, and the 33 others batch 6 found) are *added* to
+the spec table. Landed in batch 6 with `errors_tests.rs` comparing the Rust
+table and §7 in both directions.
 
 ### P2 — Project path key case sensitivity (decided 2026-12-08)
 

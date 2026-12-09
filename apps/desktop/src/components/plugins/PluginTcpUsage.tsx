@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../../lib/api";
-import { formatBytes } from "../../features/plugins/model";
+import { formatByteSize } from "@minih-agent/shared";
 
 type Usage = Awaited<ReturnType<typeof api.getPluginTcpUsage>>;
 
@@ -26,7 +26,7 @@ export function PluginTcpUsage({ pluginId }: { pluginId: string }) {
 export function PluginTcpUsageContent({ usage, error }: { usage: Usage | null; error: string | null }) {
   const { t } = useTranslation();
 
-  const size = (bytes: number) => bytes === 0 ? "0 B" : formatBytes(bytes);
+  const size = (bytes: number) => formatByteSize(bytes, { zero: "zero" });
   return (
     <section className="plugins-setting-row" aria-label={t("plugins.tcpUsage")}>
       <div className="plugins-setting-copy">

@@ -375,17 +375,6 @@ pub fn relocate(source: &Path, destination: &Path) -> Result<()> {
     Ok(())
 }
 
-fn column_exists(connection: &Connection, table: &str, column: &str) -> Result<bool> {
-    let mut statement = connection.prepare(&format!("PRAGMA table_info({table})"))?;
-    let names = statement.query_map([], |row| row.get::<_, String>(1))?;
-    for name in names {
-        if name? == column {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
 fn relocate_database(roots: &Roots) -> Result<()> {
     let path = roots.destination.join("pi.sqlite");
     if !regular_file(&path)? {
@@ -412,7 +401,7 @@ fn relocate_database(roots: &Roots) -> Result<()> {
         ("memory_tombstones", "scope_key", false),
         ("memory_session_state", "scope_key", false),
     ] {
-        if !column_exists(&transaction, table, column)? {
+        if !crate::db::has_column(&transaction, table, column)? {
             continue;
         }
         let rows = {
@@ -447,7 +436,7 @@ fn relocate_database(roots: &Roots) -> Result<()> {
             }
         }
     }
-    if column_exists(&transaction, "kv", "value_json")? {
+    if crate::db::has_column(&transaction, "kv", "value_json")? {
         let rows = {
             let mut statement = transaction.prepare("SELECT ns, key, value_json FROM kv WHERE ns IN ('app','ui','projectGroups','projectMemory','projectInstructions')")?;
             let rows = statement

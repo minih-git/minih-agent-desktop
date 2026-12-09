@@ -8,6 +8,7 @@ import {
 } from "./subagent-topology";
 import { isDelegationStartTool } from "./tool-display";
 import { toolResultPayload } from "./tool-presentation";
+import { asRecord } from "@minih-agent/shared";
 
 /** One row of the session's subagent roster. */
 export type SessionSubagentEntry = {
@@ -41,12 +42,6 @@ const OUTCOMES = new Set<SubagentOutcome>([
   "stopped",
   "denied",
 ]);
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
 
 function timestamp(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value >= 0

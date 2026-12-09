@@ -35,6 +35,7 @@
 //!   row leaves it NULL, which the inspection reads as "unknown" and stays
 //!   silent about.
 
+use super::schema_probe::{has_column, has_table};
 use super::{anyhow, Connection, Path, Result};
 use rusqlite::Transaction;
 
@@ -221,14 +222,6 @@ pub(crate) fn bot_memory_ddl() -> String {
         .map(|(column, definition)| format!("ALTER TABLE tasks ADD COLUMN {column} {definition};"))
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-fn has_column(tx: &Transaction<'_>, table: &str, column: &str) -> Result<bool> {
-    Ok(tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
-        rusqlite::params![table, column],
-        |row| row.get(0),
-    )?)
 }
 
 /// Rebuild `memory_entries`: create the widened table, copy every row in its
