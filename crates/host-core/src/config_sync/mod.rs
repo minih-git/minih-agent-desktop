@@ -36,6 +36,29 @@ pub(crate) const MAX_RESOURCES: usize = 4096;
 pub(crate) const MAX_RETAINED_REVISIONS: usize = 30;
 /// A vault publishes at most this many devices in its roster.
 pub(crate) const MAX_DEVICES: usize = 32;
+/// The approval reasons this build asks the user for, mirroring
+/// `CONFIG_SYNC_APPROVAL_REASONS` in `packages/shared/src/types/config-sync.ts`.
+///
+/// `load_pending` drops anything else, and `status` counts only these, so the
+/// interface always has a card for every approval that makes a device wait.
+pub(crate) const APPROVAL_REASONS: [&str; 4] = [
+    "securityChange",
+    "credential",
+    "pluginInstall",
+    "dependency",
+];
+
+/// Whether an entity id names one side of a v1 conflict candidate rather than a
+/// record. The migration folds those; one that arrives in a bundle is dropped.
+pub(crate) fn is_conflict_candidate(entity_id: &str) -> bool {
+    entity_id.ends_with(":local") || entity_id.ends_with(":remote")
+}
+
+/// Whether this build asks the user about `reason`.
+pub(crate) fn approval_reason_is_asked(reason: &str) -> bool {
+    APPROVAL_REASONS.contains(&reason)
+}
+
 /// The stored configuration format name. Unchanged across versions so an older
 /// build reports an unsupported version rather than an unknown format.
 pub(crate) const FORMAT: &str = "minih-agent-desktop-config-sync-router";

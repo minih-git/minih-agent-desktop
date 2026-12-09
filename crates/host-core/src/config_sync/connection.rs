@@ -1,4 +1,5 @@
 use super::*;
+use crate::config_sync::transport::validate_root;
 use sha2::{Digest, Sha256};
 
 /// The vendor key of the Minih Router account row in the providers store.
@@ -98,15 +99,46 @@ pub(super) fn control_root(base_url: &str) -> String {
     value
 }
 
-/// Prefer the EasyTier LAN endpoint when it is reachable, like the chat path.
+/// Prefer the EasyTier LAN endpoint when the plan allows it, and fall back to
+/// the account's public address when the network policy refuses that address.
+///
+/// Strict policy allows no plaintext HTTP, and the LAN endpoint is a loopback
+/// forward. Refusing to build a transport there left sync dead while the tunnel
+/// was healthy, so the policy decides which resolved address may be used; the
+/// policy itself is never relaxed (§11) and neither validator is bypassed.
 pub(super) async fn account_transport(account: &ResolvedAccount) -> Result<RouterTransport> {
     let resolved =
         crate::easytier_net::resolve_minih_router_endpoint(Some(&account.base_url)).await;
+    let allow_insecure_http = crate::network_policy::relaxed();
+    let (root, fallback) = endpoint_plan(&resolved, allow_insecure_http);
     RouterTransport::new(&RouterConfig {
-        root: control_root(&resolved.active_base_url),
+        root: control_root(&root),
+        fallback_root: fallback.as_deref().map(control_root),
         access_key: account.access_key.clone(),
-        allow_insecure_http: crate::network_policy::relaxed(),
+        allow_insecure_http,
     })
+}
+
+/// The address to use first and the one to retry on, when there is one.
+///
+/// The LAN address is used exactly when the policy allows it. Otherwise the
+/// account's public address is used and the LAN address is dropped, because it
+/// cannot be tried under this policy at all. `None` means there is nothing else
+/// to try.
+fn endpoint_plan(
+    resolved: &crate::easytier_net::MinihRouterResolvedEndpoint,
+    allow_insecure_http: bool,
+) -> (String, Option<String>) {
+    let public = resolved.fallback_base_url.trim().to_string();
+    let lan = resolved.active_base_url.trim().to_string();
+    if lan.is_empty() || lan == public {
+        return (public, None);
+    }
+    if validate_root(&lan, allow_insecure_http).is_ok() {
+        (lan, Some(public))
+    } else {
+        (public, None)
+    }
 }
 
 /// Validate the stored configuration against the live account. The account is
@@ -287,6 +319,7 @@ pub(super) fn config_from_input(
         app_version: same_state.and_then(|v| v.app_version.clone()),
         last_gc_at: same_state.and_then(|v| v.last_gc_at.clone()),
         join_strategy,
+        v1_pending_retired: same_state.is_some_and(|v| v.v1_pending_retired),
     })
 }
 
@@ -313,6 +346,53 @@ pub(crate) mod tests {
             control_root("https://router.hmini.org"),
             "https://router.hmini.org"
         );
+    }
+
+    /// The address sync uses under each policy, and what it may retry on.
+    ///
+    /// A healthy tunnel resolves to a loopback forward. Strict policy cannot use
+    /// plaintext HTTP at all, so sync uses the account's public address there;
+    /// relaxed policy uses the forward and keeps the public address for a retry.
+    #[test]
+    fn endpoint_plan_follows_the_network_policy() {
+        let resolved = crate::easytier_net::MinihRouterResolvedEndpoint {
+            active_base_url: "http://127.0.0.1:41234/v1".into(),
+            fallback_base_url: "https://router.hmini.org/v1".into(),
+            using_lan: true,
+            mode: crate::easytier_net::EasyTierEffectiveMode::NoTun,
+            effective_mode: crate::easytier_net::EasyTierEffectiveMode::NoTun,
+            virtual_ipv4: Some("11.12.0.1".into()),
+            local_forward_url: Some("http://127.0.0.1:41234/v1".into()),
+        };
+        let (strict_root, strict_fallback) = endpoint_plan(&resolved, false);
+        assert_eq!(strict_root, "https://router.hmini.org/v1");
+        assert!(strict_fallback.is_none());
+        let (relaxed_root, relaxed_fallback) = endpoint_plan(&resolved, true);
+        assert_eq!(relaxed_root, "http://127.0.0.1:41234/v1");
+        assert_eq!(
+            relaxed_fallback.as_deref(),
+            Some("https://router.hmini.org/v1")
+        );
+    }
+
+    /// The public address is all that is left when the tunnel is not healthy.
+    #[test]
+    fn endpoint_plan_without_a_forward_uses_the_public_address() {
+        let resolved = crate::easytier_net::MinihRouterResolvedEndpoint {
+            active_base_url: "https://router.hmini.org/v1".into(),
+            fallback_base_url: "https://router.hmini.org/v1".into(),
+            using_lan: false,
+            mode: crate::easytier_net::EasyTierEffectiveMode::Disabled,
+            effective_mode: crate::easytier_net::EasyTierEffectiveMode::Disabled,
+            virtual_ipv4: None,
+            local_forward_url: None,
+        };
+        for allow_insecure_http in [false, true] {
+            assert_eq!(
+                endpoint_plan(&resolved, allow_insecure_http),
+                ("https://router.hmini.org/v1".to_string(), None)
+            );
+        }
     }
 
     #[test]

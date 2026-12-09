@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next";
+import { CONFIG_SYNC_APPROVAL_REASONS } from "@minih-agent/shared";
 import type { ConfigSyncPendingApproval } from "@minih-agent/shared";
 import { Button } from "../ui";
 import { SettingsCard } from "../../features/settings/primitives";
@@ -11,7 +12,7 @@ import { SettingsCard } from "../../features/settings/primitives";
  * other domain applies automatically, and a merge is decided by the host on
  * entity clocks, so nothing here is a conflict to pick a side on.
  */
-const ASKED_REASONS = ["securityChange", "credential", "pluginInstall", "dependency"] as const;
+const ASKED_REASONS = CONFIG_SYNC_APPROVAL_REASONS;
 
 type AskedReason = (typeof ASKED_REASONS)[number];
 

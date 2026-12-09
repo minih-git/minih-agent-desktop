@@ -1506,6 +1506,8 @@ sklm: {
       previewMapping: "需要對應：{{count}}",
       skippedPackagesTitle: "技能目錄過大，需要你確認",
       skippedPackagesDescription: "這些目錄超過單一加密資源包的上限，檔案無法一起上傳。請選擇本機同步的內容：只同步 SKILL.md，或完全不同步——之前同步過的技能會從其他裝置上移除。",
+      skippedNoticesTitle: "未參與同步的項目",
+      skippedNoticesDescription: "本機無法讀取或不屬於本機的項目會在這裡列出，無需你處理。",
       skillPackageChoice: {
         document: "只同步文件",
         skip: "不同步",

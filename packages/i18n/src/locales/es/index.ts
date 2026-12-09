@@ -1514,6 +1514,8 @@ sklm: {
       previewMapping: "Mapping required: {{count}}",
       skippedPackagesTitle: "Skills demasiado grandes para sincronizar",
       skippedPackagesDescription: "Estas carpetas superan un único paquete cifrado, así que sus archivos no pueden viajar. Elige qué sincroniza este dispositivo: solo el SKILL.md o nada; un skill sincronizado antes se elimina de los demás dispositivos.",
+      skippedNoticesTitle: "Excluidos de la sincronización",
+      skippedNoticesDescription: "Este dispositivo informa lo que no puede leer o no le pertenece. No hay nada que responder.",
       skillPackageChoice: {
         document: "Sincronizar el documento",
         skip: "No sincronizar",

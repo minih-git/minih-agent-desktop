@@ -722,3 +722,90 @@ async fn a_package_over_the_file_bound_is_reported_and_keeps_its_resources() -> 
     let _ = record;
     Ok(())
 }
+
+/// The page answers with the entity id it was handed, and the host resolves it.
+#[tokio::test]
+async fn a_skill_choice_accepts_the_entity_id_the_page_was_given() -> Result<()> {
+    if run_in_isolated_process(
+        "config_sync::engine::behavior_tests::a_skill_choice_accepts_the_entity_id_the_page_was_given",
+    )? {
+        return Ok(());
+    }
+    let router = RouterFixture::start().await;
+    let directory = tempfile::tempdir()?;
+    let device = configure_test_device(directory.path(), router.endpoint()).await?;
+    {
+        let mut state = device.lock().await;
+        let record = state.user_skills.create(UserSkillInput {
+            id: Some("oversized-choice".into()),
+            name: Some("Oversized choice".into()),
+            level: Some("global".into()),
+            body: Some("Document only.".into()),
+            shape: Some("dir".into()),
+            ..UserSkillInput::default()
+        })?;
+        let root = PathBuf::from(&record.path)
+            .parent()
+            .expect("package root")
+            .to_path_buf();
+        fs::create_dir_all(&root)?;
+        for index in 0..=MAX_SKILL_PACKAGE_FILES {
+            fs::write(root.join(format!("file-{index}.txt")), b"x")?;
+        }
+    }
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let state = sync_now(device.clone(), tx.clone()).await?;
+    let entity_id = state
+        .get("skippedEntities")
+        .and_then(Value::as_array)
+        .and_then(|items| {
+            items.iter().find(|item| {
+                item.get("reason").and_then(Value::as_str) == Some("files")
+                    && item.get("entityId").is_some()
+            })
+        })
+        .and_then(|item| item.get("entityId"))
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .expect("the bound is reported with its entity id");
+    assert!(
+        entity_id.starts_with("skill:"),
+        "the page is handed a portable entity id: {entity_id}"
+    );
+    // The page sends that id back unchanged; the host resolves it to the folder
+    // name it stores.
+    let answered = set_skill_choice(
+        device.clone(),
+        json!({ "skillId": entity_id, "choice": "document" }),
+    )
+    .await?;
+    let stored = {
+        let state = device.lock().await;
+        load_config(&state)?
+            .expect("configured")
+            .oversized_skills
+            .get("oversized-choice")
+            .cloned()
+    };
+    assert_eq!(
+        stored.as_deref(),
+        Some("document"),
+        "the choice is stored under the skill folder name: {answered}"
+    );
+    // The older caller sends the folder name and keeps working.
+    set_skill_choice(
+        device.clone(),
+        json!({ "skillId": "oversized-choice", "choice": "skip" }),
+    )
+    .await?;
+    let stored = {
+        let state = device.lock().await;
+        load_config(&state)?
+            .expect("configured")
+            .oversized_skills
+            .get("oversized-choice")
+            .cloned()
+    };
+    assert_eq!(stored.as_deref(), Some("skip"));
+    Ok(())
+}

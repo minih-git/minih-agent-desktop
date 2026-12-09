@@ -284,9 +284,58 @@ pub(crate) async fn fixture_ignoring_preconditions() -> Fixture {
 fn config(endpoint: &str) -> RouterConfig {
     RouterConfig {
         root: endpoint.into(),
+        fallback_root: None,
         access_key: FIXTURE_KEY.into(),
         allow_insecure_http: true,
     }
+}
+
+#[tokio::test]
+async fn a_lan_forward_that_never_answers_retries_the_public_address() -> Result<()> {
+    // A healthy sync must not die because the tunnel forward accepted the
+    // connection and stayed silent: one retry on the account's public address.
+    let fixture = fixture(false).await;
+    let dead_forward = "http://127.0.0.1:9";
+    let transport = RouterTransport::new(&RouterConfig {
+        root: dead_forward.into(),
+        fallback_root: Some(fixture.endpoint.clone()),
+        access_key: FIXTURE_KEY.into(),
+        allow_insecure_http: true,
+    })?;
+    assert!(transport.probe().await?.conditional_writes);
+    assert!(
+        transport
+            .put_if_none("vault/one/head", b"body".to_vec())
+            .await?
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_reachable_lan_forward_is_used_without_touching_the_public_address() -> Result<()> {
+    let fixture = fixture(false).await;
+    let transport = RouterTransport::new(&RouterConfig {
+        root: fixture.endpoint.clone(),
+        fallback_root: Some("http://127.0.0.1:9".into()),
+        access_key: FIXTURE_KEY.into(),
+        allow_insecure_http: true,
+    })?;
+    assert!(transport.probe().await?.conditional_writes);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refused_public_address_is_not_accepted_as_a_fallback() -> Result<()> {
+    // The fallback goes through the same validator as the root: a strict policy
+    // never gains a plaintext public hop just because it was named second.
+    let refused = RouterTransport::new(&RouterConfig {
+        root: "http://127.0.0.1:9".into(),
+        fallback_root: Some("http://router.example.test".into()),
+        access_key: FIXTURE_KEY.into(),
+        allow_insecure_http: false,
+    });
+    assert!(refused.is_err());
+    Ok(())
 }
 
 #[tokio::test]
@@ -377,12 +426,14 @@ async fn unsafe_object_paths_are_rejected_locally() -> Result<()> {
 async fn http_root_requires_relaxed_policy_and_lan_host() -> Result<()> {
     let public_http = RouterConfig {
         root: "http://router.example.test".into(),
+        fallback_root: None,
         access_key: FIXTURE_KEY.into(),
         allow_insecure_http: true,
     };
     assert!(RouterTransport::new(&public_http).is_err());
     let https = RouterConfig {
         root: "https://router.example.test".into(),
+        fallback_root: None,
         access_key: FIXTURE_KEY.into(),
         allow_insecure_http: false,
     };
@@ -416,6 +467,7 @@ async fn auth_errors_map_to_fixed_messages_without_body_text() -> Result<()> {
 async fn network_failures_map_to_offline_errors() -> Result<()> {
     let transport = RouterTransport::new(&RouterConfig {
         root: "http://127.0.0.1:9".into(),
+        fallback_root: None,
         access_key: FIXTURE_KEY.into(),
         allow_insecure_http: true,
     })?;

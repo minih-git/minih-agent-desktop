@@ -1969,6 +1969,8 @@ sklm: {
       previewMapping: "Mapping required: {{count}}",
       skippedPackagesTitle: "Skills too large to sync",
       skippedPackagesDescription: "These folders are larger than one encrypted package, so their files cannot travel. Choose what this device syncs: the SKILL.md alone, or nothing at all — a skill that was synced before is removed from the other devices.",
+      skippedNoticesTitle: "Left out of sync",
+      skippedNoticesDescription: "This device reports what it cannot read or does not own. Nothing here needs an answer.",
       skillPackageChoice: {
         document: "Sync the document",
         skip: "Do not sync",

@@ -9,6 +9,12 @@ use super::*;
 
 pub(crate) async fn get_state(state: Arc<Mutex<AppState>>) -> Result<Value> {
     let mut st = state.lock().await;
+    // The upgrade hides behind the first state read: a v1 pending bundle is
+    // retired here, before anything can report "awaiting activation" for a
+    // decision this build cannot even show.
+    if let Some(mut config) = load_config(&st)? {
+        retire_v1_pending(&mut st, &mut config)?;
+    }
     public_state(&mut st)
 }
 
@@ -494,7 +500,7 @@ pub(crate) async fn set_skill_choice(state: Arc<Mutex<AppState>>, params: Value)
         st.config_sync_lock.clone()
     };
     let _sync_guard = sync_lock.lock().await;
-    let skill_id = params
+    let requested = params
         .get("skillId")
         .and_then(Value::as_str)
         .map(str::trim)
@@ -513,14 +519,17 @@ pub(crate) async fn set_skill_choice(state: Arc<Mutex<AppState>>, params: Value)
         bail!("CONFIG_SYNC_INVALID: unsupported skill package choice");
     }
     let mut st = state.lock().await;
-    let known = st
+    // The page answers with the portable entity id it was given, and an older
+    // one sends the skill's folder name. Both name the same skill, and the
+    // stored choice stays keyed by the folder name so existing decisions and
+    // older builds keep reading it.
+    let skill_id = st
         .user_skills
         .list(crate::agent_capabilities::CapabilityLevel::Global, None)?
         .iter()
-        .any(|record| record.id == skill_id);
-    if !known {
-        bail!("CONFIG_SYNC_INVALID: skill was not found");
-    }
+        .find(|record| record.id == requested || domains::skill_entity_id(&record.id) == requested)
+        .map(|record| record.id.clone())
+        .ok_or_else(|| anyhow!("CONFIG_SYNC_INVALID: skill was not found"))?;
     let mut config =
         load_config(&st)?.ok_or_else(|| anyhow!("CONFIG_SYNC_INVALID: sync is not configured"))?;
     config.oversized_skills.insert(skill_id, choice.to_string());

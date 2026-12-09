@@ -57,3 +57,33 @@ export function skippedEntityList(
 ): ConfigSyncSkippedEntity[] {
   return [...(entities ?? [])];
 }
+
+/// The skip reasons that are an open decision rather than a plain notice.
+///
+/// A skill folder over a package bound is the only skip the user can answer
+/// for, and its answer decides what leaves the device. A linked folder, an
+/// unreadable record and an invalid one are reported so a partial sync never
+/// looks whole, but there is nothing to decide.
+const DECISION_REASONS = ["files", "resourceBytes", "packageBytes"] as const;
+
+export function isSkippedDecision(entity: ConfigSyncSkippedEntity): boolean {
+  return (DECISION_REASONS as readonly string[]).includes(entity.reason);
+}
+
+/**
+ * Split the skipped entities into the ones that ask a question and the ones
+ * that only report a cause.
+ *
+ * The page renders them as two groups, so a linked folder never appears under a
+ * heading that claims the skill is too large.
+ */
+export function skippedEntityGroups(
+  entities: readonly ConfigSyncSkippedEntity[] | undefined,
+): { decisions: ConfigSyncSkippedEntity[]; notices: ConfigSyncSkippedEntity[] } {
+  const decisions: ConfigSyncSkippedEntity[] = [];
+  const notices: ConfigSyncSkippedEntity[] = [];
+  for (const entity of entities ?? []) {
+    (isSkippedDecision(entity) ? decisions : notices).push(entity);
+  }
+  return { decisions, notices };
+}

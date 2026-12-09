@@ -271,7 +271,10 @@ test("a skill too large to sync waits for the user's answer", () => {
     syncSkipped,
     /t\("settings\.configSync\.skippedPackagesDescription"\)/,
   );
-  assert.match(syncSkipped, /skippedEntityList\(entities\)/);
+  assert.match(syncSkipped, /skippedEntityGroups\(entities\)/);
+  // A linked folder is a notice, not a size question: the two causes never
+  // share a heading.
+  assert.match(syncSkipped, /settings\.configSync\.skippedNoticesTitle/);
   assert.match(
     syncSkipped,
     /t\(skippedEntityMessageKey\(entity\.reason\), \{\n\s*name: entity\.name,\n\s*actual: entity\.actual,\n\s*limit: entity\.limit,/,

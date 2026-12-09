@@ -1517,6 +1517,8 @@ sklm: {
       previewMapping: "Mapping required: {{count}}",
       skippedPackagesTitle: "동기화하기에 너무 큰 스킬",
       skippedPackagesDescription: "이 폴더는 하나의 암호화된 패키지보다 커서 파일을 함께 전송할 수 없습니다. 이 기기에서 무엇을 동기화할지 선택하세요: SKILL.md만, 또는 전혀 하지 않음 — 이전에 동기화한 스킬은 다른 기기에서 제거됩니다.",
+      skippedNoticesTitle: "동기화에서 제외된 항목",
+      skippedNoticesDescription: "이 기기가 읽을 수 없거나 소유하지 않은 항목을 표시합니다. 결정할 것은 없습니다.",
       skillPackageChoice: {
         document: "문서만 동기화",
         skip: "동기화하지 않음",

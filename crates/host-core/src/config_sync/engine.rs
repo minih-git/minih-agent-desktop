@@ -25,10 +25,10 @@ use baseline::Baseline;
 pub(super) mod migrate_v2;
 use super::resolutions::{self, ResolutionLog};
 use super::{
-    create_vault, decrypt_object, encrypt_object, rewrap_vault, unlock_vault, vault_key_b64,
-    vault_key_from_b64, RouterConfig, RouterTransport, VaultHeader, VaultKey, FORMAT,
-    FORMAT_VERSION, MAX_DEVICES, MAX_ENTITIES, MAX_RESOURCES, MAX_RETAINED_REVISIONS,
-    REVISION_FORMAT,
+    approval_reason_is_asked, create_vault, decrypt_object, encrypt_object, is_conflict_candidate,
+    rewrap_vault, unlock_vault, vault_key_b64, vault_key_from_b64, RouterConfig, RouterTransport,
+    VaultHeader, VaultKey, FORMAT, FORMAT_VERSION, MAX_DEVICES, MAX_ENTITIES, MAX_RESOURCES,
+    MAX_RETAINED_REVISIONS, REVISION_FORMAT,
 };
 use crate::agent_capabilities::CapabilityLevel;
 use crate::config_sync::capture_cache;
@@ -247,6 +247,11 @@ pub(crate) struct StoredConfig {
     /// What this device does the first time it joins an existing vault.
     #[serde(default)]
     pub join_strategy: JoinStrategy,
+    /// Whether the version 1 pending bundle was retired. v1 staged a whole
+    /// revision; v2 keeps no such journal, so the file is finished and removed
+    /// once and this flag keeps it retired.
+    #[serde(default)]
+    pub v1_pending_retired: bool,
 }
 
 /// One device's presence in the vault roster.
@@ -575,6 +580,51 @@ fn load_config(st: &AppState) -> Result<Option<StoredConfig>> {
         domains::ALL_DOMAINS.contains(&domain.as_str()) || domain == "credentials"
     });
     Ok(Some(config))
+}
+
+/// Whether a decoded pending bundle is the v1 shape.
+///
+/// v1 staged a whole revision (`manifest`, `journalState`, a conflict list); v2
+/// keeps only the approvals it is waiting on. The check reads the raw object so
+/// a v2 bundle is never mistaken for the old one and deleted.
+fn is_v1_pending(value: &Value) -> bool {
+    value.get("journalState").is_some() || value.get("manifest").is_some()
+}
+
+/// Retire the v1 pending bundle, once.
+///
+/// v1 staged a whole revision in `pending.bin`, and a run that died mid-apply
+/// left `journalState: "applying"`. v2 keeps no such journal: a revision is
+/// applied in one pass, so the interrupted run's remaining records are left to
+/// the next sync, which reconciles whatever it finds. The file is dropped and
+/// the marker is stored in the same call, so this work happens once.
+pub(crate) fn retire_v1_pending(st: &mut AppState, config: &mut StoredConfig) -> Result<()> {
+    if config.v1_pending_retired {
+        return Ok(());
+    }
+    let Some(key) = local_vault_key(st, config)? else {
+        // Locked: the bundle cannot be read yet, and the marker must not claim
+        // it was retired.
+        return Ok(());
+    };
+    let path = local_path(st, "pending.bin")?;
+    if path.exists() {
+        let decoded: Option<Value> =
+            load_encrypted(st, &key, "local-pending", &path).unwrap_or(None);
+        if let Some(value) = decoded.filter(is_v1_pending) {
+            if value.get("journalState").and_then(Value::as_str) == Some("applying") {
+                tracing::info!(
+                    "dropping an interrupted version 1 import; the next sync reconciles it"
+                );
+            }
+            fs::remove_file(&path).with_context(|| {
+                format!("retire the version 1 pending bundle at {}", path.display())
+            })?;
+        }
+    }
+    config.v1_pending_retired = true;
+    save_config(st, config)?;
+    Ok(())
 }
 
 fn save_config(st: &AppState, config: &StoredConfig) -> Result<()> {
@@ -913,7 +963,15 @@ fn status(
         Some("UNSUPPORTED_SERVER") => return "unsupportedServer".into(),
         _ => {}
     }
-    if pending.is_some_and(|value| !value.approvals.is_empty()) {
+    // Only a reason the interface can show may hold the device in
+    // "awaiting activation"; otherwise the page waits for an answer it never
+    // asks, and the real error underneath is hidden.
+    if pending.is_some_and(|value| {
+        value
+            .approvals
+            .iter()
+            .any(|item| approval_reason_is_asked(&item.reason))
+    }) {
         return "awaitingActivation".into();
     }
     if config.last_error_code.as_deref() == Some("OFFLINE") {
@@ -981,10 +1039,14 @@ fn load_pending(st: &AppState, key: &VaultKey) -> Result<Option<PendingBundle>> 
     let pending: Option<PendingBundle> =
         load_encrypted(st, key, "local-pending", &local_path(st, "pending.bin")?)?;
     Ok(pending.map(|mut bundle| {
-        // An approval staged by an older build for a project record or an
-        // unknown domain must not keep waiting: nothing would ever apply it.
+        // An approval staged by an older build must not keep waiting: v1 staged
+        // conflict pairs and new-device imports, none of which this build can
+        // apply or show. Only a reason this build asks about survives, and a
+        // conflict candidate (`x:local`/`x:remote`) is not an entity at all.
         bundle.approvals.retain(|item| {
-            domains::adapter_for(&item.entity.domain).is_some()
+            approval_reason_is_asked(&item.reason)
+                && !is_conflict_candidate(&item.entity.entity_id)
+                && domains::adapter_for(&item.entity.domain).is_some()
                 && !domains::is_project_scoped(&item.entity)
         });
         bundle

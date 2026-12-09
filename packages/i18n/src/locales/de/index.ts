@@ -1514,6 +1514,8 @@ sklm: {
       previewMapping: "Mapping required: {{count}}",
       skippedPackagesTitle: "Skills, die zu groß zum Synchronisieren sind",
       skippedPackagesDescription: "Diese Ordner sind größer als ein einzelnes verschlüsseltes Paket, ihre Dateien können daher nicht übertragen werden. Wähle, was dieses Gerät synchronisiert: nur die SKILL.md oder gar nichts – ein zuvor synchronisierter Skill wird dann von den anderen Geräten entfernt.",
+      skippedNoticesTitle: "Vom Abgleich ausgenommen",
+      skippedNoticesDescription: "Dieses Gerät meldet, was es nicht lesen kann oder nicht besitzt. Hier ist nichts zu entscheiden.",
       skillPackageChoice: {
         document: "Nur das Dokument",
         skip: "Nicht synchronisieren",
