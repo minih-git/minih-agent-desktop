@@ -16,6 +16,14 @@ const settingsDestination = await read(
 );
 const settingsIndex = await read("../src/lib/settings-search.ts");
 const syncPage = await read("../src/components/settings/ConfigSyncPage.tsx");
+const syncSkipped = await read("../src/components/settings/ConfigSyncSkipped.tsx");
+const syncApi = await read("../src/lib/config-sync-api.ts");
+const syncProgressPanel = await read(
+  "../src/components/settings/ConfigSyncProgressPanel.tsx",
+);
+const syncSetupCard = await read(
+  "../src/components/settings/ConfigSyncSetupCard.tsx",
+);
 const syncPreferences = await read(
   "../src/features/settings/config-sync-preferences.ts",
 );
@@ -44,19 +52,19 @@ test("cloud sync is Experimental and available in packaged Settings", () => {
 });
 
 test("cloud sync keeps credentials and vault operations on the host boundary", () => {
-  assert.match(syncPage, /api\.configSyncConfigure\(/);
-  assert.match(syncPage, /applyState\(await api\.configSyncSyncNow\(\)\)/);
+  assert.match(syncPage, /configSyncApi\.configure\(/);
+  assert.match(syncPage, /applyState\(await configSyncApi\.syncNow\(\)\)/);
   // HTTP policy remains Host-owned; unsafe conditional-write fallback is gone.
   assert.doesNotMatch(syncPage, /allowInsecureHttp|appendOnly|remoteMode/);
-  assert.match(syncPage, /settings\.configSync\.modeBackup/);
-  assert.match(syncPage, /settings\.configSync\.modeSync/);
-  assert.match(syncPage, /api\.configSyncUnlock\(/);
+  assert.match(syncSetupCard, /settings\.configSync\.modeBackup/);
+  assert.match(syncSetupCard, /settings\.configSync\.modeSync/);
+  assert.match(syncPage, /configSyncApi\.unlock\(/);
   // Project folders are device-local, so the page offers no mapping action;
   // the preview row can only ever report zero.
-  assert.doesNotMatch(syncPage, /api\.configSyncMapProject\(|onMapProject|mapProjectPath/);
-  assert.match(syncPage, /api\.configSyncListHistory\(/);
-  assert.match(syncPage, /api\.configSyncRestore\(/);
-  assert.match(syncPage, /api\.configSyncChangePassword\(/);
+  assert.doesNotMatch(syncPage, /configSyncApi\.mapProject\(|onMapProject|mapProjectPath/);
+  assert.match(syncPage, /configSyncApi\.listHistory\(/);
+  assert.match(syncPage, /configSyncApi\.restore\(/);
+  assert.match(syncPage, /configSyncApi\.changePassword\(/);
   assert.doesNotMatch(syncPage, /paths: paths/);
   assert.match(syncPage, /window\.confirm\(/);
   assert.doesNotMatch(syncPage, /lastVaultKey|portableApiKey|decryptedResource/);
@@ -81,22 +89,22 @@ test("cloud sync keeps a non-sensitive draft and paints cached state first", () 
 
 test("the account card replaces the S3 connection form and gates setup on the router account", () => {
   // Connected: read-only account summary plus a payload-free connection probe.
-  assert.match(syncPage, /accountConnected \? \(/);
-  assert.match(syncPage, /settings\.configSync\.accountTitle/);
-  assert.match(syncPage, /settings\.configSync\.accountEndpointLabel/);
-  assert.match(syncPage, /state\?\.\s*accountEndpoint/);
-  assert.match(syncPage, /await api\.configSyncTest\(\);/);
-  assert.match(syncPage, /settings\.configSync\.testConnection/);
-  assert.match(syncPage, /settings\.configSync\.accountBackupNote/);
+  assert.match(syncSetupCard, /accountConnected \? \(/);
+  assert.match(syncSetupCard, /settings\.configSync\.accountTitle/);
+  assert.match(syncSetupCard, /settings\.configSync\.accountEndpointLabel/);
+  assert.match(syncSetupCard, /state\?\.accountEndpoint/);
+  assert.match(syncPage, /const result = await configSyncApi\.test\(\);/);
+  assert.match(syncSetupCard, /settings\.configSync\.testConnection/);
+  assert.match(syncSetupCard, /settings\.configSync\.accountBackupNote/);
   // Not connected: prompt card routes to Accounts, and setup stays disabled.
-  assert.match(syncPage, /settings\.configSync\.accountRequiredTitle/);
-  assert.match(syncPage, /settings\.configSync\.accountRequiredBody/);
-  assert.match(syncPage, /settings\.configSync\.goToAccounts/);
+  assert.match(syncSetupCard, /settings\.configSync\.accountRequiredTitle/);
+  assert.match(syncSetupCard, /settings\.configSync\.accountRequiredBody/);
+  assert.match(syncSetupCard, /settings\.configSync\.goToAccounts/);
   assert.match(syncPage, /setSettingsTab\("accounts"\)/);
-  assert.match(syncPage, /const connectionReady = accountConnected;/);
+  assert.match(syncPage, /const connectionReady = state\?\.accountConnected === true;/);
   assert.doesNotMatch(syncPage, /configSyncTestInput|secretAccessKey|sessionToken|pathStyle|accessKeyId/);
   // The connected summary names the account endpoint, not a bucket.
-  assert.match(syncPage, /<span>\{state\.accountEndpoint\}<\/span>/);
+  assert.match(syncSetupCard, /<span aria-label=\{t\("settings\.configSync\.accountEndpointLabel"\)\}>/);
   assert.doesNotMatch(syncPage, /state\.bucket/);
 });
 
@@ -120,14 +128,14 @@ test("a running sync reports progress across the existing host bridge", () => {
     /method === "configSync\.progress"[\s\S]{0,400}sendToRenderer\(IPC\.event\.configSyncProgress/,
   );
   assert.match(
-    api,
-    /onConfigSyncProgress: \(listener: \(progress: ConfigSyncProgress\) => void\)/,
+    syncApi,
+    /onProgress: \(listener: \(progress: ConfigSyncProgress\) => void\)/,
   );
 });
 
 test("the sync page follows progress while it runs a sync of its own", () => {
   // Automatic syncs stay silent, and the subscription is dropped with the page.
-  assert.match(syncPage, /useEffect\(\(\) => api\.onConfigSyncProgress\(/);
+  assert.match(syncPage, /useEffect\(\(\) => configSyncApi\.onProgress\(/);
   // Enabling a vault runs the same full sync as "sync now", so both gate it.
   assert.match(
     syncPage,
@@ -143,26 +151,28 @@ test("the progress line renders before the status card a first enable has not bu
   // still false, and the status card does not exist yet. So the line cannot sit
   // inside the `{configured ? …}` block that owns that card. Source order pins
   // it: the line appears exactly once, earlier than the gate.
-  const marker = 'className="settings-config-sync-progress"';
-  const progressAt = syncPage.indexOf(marker);
-  const configuredAt = syncPage.indexOf("{configured ? (");
+  // The panel owns the markup; the page mounts it exactly once, before the
+  // `{configured ? …}` block that owns the status card.
   assert.equal(
-    syncPage.split(marker).length - 1,
+    syncPage.split("<ConfigSyncProgressPanel").length - 1,
     1,
-    "the page renders exactly one progress line",
+    "the page mounts exactly one progress line",
   );
+  const progressAt = syncPage.indexOf("<ConfigSyncProgressPanel");
+  const configuredAt = syncPage.indexOf("{configured ? (");
   assert.ok(configuredAt > 0, "the configured gate is still rendered");
   assert.ok(
     progressAt > 0 && progressAt < configuredAt,
     "the progress line must render before the {configured ? …} gate",
   );
+  assert.match(syncProgressPanel, /className="settings-config-sync-progress"/);
 });
 
 test("the sync card reports each phase with a readable fraction", () => {
-  assert.match(syncPage, /t\(syncProgress\.phaseKey\)/);
-  assert.match(syncPage, /settings\.configSync\.progressTitle/);
-  assert.match(syncPage, /settings\.configSync\.progress\.objects/);
-  assert.match(syncPage, /settings\.configSync\.progress\.bytes/);
+  assert.match(syncProgressPanel, /t\(view\.phaseKey\)/);
+  assert.match(syncProgressPanel, /settings\.configSync\.progressTitle/);
+  assert.match(syncProgressPanel, /settings\.configSync\.progress\.objects/);
+  assert.match(syncProgressPanel, /settings\.configSync\.progress\.bytes/);
   assert.match(
     progressModel,
     /import type \{ ConfigSyncPhase, ConfigSyncProgress \} from "@minih-agent\/shared";/,
@@ -183,17 +193,17 @@ test("the sync card reports each phase with a readable fraction", () => {
 });
 
 test("the sync card exposes the fraction to assistive technology", () => {
-  assert.match(syncPage, /role="progressbar"/);
-  assert.match(syncPage, /aria-valuemin=\{0\}/);
-  assert.match(syncPage, /aria-valuemax=\{100\}/);
-  assert.match(syncPage, /aria-valuenow=\{syncProgress\.percent\}/);
+  assert.match(syncProgressPanel, /role="progressbar"/);
+  assert.match(syncProgressPanel, /aria-valuemin=\{0\}/);
+  assert.match(syncProgressPanel, /aria-valuemax=\{100\}/);
+  assert.match(syncProgressPanel, /aria-valuenow=\{view\.percent\}/);
   assert.match(
-    syncPage,
-    /aria-valuetext=\{syncProgress\.fraction \?\? undefined\}/,
+    syncProgressPanel,
+    /aria-valuetext=\{view\.fraction \?\? undefined\}/,
   );
   // A report with no announced total draws no bar: the phase name stays the
   // only status text, so the card never shows an invented fraction.
-  assert.match(syncPage, /\{syncProgress\.determinate \? \(/);
+  assert.match(syncProgressPanel, /\{view\.determinate \? \(/);
   assert.match(
     styles,
     /\.settings-config-sync-progress-bar \{[\s\S]*?border-radius: var\(--radius-full\);/,
@@ -249,31 +259,32 @@ test("the sync alert paints its surface from theme tokens", () => {
 
 test("a skill too large to sync waits for the user's answer", () => {
   // Nothing of an oversized skill leaves the device until the user decides, so
-  // the page has to ask: one card, one translated line per skill, and the two
+  // the card has to ask: one translated line per skipped entity, and the two
   // answers with the stored one marked as pressed.
-  assert.match(syncPage, /\{state\?\.skippedPackages\?\.length \? \(/);
+  assert.match(syncPage, /<ConfigSyncSkipped\b/);
+  assert.match(syncPage, /entities=\{state\?\.skippedEntities\}/);
   assert.match(
-    syncPage,
+    syncSkipped,
     /<SettingsCard title=\{t\("settings\.configSync\.skippedPackagesTitle"\)\}>/,
   );
   assert.match(
-    syncPage,
+    syncSkipped,
     /t\("settings\.configSync\.skippedPackagesDescription"\)/,
   );
-  assert.match(syncPage, /state\.skippedPackages\.map\(\(item\) => \(/);
+  assert.match(syncSkipped, /skippedEntityList\(entities\)/);
   assert.match(
-    syncPage,
-    /t\(skippedPackageMessageKey\(item\.reason\), \{\n\s*name: item\.name,\n\s*actual: item\.actual,\n\s*limit: item\.limit,/,
+    syncSkipped,
+    /t\(skippedEntityMessageKey\(entity\.reason\), \{\n\s*name: entity\.name,\n\s*actual: entity\.actual,\n\s*limit: entity\.limit,/,
   );
   assert.match(
-    syncPage,
+    syncSkipped,
     /\(\["document", "skip"\] as const\)\.map\(\(choice\) => \(/,
   );
-  assert.match(syncPage, /aria-pressed=\{item\.choice === choice\}/);
-  assert.match(syncPage, /decideSkillPackage\(item\.id, choice\)/);
+  assert.match(syncSkipped, /aria-pressed=\{entity\.choice === choice\}/);
+  assert.match(syncPage, /decideSkillPackage\(skillId, choice\)/);
   assert.match(
-    syncPage,
-    /api\.configSyncSetSkillChoice\(\{ skillId, choice \}\)/,
+    syncApi,
+    /setSkillChoice: \(input: ConfigSyncSetSkillChoiceInput\) =>\n    invoke<ConfigSyncState>\(IPC\.invoke\.configSyncSetSkillChoice, input\),/,
   );
   // The answer goes through its own IPC channel, not through a settings write.
   assert.match(syncIpc, /callHost\("configSync\.setSkillChoice"/);

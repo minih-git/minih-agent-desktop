@@ -35,6 +35,13 @@ const initial = { configured: false, enabled: false, paused: false, locked: fals
   includeMemory: false, pendingApprovals: [], mappings: [] };
 const connected = { accountConnected: true, accountEndpoint: "https://router.example.com" };
 let state = initial;
+// The probe answer decides whether a first join is offered a strategy.
+let vaultExists = true;
+// The automatic merge log, as the host keeps it.
+let resolutions = [
+  { id: "resolution-1", at: "2026-01-04T00:00:00Z", domain: "instructions",
+    entityId: "instructions:global", label: "Global instructions", outcome: "textMerged" },
+];
 let releaseSync;
 let holdSync = true;
 let holdHistory = false;
@@ -57,7 +64,8 @@ window.minihAgent = { platform: "darwin", channels: IPC,
     calls.push({ channel, input: input === undefined ? undefined : JSON.parse(JSON.stringify(input)) });
     let data;
     if (channel === IPC.invoke.configSyncGetState) data = state;
-    else if (channel === IPC.invoke.configSyncTest) data = { ok: true, conditionalWrites: true };
+    else if (channel === IPC.invoke.configSyncTest)
+      data = { ok: true, conditionalWrites: true, vaultExists };
     else if (channel === IPC.invoke.configSyncConfigure) {
       const { backupPassword, ...publicFields } = input;
       state = { ...state, ...publicFields, configured: true, enabled: true, status: "upToDate" };
@@ -77,6 +85,12 @@ window.minihAgent = { platform: "darwin", channels: IPC,
       }
       data = captured;
     } else if (channel === IPC.invoke.configSyncRestore) data = state;
+    else if (channel === IPC.invoke.configSyncListResolutions) data = resolutions;
+    else if (channel === IPC.invoke.configSyncRestoreResolution) {
+      resolutions = resolutions.filter((item) => item.id !== input.id);
+      state = { ...state, recentResolutionCount: resolutions.length };
+      data = state;
+    }
     else if (channel === IPC.invoke.configSyncApprove || channel === IPC.invoke.configSyncReject) {
       state = {
         ...state,
@@ -122,6 +136,15 @@ const toggle = async (key) => {
 };
 const disclosure = (key) => [...document.querySelectorAll("details")].find((node) =>
   node.querySelector(":scope > summary")?.textContent.trim() === label(key));
+// A section whose title carries a count: the rendered summary is the resolved
+// sentence, so match it instead of the raw key.
+const counted = (key, count) => label(key).replace("{{count}}", String(count));
+const expandTitle = async (text) => {
+  const element = [...document.querySelectorAll("details")].find((node) =>
+    node.querySelector(":scope > summary")?.textContent.trim() === text);
+  check(element, "missing disclosure " + text);
+  if (!element.open) { element.querySelector("summary").click(); await frame(); }
+};
 const expand = async (key) => {
   const element = disclosure(key); check(element, "missing disclosure " + key);
   if (!element.open) { element.querySelector("summary").click(); await frame(); }
@@ -188,14 +211,27 @@ window.configSyncProbe = async () => {
   await toggle("automaticSync");
   verifyNoSecrets();
   await until(() => button("testConnection") && !button("testConnection").disabled, "probe did not become ready");
+  const joinQuestion = () => document.querySelector('button[aria-label="' + label("joinStrategyTitle") + '"]');
+  // A new vault has nothing to prefer over this device, so the probe answer
+  // alone decides whether the first join asks.
+  vaultExists = false;
+  check(!joinQuestion(), "the join question appeared before any probe");
   await click("testConnection");
   await until(() => !button("testConnection").disabled, "probe did not settle");
   check(last("configSyncTest") === undefined, "probe must not carry a renderer payload");
+  check(!joinQuestion(), "a new vault still offered a join strategy");
+  // An existing vault does ask, and the answer travels with the save.
+  vaultExists = true;
+  await click("testConnection");
+  await until(() => joinQuestion(), "an existing vault did not offer a join strategy");
+  await choose("joinStrategyTitle", "joinStrategyPreferLocal");
   await click("enable");
   await until(() => releaseSync, "first run did not start");
   check(input("backupPassword").value.length === 0, "transient vault password remained after configure");
   check(last("configSyncConfigure").backupPassword === "test-password", "vault password missing");
   check(last("configSyncConfigure").deviceLabel === "MacBook", "device label lost");
+  check(last("configSyncConfigure").joinStrategy === "preferLocal",
+    "the first join strategy did not reach the host");
   flushSync(() => view.unmount());
   mount();
   await until(() => button("backupNow")?.disabled, "re-entered settings did not restore active sync state");
@@ -236,37 +272,98 @@ window.configSyncProbe = async () => {
   await until(() => document.body.textContent.includes("older-https://other.example.com"), "new account history not loaded");
   releaseHistory(); await ready();
   check(!document.body.textContent.includes("older-https://router.example.com"), "stale history overwrote new account");
-  // A merge conflict is one decision: a single row with one button per side,
-  // and accepting a side sends that side's approval and digest.
-  const pair = (side) => ({
-    id: side + "-approval",
-    domain: "application",
-    entityId: "application:" + side,
-    label: "Application preferences",
-    reason: "conflict",
-    digest: side + "-digest",
-    createdAt: "2026-01-03T00:00:00Z",
-    conflict: { baseId: "application", side },
+  // A merge is automatic, so nothing on the page offers a conflict side. Only
+  // an execution surface, a credential write and a plugin install still ask, and
+  // each one carries the reason sentence.
+  const approval = (id, reason, label) => ({
+    id, domain: reason === "pluginInstall" ? "plugins" : "mcp",
+    entityId: id, label, reason, digest: id + "-digest", createdAt: "2026-01-03T00:00:00Z",
   });
-  state = { ...state, status: "conflict", pendingApprovals: [pair("local"), pair("remote")] };
+  state = { ...state, status: "awaitingActivation", pendingApprovals: [
+    approval("mcp-approval", "securityChange", "Shared MCP server"),
+    approval("conflict-approval", "conflict", "Orphaned conflict candidate"),
+    approval("plugin-approval", "pluginInstall", "Notes plugin"),
+  ] };
   flushSync(() => { for (const callback of listeners.get(IPC.event.configSyncChanged) ?? []) callback(state); });
-  const conflictRows = () => document.querySelectorAll("[data-config-sync-conflict]");
-  await until(() => conflictRows().length === 1, "conflict rendered as " + conflictRows().length + " rows");
-  check(document.querySelectorAll(".settings-config-sync-approval").length === 1, "conflict pair not folded into one choice");
-  check(document.body.textContent.includes(label("conflictChoiceHint")), "conflict hint missing");
-  check(button("conflictAcceptLocal") && button("conflictAcceptRemote"), "conflict choices missing");
-  check(!button("approve") && !button("reject"), "conflict still offers approve and reject");
-  const conflictPage = document.querySelector(".settings-config-sync");
-  conflictPage.style.width = "380px"; await frame();
-  check(conflictPage.scrollWidth <= conflictPage.clientWidth, "conflict card overflows at 380px");
-  conflictPage.style.removeProperty("width");
-  await click("conflictAcceptRemote");
-  check(last("configSyncApprove")?.approvalId === "remote-approval" && last("configSyncApprove")?.digest === "remote-digest", "accepting the vault used the wrong side");
-  await until(() => !document.querySelector('[data-config-sync-side="remote"]'), "accepted side stayed visible");
-  check(button("conflictAcceptLocal") && button("reject"), "the remaining side lost its choice");
+  await until(() => document.querySelectorAll(".settings-config-sync-approval").length === 2,
+    "approvals rendered as " + document.querySelectorAll(".settings-config-sync-approval").length + " rows");
+  check(!document.querySelector("[data-config-sync-conflict]"), "a conflict pair still rendered");
+  check(document.body.textContent.includes(label("approvalReason.securityChange")), "security reason missing");
+  check(document.body.textContent.includes(label("approvalReason.pluginInstall")), "plugin reason missing");
+  check(document.body.textContent.includes("Shared MCP server"), "the security approval is missing");
+  check(!document.body.textContent.includes("Orphaned conflict candidate"),
+    "a decoded v1 conflict candidate is still shown");
+  await click("approve");
+  check(last("configSyncApprove")?.approvalId === "mcp-approval", "approve used the wrong approval");
   state = { ...state, status: "upToDate", pendingApprovals: [] };
   flushSync(() => { for (const callback of listeners.get(IPC.event.configSyncChanged) ?? []) callback(state); });
-  await until(() => !document.querySelector("[data-config-sync-conflict]"), "resolved conflict stayed on the page");
+  await until(() => !document.querySelector(".settings-config-sync-approval"), "resolved approvals stayed on the page");
+
+  // What a capture left out is named with its reason; a linked skill folder is
+  // its own sentence, not a size bound.
+  state = { ...state, skippedEntities: [
+    { domain: "skills", entityId: "skills:linked", name: "ego-browser", reason: "symlinkRoot" },
+    { domain: "skills", entityId: "skills:big", name: "Big skill", reason: "packageBytes",
+      actual: 2048, limit: 1024, choice: "document" },
+  ] };
+  flushSync(() => { for (const callback of listeners.get(IPC.event.configSyncChanged) ?? []) callback(state); });
+  await until(() => document.body.textContent.includes(label("skippedPackagesTitle")), "skipped card missing");
+  check(document.body.textContent.includes("ego-browser") && document.body.textContent.includes(label("skippedEntitySymlinkRoot").replace("{{name}}", "ego-browser")),
+    "linked skill folder lost its own sentence");
+  check(document.body.textContent.includes(label("skippedPackageBytes")
+    .replace("{{name}}", "Big skill").replace("{{actual}}", "2048").replace("{{limit}}", "1024")),
+    "package bound sentence missing");
+
+  // An automatic merge decision can be put back, and restoring it refreshes the
+  // log the host keeps.
+  state = { ...state, recentResolutionCount: 1 };
+  flushSync(() => { for (const callback of listeners.get(IPC.event.configSyncChanged) ?? []) callback(state); });
+  await expandTitle(counted("resolutionsTitle", 1));
+  await until(() => document.querySelector("[data-config-sync-resolution='resolution-1']"), "resolution row missing");
+  check(document.body.textContent.includes(label("resolutionOutcome.textMerged")), "resolution outcome missing");
+  const restoreResolution = [...document.querySelectorAll("button")]
+    .find((node) => node.textContent.trim() === label("restoreResolution"));
+  check(restoreResolution, "restore resolution action missing");
+  flushSync(() => restoreResolution.click()); await frame();
+  await until(() => last("configSyncRestoreResolution")?.id === "resolution-1", "restore did not call the host");
+  await until(() => !document.querySelector("[data-config-sync-resolution='resolution-1']"), "restored resolution stayed listed");
+
+  // A vault with many devices only warns: one Minih Router key belongs to one
+  // person, so the page names the risk without blocking anything.
+  const roster = Array.from({ length: 9 }, (_, index) => ({
+    deviceId: "device-" + index, label: "Device " + index, lastSeenAt: "2026-01-05T00:00:00Z",
+    appVersion: "1.13.0", thisDevice: index === 0,
+  }));
+  state = { ...state, devices: roster, storage: { usedBytes: 2048, quotaBytes: 4096 } };
+  flushSync(() => { for (const callback of listeners.get(IPC.event.configSyncChanged) ?? []) callback(state); });
+  await expandTitle(counted("devicesTitle", 9));
+  await until(() => document.querySelectorAll("[data-config-sync-device]").length === 9, "device roster missing");
+  check(document.body.textContent.includes(label("sharedKeyWarning").replace("{{count}}", "9")),
+    "shared key hint missing");
+  // 2048 bytes renders with one decimal place through the page's formatter.
+  const usageText = label("storageUsage").replace("{{used}}", "2.0 KB").replace("{{quota}}", "4.0 KB");
+  check(document.body.textContent.includes(usageText), "storage usage missing");
+  // The hint never blocks syncing: the manual run stays available.
+  check(button("syncNow") && !button("syncNow").disabled, "the roster hint blocked the manual run");
+
+
+  // A newer vault format is an upgrade, not a retry and not an account problem.
+  state = { ...state, status: "versionSkew" };
+  flushSync(() => { for (const callback of listeners.get(IPC.event.configSyncChanged) ?? []) callback(state); });
+  await until(() => document.body.textContent.includes(label("status.versionSkew")), "version skew copy missing");
+
+  // A state the host could not read offers a reload and never blames the
+  // account, because connecting an account cannot fix a local read.
+  state = { ...state, status: "error", stateError: "CONFIG_SYNC_DECRYPT: could not read local state" };
+  flushSync(() => { for (const callback of listeners.get(IPC.event.configSyncChanged) ?? []) callback(state); });
+  await until(() => button("retryLoad"), "a failed state read offered no reload");
+  check(!document.body.textContent.includes(label("accountRequiredTitle")),
+    "an unreadable state was reported as a missing account");
+  check(document.body.textContent.includes(label("loadFailedTitle")), "load failure title missing");
+  state = { ...state, status: "upToDate", stateError: undefined };
+  flushSync(() => { for (const callback of listeners.get(IPC.event.configSyncChanged) ?? []) callback(state); });
+  await until(() => !button("retryLoad"), "the reload offer outlived the recovered state");
+
   await expand("maintenanceTitle");
   await fill("currentBackupPassword", "test-password");
   await fill("newBackupPassword", "test-password-new");

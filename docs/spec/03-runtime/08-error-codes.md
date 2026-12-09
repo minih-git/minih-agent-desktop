@@ -85,6 +85,8 @@ registered; reserved codes in §3.7 remain intentionally absent from
 | `CONFIG_SYNC_CRYPTO` | no | authenticated encryption, object identity, or ciphertext validation failed |
 | `CONFIG_SYNC_MAPPING_REQUIRED` | no | imported project-scoped configuration needs an explicit local folder/group mapping |
 | `CONFIG_SYNC_LIMIT_EXCEEDED` | no | encrypted sync state exceeded an entity, object, resource, archive, or decompression bound |
+| `CONFIG_SYNC_VERSION_SKEW` | no | the vault or this device's local sync state was written by a newer build; every device of the vault must be upgraded, and retrying cannot succeed |
+| `CONFIG_SYNC_SKIPPED_SYMLINK` | no | the local target this write would replace is a symbolic link owned by something else (an installer's skill folder, a linked instruction file), so the entity is left as it is instead of being written through the link |
 
 
 `HOST_UNAVAILABLE` is reserved for a missing or broken host process/transport,

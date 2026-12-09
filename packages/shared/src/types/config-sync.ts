@@ -32,6 +32,8 @@ export type ConfigSyncStatus =
   | "syncing"
   | "offline"
   | "unsupportedServer"
+  /** A peer wrote a newer vault format; this build has to be upgraded. */
+  | "versionSkew"
   | "conflict"
   | "awaitingActivation"
   | "paused"
@@ -130,7 +132,14 @@ export type ConfigSyncPendingApproval = {
   domain: ConfigSyncDomain;
   entityId: string;
   label: string;
-  reason: "newDevice" | "securityChange" | "dependency" | "mapping" | "conflict";
+  reason:
+    | "newDevice"
+    | "securityChange"
+    | "credential"
+    | "pluginInstall"
+    | "dependency"
+    | "mapping"
+    | "conflict";
   digest: string;
   createdAt: string;
   mappingKey?: string;
@@ -139,6 +148,29 @@ export type ConfigSyncPendingApproval = {
    * the same `baseId` are a single choice, not two separate approvals.
    */
   conflict?: { baseId: string; side: "local" | "remote" };
+};
+
+/**
+ * One merge decision this device recorded.
+ *
+ * Last-writer-wins keeps no conflict candidate, so this log is the only place
+ * the interface can show what a sync replaced and put a losing version back.
+ */
+export type ConfigSyncResolution = {
+  id: string;
+  /** When the decision was recorded, as an RFC 3339 timestamp. */
+  at: string;
+  domain: ConfigSyncDomain;
+  entityId: string;
+  label: string;
+  /** `remoteWon` replaced this device's version, `textMerged` kept both. */
+  outcome: "remoteWon" | "localWon" | "textMerged";
+};
+
+
+export type ConfigSyncRestoreResolutionInput = {
+  /** The resolution to undo; a resolved id is gone after the restore. */
+  id: string;
 };
 
 export type ConfigSyncProjectMapping = {
@@ -181,7 +213,61 @@ export type ConfigSyncState = {
   preview?: ConfigSyncPreview;
   /** Skills whose resources stayed on the device that captured them. */
   skippedPackages?: ConfigSyncSkippedPackage[];
+  /**
+   * Every entity this device could not read, whatever the reason. The interface
+   * names each one so a partial sync never looks whole.
+   */
+  skippedEntities?: ConfigSyncSkippedEntity[];
+  /** The vault's device roster, as of this device's last acknowledgement. */
+  devices?: ConfigSyncDevice[];
+  /** How many automatic merge decisions wait in the local resolution log. */
+  recentResolutionCount?: number;
+  /**
+   * Why the last capture or local state could not be read, when it could not
+   * be. The page shows this instead of guessing that the account is
+   * disconnected.
+   */
+  stateError?: string;
+  /** The vault's storage footprint, when the Router reports one. */
+  storage?: ConfigSyncStorage;
 };
+
+/**
+ * One entity a capture left out: a skill whose folder is linked, a file larger
+ * than one resource, an unreadable record. `reason` is a fixed vocabulary the
+ * interface localizes.
+ */
+export type ConfigSyncSkippedEntity = {
+  domain: ConfigSyncDomain;
+  entityId?: string;
+  name: string;
+  reason: "files" | "resourceBytes" | "packageBytes" | "symlinkRoot" | "unreadable" | "invalid";
+  /** The measured value: a resource count for `files`, bytes otherwise. */
+  actual?: number;
+  limit?: number;
+  choice?: ConfigSyncSkillPackageChoice;
+};
+
+/** One device that has published to the vault. */
+export type ConfigSyncDevice = {
+  deviceId: string;
+  label: string;
+  lastSeenAt: string;
+  appVersion: string;
+  thisDevice: boolean;
+};
+
+export type ConfigSyncStorage = {
+  usedBytes: number;
+  quotaBytes: number;
+};
+
+/**
+ * What a first join does when the vault already holds a version of the same
+ * entity. Read only while this device has no acknowledged baseline; later runs
+ * order versions by their clocks.
+ */
+export type ConfigSyncJoinStrategy = "merge" | "preferRemote" | "preferLocal";
 
 export type ConfigSyncConfigureInput = {
   deviceLabel: string;
@@ -192,9 +278,20 @@ export type ConfigSyncConfigureInput = {
   includeSecrets?: boolean;
   includeMemory?: boolean;
   automaticSync?: boolean;
+  /** Only meaningful when this is the device's first join. */
+  joinStrategy?: ConfigSyncJoinStrategy;
 };
 
-export type ConfigSyncTestResult = { ok: true; conditionalWrites: true };
+export type ConfigSyncTestResult = {
+  ok: true;
+  conditionalWrites: true;
+  /** Whether the vault already exists, which is what offers a join strategy. */
+  vaultExists?: boolean;
+  /** How many devices the vault holds, when this device can read it. */
+  deviceCount?: number;
+  usedBytes?: number;
+  quotaBytes?: number;
+};
 
 export type ConfigSyncApprovalInput = {
   approvalId: string;

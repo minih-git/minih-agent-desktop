@@ -1797,6 +1797,8 @@ numeric slot; the string is the contract, the number is transport detail.
 | 1002 | CONFIG_SYNC_LIMIT_EXCEEDED | encrypted sync state exceeded an entity, object, resource, archive, or decompression bound |
 | 1002 | CONFIG_SYNC_UNSUPPORTED | the vault format or router backup conditional-write capability is unsupported |
 | 1002 | CONFIG_SYNC_CRYPTO | authenticated encryption, object identity, or ciphertext validation failed |
+| 1002 | CONFIG_SYNC_VERSION_SKEW | the vault or local state was written by a newer build; upgrade every device, retrying cannot help |
+| 1002 | CONFIG_SYNC_SKIPPED_SYMLINK | the local target this write would replace is a symbolic link owned elsewhere, so the entity is left as it is |
 | 1002 | CONFIG_SYNC_MAPPING_REQUIRED | imported project-scoped configuration needs an explicit local folder or group mapping |
 | 1003 | NOT_FOUND | entity missing (legacy slot, kept for old callers) |
 | 1004 | UNSUPPORTED | the operation has no implementation on this platform |

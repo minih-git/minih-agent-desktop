@@ -1,4 +1,27 @@
+//! One sync run, and the scheduler that decides when to start one.
+//!
+//! The run is sequential on purpose: capture, read the vault, merge, publish,
+//! apply. Each step is observable through [`SyncProgressObserver`], and the
+//! publish is a conditional write, so a concurrent peer wins the race and this
+//! device retries with the newer head rather than overwriting it.
+//!
+//! Two policies live here rather than in the engine:
+//!
+//! * **The scheduler never walks the filesystem to decide "nothing changed".**
+//!   A cheap fingerprint answers that, and only a real change starts a capture.
+//! * **A failure is retried at a rate proportional to what it means.** A locked
+//!   vault or a rotated account waits for the user; a network failure backs off;
+//!   a version skew is retried slowly, because the peer that has to upgrade may
+//!   never touch this device again.
+use super::apply::{apply_merged_locked, record_run};
+use super::baseline::{self, Baseline};
+use super::capture_cache::{self, ConfigSyncCapture};
+use super::clock::{EntityClock, HlcClock};
+use super::merge_v2;
+use super::migrate_v2;
 use super::*;
+use crate::config_sync::gc;
+use std::time::Instant;
 
 /// Keeps "a sync is running" true for as long as the run lives, and clears it
 /// however the run ends, so an early return cannot leave the flag set.
@@ -15,6 +38,85 @@ impl Drop for SyncRunGuard {
     fn drop(&mut self) {
         self.0.store(false, Ordering::Relaxed);
     }
+}
+
+/// The vault revision a restore target was read from, recorded as the restore
+/// intent's only parent.
+fn intent_remote_revision(intent: &RestoreIntent, config: &StoredConfig) -> String {
+    let _ = config;
+    intent
+        .target
+        .parents
+        .first()
+        .cloned()
+        .unwrap_or_else(|| intent.target.revision_id.clone())
+}
+
+/// Stamp this device's whole capture so it wins over a vault it has never read.
+fn seed_local_join(manifest: &mut RevisionManifest, clock: &mut HlcClock, device: &str) {
+    for entity in &mut manifest.entities {
+        entity.clock = Some(EntityClock::from_parts(clock.stamp(), device));
+    }
+}
+
+/// Every entity the merge decided to hold for this device's answer.
+///
+/// An entity this device introduced is not a question: the user created it
+/// here. A peer's new entity still asks, and nothing that already had an
+/// acknowledged baseline entry is skipped. Holding a locally created entity
+/// would also keep it out of the baseline forever, so a credential or plugin
+/// installed here could never publish its later deletion.
+fn pending_approvals(
+    merged: &RevisionManifest,
+    baseline: Option<&Baseline>,
+    device: &str,
+    resources: &BTreeMap<String, Vec<u8>>,
+) -> Vec<PendingApproval> {
+    let base_map = manifest_map(baseline.map(|value| &value.shared));
+    let mut approvals = Vec::new();
+    for entity in &merged.entities {
+        let key = entity_key(entity);
+        let introduced_here = !base_map.contains_key(&key)
+            && entity
+                .clock
+                .as_ref()
+                .is_some_and(|clock| clock.device == device);
+        if introduced_here {
+            continue;
+        }
+        let Some(reason) = approval_reason(entity, base_map.get(&key)) else {
+            continue;
+        };
+
+        let mut kept = BTreeMap::new();
+        for id in &entity.resource_ids {
+            if let Some(bytes) = resources.get(id) {
+                kept.insert(id.clone(), bytes.clone());
+            }
+        }
+        approvals.push(PendingApproval {
+            entity: entity.clone(),
+            reason: reason.to_string(),
+            resources: kept,
+        });
+    }
+    approvals
+}
+
+/// Whether two manifests describe the same content.
+///
+/// Clocks are metadata that every run restamps, so a manifest comparison that
+/// includes them never matches; only the identity, the deletion flag and the
+/// payload digest decide whether this device still looks as it did.
+fn same_content(left: &RevisionManifest, right: &RevisionManifest) -> bool {
+    let index = |manifest: &RevisionManifest| {
+        manifest
+            .entities
+            .iter()
+            .map(|entity| (entity_key(entity), (entity.deleted, entity.digest.clone())))
+            .collect::<BTreeMap<_, _>>()
+    };
+    index(left) == index(right)
 }
 
 pub(super) async fn sync_once(
@@ -37,7 +139,7 @@ pub(super) async fn sync_once(
         send_state_notification(tx, &mut st);
     }
     for _attempt in 0..MAX_RETRIES {
-        let (config, key, base, local, local_before, local_digest) = {
+        let prepared = {
             let mut st = state.lock().await;
             let mut config = load_config(&st)?
                 .ok_or_else(|| anyhow!("CONFIG_SYNC_INVALID: sync is not configured"))?;
@@ -46,18 +148,12 @@ pub(super) async fn sync_once(
             }
             let key = local_vault_key(&st, &config)?
                 .ok_or_else(|| anyhow!("CONFIG_SYNC_LOCKED: backup vault is locked"))?;
-            let pending_waiting_for_approval = if let Some(pending) = load_pending(&st, &key)? {
-                if pending.journal_state == "applying" {
-                    recover_import_journal(&mut st, &mut config, &key, &pending)?;
-                }
-                load_pending(&st, &key)?.is_some_and(|pending| !pending.approvals.is_empty())
-            } else {
-                false
-            };
-            let baseline = baseline::load(&st, &key)?;
-            let base = baseline.as_ref().map(|value| value.shared.clone());
+            let baseline = load_base(&st, &key)?;
+            let explicit_local_join =
+                baseline.is_none() && config.join_strategy == JoinStrategy::PreferLocal;
+            let mut clock = clock_for_config(&config);
             observer.report(SyncProgress::started(SyncPhase::Capture));
-            let mut local = domains::capture(
+            let mut capture = domains::capture(
                 &mut st,
                 &key,
                 &selection(&config),
@@ -65,123 +161,295 @@ pub(super) async fn sync_once(
                 &config.plugin_intents,
                 &config.oversized_skills,
             )?;
-            let local_digest = domains::snapshot_digest(&local);
-            let local_before = local.manifest.clone();
-            if config.mode == SyncMode::Sync {
-                if let Some(baseline) = &baseline {
-                    baseline::merge_input(&mut local.manifest, baseline, config.include_secrets);
-                }
+            let skipped = domains::skipped_keys(&capture);
+            clock::prepare_local_input(
+                &mut capture,
+                baseline.as_ref(),
+                &selection(&config),
+                config.include_secrets,
+                &skipped,
+                &mut clock,
+                &config.device_id,
+            );
+            if explicit_local_join {
+                // A device that chose "this device wins" states that once, so
+                // its join does not depend on which wall clock ran first.
+                seed_local_join(&mut capture.manifest, &mut clock, &config.device_id);
             }
+            let digest = domains::snapshot_digest(&capture);
             observer.report(SyncProgress::counted(
                 SyncPhase::Capture,
-                local.manifest.entities.len() as u64,
-                local.manifest.entities.len() as u64,
+                capture.manifest.entities.len() as u64,
+                capture.manifest.entities.len() as u64,
                 0,
                 0,
             ));
-            if pending_waiting_for_approval
-                && config.last_local_digest.as_deref() == Some(local_digest.as_str())
-            {
-                // Keep an unresolved remote import staged without publishing
-                // a new identical revision on every scheduler tick. A local
-                // edit changes this digest and is still allowed to reconcile
-                // with unrelated remote edits.
-                return Ok(());
-            }
-            merge::snapshot_with_tombstones(base.as_ref(), &mut local, &selection(&config));
+            capture_cache::remember(&st, ConfigSyncCapture::new(capture.clone()));
             config.last_run_at = Some(Utc::now().to_rfc3339());
             save_config(&st, &config)?;
-            (config, key, base, local, local_before, local_digest)
+            (config, key, baseline, capture, digest, clock)
         };
-        let account = {
-            let st = state.lock().await;
-            configured_account(&st, &config)?
-        };
+        let (mut config, key, baseline, capture, digest, mut clock) = prepared;
+        let account = configured_account(state, &config).await?;
         let transport = account_transport(&account).await?;
         let remote_head = read_remote_head(&transport, &config, &key).await?;
+        // A restore recorded by the previous run publishes the restored capture
+        // as this run's content, while this device still looks like it did.
+        if let Some(intent) = config.restore_intent.clone() {
+            let publishable = remote_head.as_ref().is_none_or(|(head, _)| {
+                head.revision_id == intent_remote_revision(&intent, &config)
+            });
+            let local_unchanged = same_content(&intent.local_before, &capture.manifest);
+            if publishable && local_unchanged {
+                let restored_capture = LocalSnapshot {
+                    manifest: intent.target.clone(),
+                    resources: intent.resources.clone(),
+                    skipped_packages: Vec::new(),
+                    skipped_entities: Vec::new(),
+                };
+                let devices = next_devices(
+                    remote_head
+                        .as_ref()
+                        .map(|(head, _)| head.devices.as_slice())
+                        .unwrap_or(&intent.devices),
+                    &config.device_id,
+                    &config.device_label,
+                    &app_version(),
+                    &BTreeSet::new(),
+                );
+                observer.report(SyncProgress::started(SyncPhase::Upload));
+                upload_snapshot(&transport, &config, &key, &restored_capture, observer).await?;
+                let head = next_head(
+                    &restored_capture.manifest.revision_id,
+                    remote_head.as_ref().map(|(head, _)| head),
+                    &devices,
+                    remote_head
+                        .as_ref()
+                        .map(|(head, _)| head.retired_devices.as_slice())
+                        .unwrap_or(&[]),
+                );
+                if publish_head(
+                    &transport,
+                    &config,
+                    &key,
+                    &head,
+                    remote_head.as_ref().and_then(|(_, etag)| etag.as_deref()),
+                )
+                .await?
+                {
+                    let mut st = state.lock().await;
+                    let mut next = config.clone();
+                    next.restore_intent = None;
+                    record_run(
+                        &mut next,
+                        &domains::snapshot_digest(&restored_capture),
+                        &restored_capture.manifest.revision_id,
+                    );
+                    save_config(&st, &next)?;
+                    send_state_notification(tx, &mut st);
+                    return Ok(());
+                }
+                backoff_tick(_attempt).await;
+                continue;
+            }
+            // The device changed after the restore, so the restore is no longer
+            // what this device holds: the ordinary merge reconciles it.
+            let st = state.lock().await;
+            let mut next = config.clone();
+            next.restore_intent = None;
+            save_config(&st, &next)?;
+            config = next;
+        }
         if remote_head.is_none() && config.last_revision_id.is_some() {
             bail!(
                 "CONFIG_SYNC_REMOTE: configured remote head is missing; refusing to overwrite recovery history"
             );
         }
-        let (mut remote, remote_resources) = if config.mode == SyncMode::Sync {
-            if let Some((head, _)) = remote_head.as_ref() {
-                let (manifest, resources) =
-                    read_remote_revision(&transport, &config, &key, &head.revision_id, observer)
-                        .await?;
-                (Some(manifest), resources)
-            } else {
-                (None, BTreeMap::new())
-            }
-        } else {
-            (None, BTreeMap::new())
-        };
-        let resolved_conflicts = remote
-            .as_mut()
-            .is_some_and(|remote| conflicts::reconcile(&config.resolved_conflicts, remote));
-        let remote_parent_ids = remote_head
-            .as_ref()
-            .map(|(head, _)| vec![head.revision_id.clone()])
-            .unwrap_or_default();
-        observer.report(SyncProgress::started(SyncPhase::Merge));
-        let merged = if config.mode == SyncMode::Backup {
-            if config.last_local_digest.as_deref() == Some(&local_digest) && remote_head.is_some() {
+        if config.mode == SyncMode::Backup {
+            let resources = capture.resources.clone();
+            let candidate = LocalSnapshot {
+                manifest: RevisionManifest {
+                    format: REVISION_FORMAT.into(),
+                    version: FORMAT_VERSION,
+                    revision_id: Uuid::new_v4().to_string(),
+                    parents: remote_head
+                        .as_ref()
+                        .map(|(head, _)| vec![head.revision_id.clone()])
+                        .unwrap_or_default(),
+                    created_at: Utc::now().to_rfc3339(),
+                    entities: capture.manifest.entities.clone(),
+                    resource_ids: resources.keys().cloned().collect(),
+                },
+                resources,
+                skipped_packages: capture.skipped_packages.clone(),
+                skipped_entities: capture.skipped_entities.clone(),
+            };
+            if remote_head.is_some() && config.last_local_digest.as_deref() == Some(&digest) {
                 let mut st = state.lock().await;
-                let mut next_config = config.clone();
-                next_config.last_success_at = Some(Utc::now().to_rfc3339());
-                clear_error(&mut next_config);
-                save_config(&st, &next_config)?;
+                let mut next = config.clone();
+                record_run(
+                    &mut next,
+                    &digest,
+                    config.last_revision_id.as_deref().unwrap_or(""),
+                );
+                save_config(&st, &next)?;
                 send_state_notification(tx, &mut st);
                 return Ok(());
             }
-            merge::MergeResult {
-                entities: local.manifest.entities.clone(),
-                conflicts: Vec::new(),
+            observer.report(SyncProgress::started(SyncPhase::Upload));
+            upload_snapshot(&transport, &config, &key, &candidate, observer).await?;
+            let devices = next_devices(
+                baseline
+                    .as_ref()
+                    .map(|value| value.devices.as_slice())
+                    .unwrap_or(&[]),
+                &config.device_id,
+                &config.device_label,
+                &app_version(),
+                &BTreeSet::new(),
+            );
+            let head = next_head(
+                &candidate.manifest.revision_id,
+                remote_head.as_ref().map(|(head, _)| head),
+                &devices,
+                remote_head
+                    .as_ref()
+                    .map(|(head, _)| head.retired_devices.as_slice())
+                    .unwrap_or(&[]),
+            );
+            let published = publish_head(
+                &transport,
+                &config,
+                &key,
+                &head,
+                remote_head.as_ref().and_then(|(_, etag)| etag.as_deref()),
+            )
+            .await?;
+            if !published {
+                backoff_tick(_attempt).await;
+                continue;
             }
-        } else {
-            merge::three_way(base.as_ref(), &local.manifest, remote.as_ref())?
-        };
-        {
-            observer.report(SyncProgress::counted(
-                SyncPhase::Merge,
-                merged.entities.len() as u64,
-                merged.entities.len() as u64,
-                0,
-                0,
-            ));
-            if let (Some(remote), true) = (remote.as_ref(), !remote_parent_ids.is_empty()) {
-                // Skip publication when the acknowledged base, current local
-                // snapshot, and remote head agree for every subscribed domain.
-                // A remote-only change in an opted-out category is already
-                // represented by the remote head. A fresh device with selected
-                // remote content still has to stage it for approval and
-                // activation, even though the merge result equals the remote
-                // entities.
-                let no_selected_change = !resolved_conflicts
-                    && selected_manifests_equal(base.as_ref(), Some(remote), &selection(&config))
-                    && selected_manifests_equal(
-                        Some(&local.manifest),
-                        Some(remote),
-                        &selection(&config),
+            let mut st = state.lock().await;
+            baseline::store(&st, &key, &candidate.manifest, &capture.manifest, &devices)?;
+            let mut next = config.clone();
+            record_run(&mut next, &digest, &candidate.manifest.revision_id);
+            save_config(&st, &next)?;
+            send_state_notification(tx, &mut st);
+            return Ok(());
+        }
+
+        // Read the vault, folding a v1 revision on the way through so the rest
+        // of this function only ever sees the v2 model.
+        let (mut remote, remote_resources) = match remote_head.as_ref() {
+            Some((head, _)) => {
+                let bytes =
+                    read_manifest_bytes(&transport, &config, &key, &head.revision_id).await?;
+                let probe: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+                if probe.get("version").and_then(Value::as_u64) == Some(u64::from(FORMAT_VERSION)) {
+                    let (manifest, resources) = read_remote_revision(
+                        &transport,
+                        &config,
+                        &key,
+                        &head.revision_id,
+                        observer,
                     )
-                    && merged.conflicts.is_empty()
-                    && remote.entities == merged.entities;
-                if no_selected_change {
-                    let mut st = state.lock().await;
-                    let mut next_config = config.clone();
-                    next_config.last_success_at = Some(Utc::now().to_rfc3339());
-                    next_config.last_revision_id = remote_parent_ids.first().cloned();
-                    next_config.last_local_digest = Some(local_digest);
-                    next_config.local_change_seen_at = None;
-                    clear_error(&mut next_config);
-                    save_config(&st, &next_config)?;
-                    send_state_notification(tx, &mut st);
-                    return Ok(());
+                    .await?;
+                    (Some(manifest), resources)
+                } else {
+                    // A revision from an earlier model is migrated below, and
+                    // its resources are read the same way as any other.
+                    let decoded: migrate_v2::V1Manifest =
+                        serde_json::from_slice(&bytes).context("decode v1 remote revision")?;
+                    let manifest = decoded.into_manifest();
+                    let resources =
+                        remote::download_for(&transport, &config, &key, &manifest, observer)
+                            .await?;
+                    (Some(manifest), resources)
                 }
             }
+            None => (None, BTreeMap::new()),
+        };
+        let mut resolutions_log = {
+            let st = state.lock().await;
+            load_resolutions(&st, &key)?
+        };
+        let mut migrated = false;
+        let carries_candidates = remote.as_ref().is_some_and(|manifest| {
+            manifest.entities.iter().any(|entity| {
+                entity.entity_id.ends_with(":local") || entity.entity_id.ends_with(":remote")
+            })
+        });
+        if let (Some((head, _)), Some(remote_manifest)) = (remote_head.as_ref(), remote.as_ref()) {
+            if remote_manifest.version < FORMAT_VERSION || carries_candidates {
+                let bytes =
+                    read_manifest_bytes(&transport, &config, &key, &head.revision_id).await?;
+                let decoded: migrate_v2::V1Manifest =
+                    serde_json::from_slice(&bytes).context("decode v1 remote revision")?;
+                let folded = migrate_v2::fold_v1_revision(
+                    decoded.into_manifest(),
+                    &capture.manifest,
+                    &mut resolutions_log,
+                );
+                remote = Some(folded);
+                migrated = true;
+            }
         }
-        let mut resources = local.resources.clone();
+        let base_manifest = baseline.as_ref().map(|value| value.shared.clone());
+        let first_join = baseline.is_none() && !config.join_strategy_prefers_local();
+        let mut resources = capture.resources.clone();
         resources.extend(remote_resources);
+        let mut merged = if first_join && remote.is_some() {
+            // A device joining an existing vault states which side wins instead
+            // of letting wall-clock order decide it.
+            let mut local_manifest = capture.manifest.clone();
+            let Some(joining_remote) = remote.as_ref() else {
+                unreachable!("a join only runs with a remote revision");
+            };
+            migrate_v2::seed_join(
+                &mut local_manifest,
+                joining_remote,
+                false,
+                &mut resolutions_log,
+                &mut clock,
+                &config.device_id,
+            );
+            merge_v2::merge(
+                None,
+                &local_manifest,
+                remote.as_ref(),
+                &resources,
+                &config.device_id,
+                &mut clock,
+            )?
+        } else {
+            merge_v2::merge(
+                base_manifest.as_ref(),
+                &capture.manifest,
+                remote.as_ref(),
+                &resources,
+                &config.device_id,
+                &mut clock,
+            )?
+        };
+        observer.report(SyncProgress::counted(
+            SyncPhase::Merge,
+            merged.entities.len() as u64,
+            merged.entities.len() as u64,
+            0,
+            0,
+        ));
+        let resolution_count = merged.resolutions.len();
+        let resolutions = std::mem::take(&mut merged.resolutions);
+        for resolution in resolutions {
+            resolutions_log.push(resolution, &clock.last_stamp());
+        }
+        {
+            let st = state.lock().await;
+            store_resolutions(&st, &key, &resolutions_log)?;
+            remember_clock(&mut config, &clock);
+            save_config(&st, &config)?;
+        }
+
         let referenced = merged
             .entities
             .iter()
@@ -189,102 +457,185 @@ pub(super) async fn sync_once(
             .collect::<BTreeSet<_>>();
         resources.retain(|id, _| referenced.contains(id));
         let revision_id = Uuid::new_v4().to_string();
+        let candidate_manifest = RevisionManifest {
+            format: REVISION_FORMAT.into(),
+            version: FORMAT_VERSION,
+            revision_id: revision_id.clone(),
+            parents: remote_head
+                .as_ref()
+                .map(|(head, _)| vec![head.revision_id.clone()])
+                .unwrap_or_default(),
+            created_at: Utc::now().to_rfc3339(),
+            entities: merged.entities.clone(),
+            resource_ids: resources.keys().cloned().collect(),
+        };
+        let unchanged = !migrated
+            && remote.as_ref().is_some_and(|remote| {
+                remote.entities == merged.entities
+                    && config.last_local_digest.as_deref() == Some(&digest)
+                    && resolution_count == 0
+            });
         let candidate = LocalSnapshot {
-            manifest: RevisionManifest {
-                format: REVISION_FORMAT.into(),
-                version: 1,
-                revision_id: revision_id.clone(),
-                parents: remote_parent_ids.clone(),
-                created_at: Utc::now().to_rfc3339(),
-                entities: merged.entities.clone(),
-                resource_ids: resources.keys().cloned().collect(),
-            },
+            manifest: candidate_manifest,
             resources,
-            skipped_packages: Vec::new(),
+            skipped_packages: capture.skipped_packages.clone(),
+            skipped_entities: capture.skipped_entities.clone(),
         };
-        upload_snapshot(&transport, &config, &key, &candidate, observer).await?;
-        let head = next_head(
-            &candidate.manifest.revision_id,
-            remote_head.as_ref().map(|(head, _)| head),
+        if !unchanged {
+            observer.report(SyncProgress::started(SyncPhase::Upload));
+            upload_snapshot(&transport, &config, &key, &candidate, observer).await?;
+            let retired: BTreeSet<String> = remote_head
+                .as_ref()
+                .map(|(head, _)| head.retired_devices.iter().cloned().collect())
+                .unwrap_or_default();
+            let devices = next_devices(
+                remote_head
+                    .as_ref()
+                    .map(|(head, _)| head.devices.as_slice())
+                    .unwrap_or(&[]),
+                &config.device_id,
+                &config.device_label,
+                &app_version(),
+                &retired,
+            );
+            let head = next_head(
+                &candidate.manifest.revision_id,
+                remote_head.as_ref().map(|(head, _)| head),
+                &devices,
+                remote_head
+                    .as_ref()
+                    .map(|(head, _)| head.retired_devices.as_slice())
+                    .unwrap_or(&[]),
+            );
+            let published = publish_head(
+                &transport,
+                &config,
+                &key,
+                &head,
+                remote_head.as_ref().and_then(|(_, etag)| etag.as_deref()),
+            )
+            .await?;
+            if !published {
+                backoff_tick(_attempt).await;
+                continue;
+            }
+        }
+
+        let approvals = pending_approvals(
+            &candidate.manifest,
+            baseline.as_ref(),
+            &config.device_id,
+            &candidate.resources,
         );
-        let published = publish_head(
-            &transport,
-            &config,
-            &key,
-            &head,
-            remote_head.as_ref().map(|(_, etag)| etag.as_str()),
-        )
-        .await?;
-        if !published {
-            let jitter_ms = u64::from(Uuid::new_v4().as_bytes()[0] % 31);
-            tokio::time::sleep(std::time::Duration::from_millis(
-                50 * (_attempt as u64 + 1) + jitter_ms,
-            ))
-            .await;
-            continue;
-        }
-        if config.mode == SyncMode::Backup {
-            let mut st = state.lock().await;
-            let mut next_config = config.clone();
-            baseline::store(&st, &key, &candidate.manifest, &local_before)?;
-            next_config.last_success_at = Some(Utc::now().to_rfc3339());
-            next_config.last_revision_id = Some(candidate.manifest.revision_id.clone());
-            next_config.last_local_digest = Some(local_digest);
-            next_config.local_change_seen_at = None;
-            clear_error(&mut next_config);
-            save_config(&st, &next_config)?;
-            send_state_notification(tx, &mut st);
-            return Ok(());
-        }
-        let pending = build_pending(
-            &config,
-            base.as_ref(),
-            &local_before,
-            remote.as_ref(),
-            &merged,
-            &candidate.manifest.revision_id,
-            candidate.resources.clone(),
+        let roster = next_devices(
+            remote_head
+                .as_ref()
+                .map(|(head, _)| head.devices.as_slice())
+                .unwrap_or(&[]),
+            &config.device_id,
+            &config.device_label,
+            &app_version(),
+            &BTreeSet::new(),
         );
-        {
-            let st = state.lock().await;
-            let mut journal = pending.clone();
-            journal.journal_state = "applying".into();
-            store_pending(&st, &key, &journal)?;
-        }
-        let mut next_config = config.clone();
-        let candidate_revision_id = candidate.manifest.revision_id.clone();
-        let apply_bundle_state = PendingBundle {
-            manifest: candidate.manifest,
-            local_before: Some(local_before.clone()),
-            resources: candidate.resources,
-            approvals: pending.approvals,
-            conflicts: pending.conflicts,
-            journal_state: "applying".into(),
-            remote_revision_id: candidate_revision_id,
-        };
         observer.report(SyncProgress::started(SyncPhase::Apply));
-        let applied_entities = apply_bundle_state.manifest.entities.len() as u64;
-        apply_bundle(
-            state,
-            &mut next_config,
-            &key,
-            base.as_ref(),
-            &local_before,
-            &apply_bundle_state,
-        )
-        .await?;
+        let applied_total = candidate.manifest.entities.len() as u64;
+        let (hold, outcome) = {
+            let mut st = state.lock().await;
+            let mut next = config.clone();
+            let outcome = apply_merged_locked(
+                &mut st,
+                &mut next,
+                &key,
+                baseline.as_ref(),
+                &capture.manifest,
+                &candidate.manifest,
+                &candidate.resources,
+                &roster,
+                &mut clock,
+                approvals,
+            )?;
+            record_run(&mut next, &digest, &candidate.manifest.revision_id);
+            save_config(&st, &next)?;
+            (next, outcome)
+        };
         observer.report(SyncProgress::counted(
             SyncPhase::Apply,
-            applied_entities,
-            applied_entities,
+            applied_total,
+            applied_total,
             0,
             0,
         ));
+        {
+            let st = state.lock().await;
+            capture_cache::note_skipped(&st, &outcome.skipped);
+            if outcome.held.is_empty() {
+                clear_pending(&st)?;
+            } else {
+                store_pending(
+                    &st,
+                    &key,
+                    &PendingBundle {
+                        approvals: outcome.held.clone(),
+                    },
+                )?;
+            }
+        }
+        let mut config = hold;
+        maybe_collect(&transport, &mut config, &key, remote_head.as_ref(), state).await;
         let mut st = state.lock().await;
+        save_config(&st, &config)?;
         send_state_notification(tx, &mut st);
         return Ok(());
     }
     bail!("CONFIG_SYNC_CONFLICT: remote head changed while publishing")
+}
+
+async fn backoff_tick(attempt: usize) {
+    let jitter_ms = u64::from(Uuid::new_v4().as_bytes()[0] % 31);
+    tokio::time::sleep(std::time::Duration::from_millis(
+        50 * (attempt as u64 + 1) + jitter_ms,
+    ))
+    .await;
+}
+
+/// Run collection after a successful publication, at most once a day.
+///
+/// A router without the endpoints answers "not supported", which is not a sync
+/// failure and is logged at debug level only.
+async fn maybe_collect(
+    transport: &RouterTransport,
+    config: &mut StoredConfig,
+    key: &VaultKey,
+    head: Option<&(RemoteHead, Option<String>)>,
+    state: &Arc<Mutex<AppState>>,
+) {
+    if !gc::due(config, Utc::now()) {
+        return;
+    }
+    let Some((head, _)) = head else {
+        return;
+    };
+    let (heads, manifests) = match remote::reference_material(transport, config, key, &[head]).await
+    {
+        Ok(value) => value,
+        Err(_) => return,
+    };
+    match gc::collect(transport, config, heads, manifests, Utc::now()).await {
+        Ok(Some(outcome)) => {
+            let st = state.lock().await;
+            tracing::debug!(
+                listed = outcome.listed,
+                deleted = outcome.deleted,
+                "collected unreferenced backup objects"
+            );
+            let _ = st;
+        }
+        Ok(None) => {}
+        Err(error) => {
+            tracing::debug!(error = %error, "backup garbage collection failed");
+        }
+    }
+    config.last_gc_at = Some(Utc::now().to_rfc3339());
 }
 
 /// Runs one sync driven by the user: the manual path, with progress carried to
@@ -306,61 +657,110 @@ pub(crate) async fn sync_now_with(
     observer: &dyn SyncProgressObserver,
 ) -> Result<Value> {
     if let Err(error) = sync_once(&state, &tx, observer).await {
-        let mut st = state.lock().await;
-        if let Some(mut config) = load_config(&st)? {
-            mark_error(&mut config, &error);
-            config.retry_count = config.retry_count.saturating_add(1).min(8);
-            let backoff = 2_i64.saturating_pow(config.retry_count.min(8)).min(300);
-            let jitter = i64::from(Uuid::new_v4().as_bytes()[0] % 7);
-            config.next_retry_at =
-                Some((Utc::now() + chrono::Duration::seconds(backoff + jitter)).to_rfc3339());
-            save_config(&st, &config)?;
+        {
+            let mut st = state.lock().await;
+            if let Some(mut config) = load_config(&st)? {
+                mark_error(&mut config, &error);
+                config.retry_count = config.retry_count.saturating_add(1).min(8);
+                let backoff = if matches!(
+                    config.last_error_code.as_deref(),
+                    Some("VERSION_SKEW" | "UNSUPPORTED_SERVER")
+                ) {
+                    VERSION_RETRY_SECONDS
+                } else {
+                    2_i64
+                        .saturating_pow(config.retry_count.min(8))
+                        .min(MAX_BACKOFF_SECONDS)
+                };
+                let jitter = i64::from(Uuid::new_v4().as_bytes()[0] % 7);
+                config.next_retry_at =
+                    Some((Utc::now() + chrono::Duration::seconds(backoff + jitter)).to_rfc3339());
+                save_config(&st, &config)?;
+                match config.last_error_code.as_deref() {
+                    Some(crate::config_sync::engine::VERSION_SKEW_CODE) => tracing::warn!(
+                        code = "VERSION_SKEW",
+                        "configuration sync stopped: the vault was written by a newer build"
+                    ),
+                    _ => tracing::warn!(
+                        code = config.last_error_code.as_deref().unwrap_or("ERROR"),
+                        "configuration sync failed"
+                    ),
+                }
+            }
+            send_state_notification(&tx, &mut st);
         }
-        send_state_notification(&tx, &mut st);
         return Err(error);
     }
     get_state(state).await
 }
+
 /// Run the configured foreground/background poll. The host process owns this
 /// task so the renderer and Electron main never become a second scheduler.
 pub(crate) async fn sync_if_enabled(
     state: Arc<Mutex<AppState>>,
     tx: mpsc::UnboundedSender<String>,
 ) -> Result<()> {
-    const LOCAL_DEBOUNCE_SECONDS: i64 = 30;
-    const REMOTE_POLL_SECONDS: i64 = 300;
     let should_sync = {
-        let mut st = state.lock().await;
+        let st = state.lock().await;
         let Some(mut config) = load_config(&st)? else {
             return Ok(());
         };
-        if !config.enabled
-            || !config.automatic_sync
-            || config.paused
-            || matches!(
-                config.last_error_code.as_deref(),
-                Some("LOCKED" | "AUTH_REQUIRED" | "UNSUPPORTED_SERVER")
-            )
-        {
+        if !config.enabled || !config.automatic_sync || config.paused {
             return Ok(());
+        }
+        // `AUTH_REQUIRED` waits for the user to fix the account; everything
+        // else, including a version skew, keeps retrying so an upgrade or a
+        // peer's fix is picked up without another action here.
+        if matches!(
+            config.last_error_code.as_deref(),
+            Some("LOCKED" | "AUTH_REQUIRED")
+        ) {
+            return Ok(());
+        }
+        // An upgrade clears a version skew: the vault may already be readable.
+        if config.last_error_code.as_deref() == Some(crate::config_sync::engine::VERSION_SKEW_CODE)
+            && config.app_version.as_deref() != Some(app_version().as_str())
+        {
+            clear_error(&mut config);
+            config.app_version = Some(app_version());
+            save_config(&st, &config)?;
         }
         if retry_deadline(&config).is_some_and(|deadline| deadline > Utc::now()) {
             return Ok(());
         }
         let key = local_vault_key(&st, &config)?;
-        let Some(key) = key else {
+        let Some(_key) = key else {
             return Ok(());
         };
-        let snapshot = domains::capture(
-            &mut st,
-            &key,
-            &selection(&config),
-            config.include_secrets,
-            &config.plugin_intents,
-            &config.oversized_skills,
-        )?;
-        let digest = domains::snapshot_digest(&snapshot);
-        let now = Utc::now();
+        let now = Instant::now();
+        let unchanged = capture_cache::unchanged_since_last_tick(&st, now).unwrap_or(false);
+        let remote_due = config
+            .last_success_at
+            .as_deref()
+            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+            .map(|value| value.with_timezone(&Utc))
+            .is_none_or(|last| {
+                Utc::now().signed_duration_since(last).num_seconds() >= REMOTE_POLL_SECONDS
+            });
+        // A local change starts a run after the debounce below; an unchanged
+        // device only runs when the vault is due for a poll. Either way no
+        // capture happens here: the fingerprint already answered the question.
+        if unchanged && !remote_due {
+            return Ok(());
+        }
+        if unchanged {
+            return Ok(());
+        }
+        let digest = match capture_cache::cached(&st) {
+            Some(capture) => capture.digest,
+            None => {
+                // No capture in this process yet: a first run must capture once
+                // to know whether the device changed.
+                config.local_change_seen_at = Some(Utc::now().to_rfc3339());
+                save_config(&st, &config)?;
+                return Ok(());
+            }
+        };
         let local_changed = config
             .last_local_digest
             .as_deref()
@@ -371,6 +771,7 @@ pub(crate) async fn sync_if_enabled(
                 .as_deref()
                 .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
                 .map(|value| value.with_timezone(&Utc));
+            let now = Utc::now();
             if seen_at.is_none_or(|seen| {
                 now.signed_duration_since(seen).num_seconds() < LOCAL_DEBOUNCE_SECONDS
             }) {
@@ -385,14 +786,7 @@ pub(crate) async fn sync_if_enabled(
             if config.local_change_seen_at.take().is_some() {
                 save_config(&st, &config)?;
             }
-            config
-                .last_success_at
-                .as_deref()
-                .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
-                .map(|value| value.with_timezone(&Utc))
-                .is_none_or(|last| {
-                    now.signed_duration_since(last).num_seconds() >= REMOTE_POLL_SECONDS
-                })
+            remote_due
         }
     };
     if should_sync {

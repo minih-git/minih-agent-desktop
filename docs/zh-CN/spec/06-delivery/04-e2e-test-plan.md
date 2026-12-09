@@ -9740,6 +9740,50 @@ Follow the [current router-account acceptance scenario](/spec/06-delivery/04-e2e
   deadline; individual router requests remain bounded.
 - Acceptance: F (persistence), Security, Quality. Candidate validation required.
 
+### E2E-CONFIG-SYNC-no-conflict-choice
+
+- **前提：** 两台已配置的同步设备连接到 router fixture，以及一个从 `pendingApprovals` 含已解码 v1 冲突候选加一条真实执行面审批的状态打开的设置页。
+- **步骤：**
+  1. 在两台设备上编辑同一个应用偏好字段并同步。两台设备收敛到较新的写入，另一版本出现在决议日志中；不出现任何审批。
+  2. 打开「设置 → 云同步」。确认只列出执行面、凭据、插件安装和依赖四种原因，每项都带其原因句子，且既不渲染冲突对，也不渲染「接受本设备 / 接受 vault」。
+- **预期：** 没有冲突候选进入 vault，页面不显示任何冲突选择，两台设备的合并值一致。
+
+### E2E-CONFIG-SYNC-first-join-strategy
+
+- **前提：** 一个由其他设备创建的既有 vault，以及一台对同一账户尚无已确认 baseline 的设备。
+- **步骤：**
+  1. 在新设备上测试连接。确认探测报告 `vaultExists: true`，且设置卡片显示首次加入问题并默认选中 `merge`。
+  2. 选择 `preferLocal` 并保存，验证两侧都有的实体由本机胜出，而仅 vault 有的实体仍会到达。
+  3. 在第三台设备上以 `merge` 重做，确认 vault 胜出，且本机版本被记为一条决议。
+- **预期：** 该问题只在 vault 已存在时出现，所选策略到达 Host，且加入不产生任何冲突。
+
+### E2E-CONFIG-SYNC-resolution-restore
+
+- **前提：** 一台设备的决议日志中有一条文本合并的指令判定和一条远端胜出的判定。
+- **步骤：**
+  1. 打开折叠的决议区块，确认每行显示时间、域、条目和结果。
+  2. 恢复那条远端胜出的记录，确认出现提示、对应行消失、`recentResolutionCount` 减少。
+  3. 执行同步，确认另一台设备收敛到被恢复的值。
+- **预期：** 恢复写入的是一次普通本地编辑，由下一次运行发布。
+
+### E2E-CONFIG-SYNC-load-failure-and-version-skew
+
+- **前提：** 一台 `public_state` 返回 `stateError`（本地 bundle 不可读）的 Host，以及一台所存错误码为 `VERSION_SKEW` 的 Host。
+- **步骤：**
+  1. 在状态不可读时打开「设置 → 云同步」。确认显示「无法读取」并带重试操作，且绝不出现要求连接账户的提示。
+  2. 重新加载，确认状态恢复可读后页面自愈。
+  3. 设置 `VERSION_SKEW`，确认状态徽章与其文案说明另一台设备使用了更新的版本、本构建必须升级 —— 而不是提供重试。
+- **预期：** 本地读取错误绝不报告为缺少账户，更新的格式报告为需要升级。
+
+### E2E-CONFIG-SYNC-skipped-entities-and-devices
+
+- **前提：** 一台设备带有链接的技能文件夹、一个超出字节上限的技能 package，以及一个包含九台设备且报告了用量的 vault 名册。
+- **步骤：**
+  1. 确认跳过区块用自己的句子列出该链接文件夹，并用实测上限与文档/跳过选项列出超限技能。
+  2. 确认设备区块列出全部九台、标记本机，并显示共享密钥提示而不禁用同步。
+  3. 确认显示已用/配额数字，且对不报告配额的 Router 不显示。
+- **预期：** 部分同步绝不看起来像完整同步；设备过多是提示，不是阻断。
+
 ### E2E-CONFIG-SYNC-skill-package-repository-metadata
 
 - **前提：** 已构建的任务候选、两个隔离 Host 进程与本地 S3 fixture，以及一个目录形态的 skill，其目录内包含带超过单资源上限对象包的 git 仓库。

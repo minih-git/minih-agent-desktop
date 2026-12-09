@@ -1,3 +1,5 @@
+use super::gc::RemoteObject;
+use super::gc::LIST_PATH;
 use anyhow::{anyhow, bail, Result};
 use reqwest::header::{HeaderMap, HeaderValue, ETAG, IF_MATCH, IF_NONE_MATCH};
 use reqwest::{Client, Method, StatusCode, Url};
@@ -20,9 +22,20 @@ pub struct RouterConfig {
     pub allow_insecure_http: bool,
 }
 
-#[derive(Debug, Clone)]
+/// What `POST /api/client-backup/probe` reported.
+///
+/// `namespace_id`, `used_bytes` and `quota_bytes` are optional because a router
+/// that predates them answers without them. A missing namespace id keeps the
+/// account-fingerprint identity this build always used; a missing quota simply
+/// means the page shows no usage.
+#[derive(Debug, Clone, Default)]
 pub struct ProbeResult {
     pub conditional_writes: bool,
+    pub namespace_id: Option<String>,
+    /// Bytes this account's backup namespace uses, when the router reports it.
+    pub used_bytes: Option<u64>,
+    /// The account's backup quota in bytes, when the router reports it.
+    pub quota_bytes: Option<u64>,
 }
 
 pub struct RouterTransport {
@@ -244,13 +257,134 @@ impl RouterTransport {
         if body.get("code") != Some(&serde_json::json!(0)) {
             bail!("CONFIG_SYNC_REMOTE: router probe was rejected");
         }
-        let conditional_writes = body
-            .get("data")
+        let data = body.get("data");
+        let conditional_writes = data
             .and_then(|data| data.get("conditionalWrites"))
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false);
-        Ok(ProbeResult { conditional_writes })
+        let text = |key: &str| {
+            data.and_then(|data| data.get(key))
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty() && value.len() <= 128)
+                .map(str::to_string)
+        };
+        let number = |key: &str| {
+            data.and_then(|data| data.get(key))
+                .and_then(serde_json::Value::as_u64)
+        };
+        Ok(ProbeResult {
+            conditional_writes,
+            // The router's namespace id is 32 lowercase hex characters. Any
+            // other shape is not an identity this build can compare, so it is
+            // read as absent and the account fingerprint stays the only one.
+            namespace_id: text("namespaceId").filter(|value| {
+                value.len() == 32
+                    && value
+                        .bytes()
+                        .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+            }),
+            used_bytes: number("usedBytes"),
+            quota_bytes: number("quotaBytes"),
+        })
     }
+}
+
+/// One page of a namespace listing.
+///
+/// Both `404` and `405` mean this router has no listing endpoint, which is a
+/// router this build cannot collect garbage on — not a sync failure.
+impl RouterTransport {
+    pub async fn list_objects(
+        &self,
+        prefix: &str,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> Result<Option<(Vec<RemoteObject>, Option<String>)>> {
+        let base_path = self.base.path().trim_end_matches('/');
+        let mut url = self.base.clone();
+        url.set_path(&format!("{base_path}{LIST_PATH}"));
+        let limit = limit.clamp(1, 1000);
+        let mut query = format!("prefix={}&limit={}", urlencode(prefix), limit);
+        if let Some(cursor) = cursor.filter(|value| !value.is_empty()) {
+            query.push_str(&format!("&cursor={}", urlencode(cursor)));
+        }
+        url.set_query(Some(&query));
+        let response = self
+            .send(Method::GET, url, Vec::new(), HeaderMap::new())
+            .await?;
+        match response.status() {
+            StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => return Ok(None),
+            StatusCode::OK => {}
+            _ => return Err(response_error("list", response).await),
+        }
+        let body: serde_json::Value = serde_json::from_slice(&Self::limited_bytes(response).await?)
+            .map_err(|_| anyhow!("CONFIG_SYNC_REMOTE: router listing returned a malformed body"))?;
+        if body.get("code") != Some(&serde_json::json!(0)) {
+            bail!("CONFIG_SYNC_REMOTE: router listing was rejected");
+        }
+        let data = body.get("data").cloned().unwrap_or(serde_json::Value::Null);
+        let items = data
+            .get("items")
+            .and_then(serde_json::Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let mut objects = Vec::with_capacity(items.len());
+        for item in items {
+            let Some(name) = item.get("name").and_then(serde_json::Value::as_str) else {
+                continue;
+            };
+            objects.push(RemoteObject {
+                name: name.to_string(),
+                size: item
+                    .get("size")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or_default(),
+                updated_at_ms: item
+                    .get("updatedAtMs")
+                    .and_then(serde_json::Value::as_i64)
+                    .unwrap_or_default(),
+            });
+        }
+        let next = data
+            .get("nextCursor")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+        Ok(Some((objects, next)))
+    }
+
+    /// Delete one object. `Ok(false)` means it was already gone, and a router
+    /// without a delete endpoint answers `Ok(None)`.
+    pub async fn delete(&self, relative: &str) -> Result<Option<bool>> {
+        let response = self
+            .send(
+                Method::DELETE,
+                self.object_url(relative)?,
+                Vec::new(),
+                HeaderMap::new(),
+            )
+            .await?;
+        match response.status() {
+            StatusCode::NOT_FOUND => Ok(Some(false)),
+            StatusCode::METHOD_NOT_ALLOWED | StatusCode::NOT_IMPLEMENTED => Ok(None),
+            status if status.is_success() => Ok(Some(true)),
+            _ => Err(response_error("delete", response).await),
+        }
+    }
+}
+
+fn urlencode(value: &str) -> String {
+    value
+        .bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => {
+                (byte as char).to_string()
+            }
+            other => format!("%{other:02X}"),
+        })
+        .collect()
 }
 
 fn valid_etag(value: &str) -> bool {

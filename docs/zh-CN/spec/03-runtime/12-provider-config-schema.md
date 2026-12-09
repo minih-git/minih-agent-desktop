@@ -546,6 +546,44 @@ Electron main 自行读取该行（`providers.get`）及其密钥（`providers.g
 `PROVIDER_ERROR`。用量读取失败时 `usage` 为 `null`，余额照常返回。响应中没有
 `current_access_key`（管理员密钥）时拒绝。
 
+### 客户端备份契约（Router）
+
+配置同步把加密对象存放在 Minih Router 的按账户客户端备份命名空间中。桌面客户端
+只说四个端点；网关的其他部分都不属于这份契约。
+
+| 端点 | 请求 | 响应 |
+|---|---|---|
+| `POST <root>/api/client-backup/probe` | 无请求体 | `{ conditionalWrites: boolean, namespaceId?: string, usedBytes?: number, quotaBytes?: number }` |
+| `GET <root>/api/client-backup/list?prefix=<p>&cursor=<c>&limit=<n>` | `limit` 收敛到 1–1000 | `{ items: [{ name, size, updatedAtMs }], nextCursor? }` |
+| `GET <root>/api/client-backup/objects/<path>` | — | 对象字节，带强 `ETag` |
+| `PUT <root>/api/client-backup/objects/<path>` | 对象字节；可选 `If-Match` / `If-None-Match` | 已存储的对象；前置条件失败时为 `412` |
+| `DELETE <root>/api/client-backup/objects/<path>` | 可选 `If-Match` | 删除成功为 `200`，对象不存在为 `404`，前置条件失败为 `412` |
+
+`<root>` 是该账户的网关 Base URL 去掉末尾 `/v1`；每个请求都以
+`Authorization: Bearer` 携带 AccessKey。信封沿用网关的 `{ code, data, message }`
+形状：`code !== 0` 即失败，客户端从不展示服务端文本。
+
+`namespaceId` 是网关由 AccessKey 推导出的不透明字符串，其推导方式能在密钥轮换后
+保持不变（AccessKey 行原地更新，因此命名空间不移动）。桌面端存下它，并把它当作
+目标身份：令牌指纹变了而 `namespaceId` 未变，是轮换，不是另一个账户。客户端从不
+发送它；管理员作用域的密钥拿不到它。
+
+`usedBytes` 与 `quotaBytes` 描述该账户的备份占用。页面在字段存在时显示，字段缺失
+时不显示任何数值。
+
+降级是契约的一部分，而不是错误路径：
+
+- 只返回 `conditionalWrites` 的 Router 保持原有行为：身份是令牌指纹，页面不显示用量。
+- `GET /api/client-backup/list` 返回 `404` 或 `405` 时，列表不可用。垃圾回收随之变成
+  空操作（它从不按对象重试），其他行为不变。
+- `DELETE` 返回 `404` 表示对象已经不在；返回 `405` 时回收跳过该对象，而不是让整轮失败。
+- 条件写入是硬性要求。探针未能证明 `conditionalWrites` 时拒绝启用同步，而不是退回
+  末次写入胜出的上传。
+
+对象都落在保险库自己的前缀下（`vault/<state-id>/…` 与 `backup-head`），所以列表或
+删除永远不会跨进另一个命名空间。现存超过七天、且没有任何保留修订引用的暂存上传，
+是回收的唯一候选。
+
 ### 模型的输出类型
 
 `GET /api/models` 里有一个字段可以被客户端当作能力声明来读：每个条目的

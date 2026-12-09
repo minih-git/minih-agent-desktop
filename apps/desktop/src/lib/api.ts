@@ -170,6 +170,8 @@ import type {
   ConfigSyncApprovalInput,
   ConfigSyncChangePasswordInput,
   ConfigSyncHistoryEntry,
+  ConfigSyncResolution,
+  ConfigSyncRestoreResolutionInput,
   ConfigSyncMapProjectInput,
   ConfigSyncSetSkillChoiceInput,
   ConfigSyncConfigureInput,
@@ -954,30 +956,6 @@ export const api = {
       listener((payload ?? {}) as { version?: number }),
     );
   },
-  configSyncGetState: () => invoke<ConfigSyncState>(IPC.invoke.configSyncGetState),
-  configSyncConfigure: (input: ConfigSyncConfigureInput) =>
-    invoke<ConfigSyncState>(IPC.invoke.configSyncConfigure, input),
-  configSyncTest: () => invoke<ConfigSyncTestResult>(IPC.invoke.configSyncTest),
-  configSyncSyncNow: () => invoke<ConfigSyncState>(IPC.invoke.configSyncSyncNow),
-  configSyncPause: (paused: boolean) =>
-    invoke<ConfigSyncState>(IPC.invoke.configSyncPause, { paused }),
-  configSyncUnlock: (backupPassword: string) =>
-    invoke<ConfigSyncState>(IPC.invoke.configSyncUnlock, { backupPassword }),
-  configSyncApprove: (input: ConfigSyncApprovalInput) =>
-    invoke<ConfigSyncState>(IPC.invoke.configSyncApprove, input),
-  configSyncReject: (input: ConfigSyncApprovalInput) =>
-    invoke<ConfigSyncState>(IPC.invoke.configSyncReject, input),
-  configSyncMapProject: (input: ConfigSyncMapProjectInput) =>
-    invoke<ConfigSyncState>(IPC.invoke.configSyncMapProject, input),
-  configSyncSetSkillChoice: (input: ConfigSyncSetSkillChoiceInput) =>
-    invoke<ConfigSyncState>(IPC.invoke.configSyncSetSkillChoice, input),
-  configSyncListHistory: () =>
-    invoke<ConfigSyncHistoryEntry[]>(IPC.invoke.configSyncListHistory),
-  configSyncRestore: (input: ConfigSyncRestoreInput) =>
-    invoke<ConfigSyncState>(IPC.invoke.configSyncRestore, input),
-  configSyncChangePassword: (input: ConfigSyncChangePasswordInput) =>
-    invoke<ConfigSyncState>(IPC.invoke.configSyncChangePassword, input),
-  configSyncDisconnect: () => invoke<ConfigSyncState>(IPC.invoke.configSyncDisconnect),
   /**
    * Explicit project archive. Electron main shows the native picker and passes
    * only the chosen paths; the Host reads and writes the registered project.
@@ -2363,18 +2341,6 @@ export const api = {
     if (!window.minihAgent?.on) return () => undefined;
     return window.minihAgent.on(IPC.event.settingsChanged, (payload) =>
       listener((payload ?? {}) as Record<string, unknown>),
-    );
-  },
-  onConfigSyncChanged: (listener: (state: ConfigSyncState) => void) => {
-    if (!window.minihAgent?.on) return () => undefined;
-    return window.minihAgent.on(IPC.event.configSyncChanged, (payload) =>
-      listener(payload as ConfigSyncState),
-    );
-  },
-  onConfigSyncProgress: (listener: (progress: ConfigSyncProgress) => void) => {
-    if (!window.minihAgent?.on) return () => undefined;
-    return window.minihAgent.on(IPC.event.configSyncProgress, (payload) =>
-      listener(payload as ConfigSyncProgress),
     );
   },
   onProjectArchiveProgress: (listener: (progress: ProjectArchiveProgress) => void) => {

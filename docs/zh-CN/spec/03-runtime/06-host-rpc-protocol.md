@@ -1110,6 +1110,8 @@ JSON-RPC 错误携带一个数字 `code` 以及 `data.errorCode`，后者是来�
 | 1002 | CONFIG_SYNC_LIMIT_EXCEEDED | encrypted sync state exceeded an entity, object, resource, archive, or decompression bound |
 | 1002 | CONFIG_SYNC_UNSUPPORTED | the vault format or router backup conditional-write capability is unsupported |
 | 1002 | CONFIG_SYNC_CRYPTO | authenticated encryption, object identity, or ciphertext validation failed |
+| 1002 | CONFIG_SYNC_VERSION_SKEW | the vault or local state was written by a newer build; upgrade every device, retrying cannot help |
+| 1002 | CONFIG_SYNC_SKIPPED_SYMLINK | the local target this write would replace is a symbolic link owned elsewhere, so the entity is left as it is |
 | 1002 | CONFIG_SYNC_MAPPING_REQUIRED | imported project-scoped configuration needs an explicit local folder or group mapping |
 | 1003 | NOT_FOUND | 实体缺失（遗留槽位，为旧调用方保留） |
 | 1004 | UNSUPPORTED | the operation has no implementation on this platform |

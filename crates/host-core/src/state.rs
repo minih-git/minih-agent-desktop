@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 
+use crate::config_sync::capture_cache::ConfigSyncCapture;
 use crate::db::Database;
 use crate::mcp_servers::McpServerRegistry;
 use crate::permissions::PermissionManager;
@@ -45,6 +46,17 @@ pub struct AppState {
     /// Process-local status for the single active sync worker. It is never
     /// persisted and only drives the renderer's transient "syncing" state.
     pub config_sync_in_progress: Arc<AtomicBool>,
+    /// The `~/.pi/agent` directory this device reads and writes. It is the
+    /// process-wide override when one is set, otherwise a directory under this
+    /// device's own data directory, so two devices in one process never share a
+    /// global instruction file.
+    pub pi_agent_dir: std::path::PathBuf,
+    /// The last capture this process made, so reading the page's state never
+    /// walks every skill package. `None` means no capture has run yet.
+    pub config_sync_last_capture: Arc<std::sync::Mutex<Option<ConfigSyncCapture>>>,
+    /// A cheap digest of the inputs a capture depends on, and when it was taken.
+    /// A scheduler tick that finds it unchanged skips the capture entirely.
+    pub config_sync_fingerprint: Arc<std::sync::Mutex<Option<(String, Instant)>>>,
     pub started_at: Instant,
     pub handshook: bool,
     pub shutting_down: bool,
@@ -145,6 +157,11 @@ impl AppState {
             user_subagents,
             config_sync_lock: Arc::new(tokio::sync::Mutex::new(())),
             config_sync_in_progress: Arc::new(AtomicBool::new(false)),
+            // The user's real `~/.pi/agent` unless this process was told
+            // otherwise; a test repoints it per device on the state itself.
+            pi_agent_dir: crate::agent_capabilities::pi_agent_dir(),
+            config_sync_last_capture: Arc::new(std::sync::Mutex::new(None)),
+            config_sync_fingerprint: Arc::new(std::sync::Mutex::new(None)),
             background_tasks: crate::background_tasks::BackgroundTaskRegistry::default(),
             started_at: Instant::now(),
             handshook: false,

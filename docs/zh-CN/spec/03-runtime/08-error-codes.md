@@ -83,6 +83,8 @@ type AppError = {
 | `CONFIG_SYNC_CRYPTO` | 不 | 认证加密、对象身份或密文校验失败 |
 | `CONFIG_SYNC_MAPPING_REQUIRED` | 不 | 导入的项目作用域配置需要明确的本地文件夹/项目组映射 |
 | `CONFIG_SYNC_LIMIT_EXCEEDED` | 不 | 加密同步状态超过实体、对象、资源、归档或解压上限 |
+| `CONFIG_SYNC_VERSION_SKEW` | 不 | vault 或本机的同步本地状态由更新的构建写入；vault 的所有设备都必须升级，重试无法成功 |
+| `CONFIG_SYNC_SKIPPED_SYMLINK` | 不 | 这次写入要替换的本地目标是指向别处的符号链接（由安装器拥有的技能文件夹、被链接的指令文件），因此该实体保持原样，而不是穿过链接写入 |
 
 `HOST_UNAVAILABLE` 是为丢失或损坏的主机 process/transport 保留的，
 不是普通的入学压力。 RPC 容量返回 `HOST_OVERLOADED`，并且

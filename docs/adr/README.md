@@ -36,6 +36,7 @@ Each ADR includes:
 | session-create-tool | [Agent-created sessions for a hand-off with no target](session-create-tool.md) | Accepted (D672; amends D663; decision 2 superseded by session-create-model-and-role) |
 | context-usage-tool | [Model-facing context usage report](context-usage-tool.md) | Accepted (D684; amends ADR 0064) |
 | device-local-project-lists-in-config-sync | [Device-local project lists in configuration sync](device-local-project-lists-in-config-sync.md) | Accepted |
+| config-sync-v2-single-owner-lww | [Single-owner last-writer-wins configuration sync (v2)](config-sync-v2-single-owner-lww.md) | Accepted and implemented |
 | router-account-configuration-backup | [Router-account hosted configuration backup](router-account-configuration-backup.md) | Accepted; supersedes the S3-only transport decision |
 | s3-only-configuration-backup-sync | [S3-only encrypted configuration backup and synchronization](s3-only-configuration-backup-sync.md) | Superseded by router-account configuration backup |
 | remote-provider-import | [Explicit provider import into a running remote Host](remote-provider-import.md) | Accepted for the experimental SSH MVP |

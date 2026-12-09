@@ -1,4 +1,23 @@
+//! Writing a merged revision to this device.
+//!
+//! Two properties matter, and both were missing before this module's v2 shape.
+//!
+//! **One entity at a time, in dependency order.** Providers before the
+//! application preferences that name them, plugins' settings only when the
+//! plugin is installed, and a missing dependency defers that single entity
+//! instead of failing the revision.
+//!
+//! **A per-entity concurrency check that costs one read.** Before writing an
+//! entity, this device asks whether *that record* still looks the way the
+//! capture said. The earlier code took a whole capture per entity — walking and
+//! hashing every skill package once per entity — which made one sync quadratic
+//! in the number of packages as well as wrong about what it was checking.
+use super::baseline::{self, Baseline};
+use super::domains::capture_one;
+use super::merge_v2;
 use super::*;
+use crate::providers::{ProviderCreateInput, ProviderUpdateInput};
+use rusqlite::OptionalExtension;
 
 pub(crate) fn mapped_project_paths(
     config: &StoredConfig,
@@ -57,13 +76,15 @@ fn mapped_project_path(config: &StoredConfig, payload: &Value) -> Result<Option<
     Ok(paths.into_iter().next())
 }
 
-fn required_resource(bundle: &PendingBundle, entity: &PortableEntity) -> Result<String> {
+fn required_resource(
+    resources: &BTreeMap<String, Vec<u8>>,
+    entity: &PortableEntity,
+) -> Result<String> {
     let id = entity
         .resource_ids
         .first()
         .ok_or_else(|| anyhow!("CONFIG_SYNC_INVALID: portable entity has no resource"))?;
-    let bytes = bundle
-        .resources
+    let bytes = resources
         .get(id)
         .ok_or_else(|| anyhow!("CONFIG_SYNC_REMOTE: portable resource is missing"))?;
     String::from_utf8(bytes.clone()).context("portable resource is not UTF-8")
@@ -109,10 +130,10 @@ pub(crate) fn validate_application_references(st: &AppState, payload: &Value) ->
     Ok(())
 }
 
-fn apply_entity(
+pub(crate) fn apply_entity(
     st: &mut AppState,
     config: &mut StoredConfig,
-    bundle: &PendingBundle,
+    resources: &BTreeMap<String, Vec<u8>>,
     entity: &PortableEntity,
 ) -> Result<()> {
     if entity.domain == domains::DOMAIN_APPLICATION {
@@ -235,6 +256,13 @@ fn apply_entity(
         return Ok(());
     }
     if entity.domain == domains::DOMAIN_SKILLS {
+        if !entity.deleted && linked_skill_root(st, entity)? {
+            // The package root on this device is a symbolic link owned by an
+            // installer. Writing the skill would follow the link into that
+            // installer's own file, so this device reports the record as skipped
+            // instead of writing through it.
+            bail!("CONFIG_SYNC_SKIPPED_SYMLINK: skill package root is a symbolic link");
+        }
         let mut input: crate::user_skills::UserSkillInput =
             serde_json::from_value(entity.payload.clone())?;
         if let Some(path) = mapped_project_path(config, &entity.payload)? {
@@ -242,7 +270,7 @@ fn apply_entity(
             input.level = Some("project".into());
         }
         if !entity.deleted {
-            input.body = Some(required_resource(bundle, entity)?);
+            input.body = Some(required_resource(resources, entity)?);
         }
         let package_files =
             entity
@@ -265,10 +293,9 @@ fn apply_entity(
                                         "CONFIG_SYNC_INVALID: skill package resource is missing"
                                     )
                                 })?;
-                            let bytes =
-                                bundle.resources.get(resource_id).cloned().ok_or_else(|| {
-                                    anyhow!("CONFIG_SYNC_REMOTE: skill package resource is missing")
-                                })?;
+                            let bytes = resources.get(resource_id).cloned().ok_or_else(|| {
+                                anyhow!("CONFIG_SYNC_REMOTE: skill package resource is missing")
+                            })?;
                             Ok((path.to_string(), bytes))
                         })
                         .collect::<Result<Vec<_>>>()
@@ -325,7 +352,7 @@ fn apply_entity(
         let mut input: crate::user_subagents::UserSubagentInput =
             serde_json::from_value(entity.payload.clone())?;
         if !entity.deleted {
-            input.body = Some(required_resource(bundle, entity)?);
+            input.body = Some(required_resource(resources, entity)?);
         }
         let id = input.id.clone().unwrap_or_default();
         if entity.deleted {
@@ -440,7 +467,7 @@ fn apply_entity(
     if entity.domain == domains::DOMAIN_INSTRUCTIONS {
         if let Some(scope) = entity.payload.get("scope").and_then(Value::as_str) {
             if scope == "global" {
-                let path = domains::global_instruction_path_for_sync()?;
+                let path = domains::global_instruction_path_for_sync(st)?;
                 if entity.deleted {
                     domains::remove_instruction_file(&path)?;
                 } else {
@@ -451,7 +478,15 @@ fn apply_entity(
                         .ok_or_else(|| {
                             anyhow!("CONFIG_SYNC_INVALID: global instructions are missing")
                         })?;
-                    domains::write_instruction_file(&path, content)?;
+                    domains::write_instruction_file(&path, content).map_err(|error| {
+                        if error.to_string().contains("symbolic link") {
+                            anyhow!(
+                                "CONFIG_SYNC_SKIPPED_SYMLINK: instruction file is a symbolic link"
+                            )
+                        } else {
+                            error
+                        }
+                    })?;
                 }
                 return Ok(());
             }
@@ -534,23 +569,28 @@ fn apply_entity(
     )
 }
 
-fn ready_entity(config: &StoredConfig, bundle: &PendingBundle, entity: &PortableEntity) -> bool {
-    if !selection(config).is_selected(&entity.domain) {
-        return false;
+fn apply_priority(domain: &str) -> u8 {
+    match domain {
+        // Providers are prerequisites for application-level model bindings, and
+        // a plugin must exist before its saved settings can be written.
+        domains::DOMAIN_PROVIDERS => 10,
+        domains::DOMAIN_PLUGINS => 20,
+        domains::DOMAIN_PLUGIN_SETTINGS => 25,
+        domains::DOMAIN_INSTRUCTIONS => 30,
+        domains::DOMAIN_MCP
+        | domains::DOMAIN_SKILLS
+        | domains::DOMAIN_SUBAGENTS
+        | domains::DOMAIN_AUTOMATION
+        | domains::DOMAIN_LEARNED_MEMORY
+        | domains::DOMAIN_MEMORY => 40,
+        domains::DOMAIN_APPLICATION => 90,
+        _ => 60,
     }
-    if config.dismissed.get(&approval_key(entity)) == Some(&entity.digest) {
-        return false;
-    }
-    bundle
-        .approvals
-        .iter()
-        .find(|item| {
-            item.entity.entity_id == entity.entity_id && item.entity.domain == entity.domain
-        })
-        .is_none_or(|item| item.approved)
 }
 
-fn deferred_apply_reason(error: &anyhow::Error) -> Option<&'static str> {
+/// Defer one entity without failing the revision: a missing provider, a plugin
+/// that is not installed yet, or a project folder that has no mapping.
+fn deferred_reason(error: &anyhow::Error) -> Option<&'static str> {
     let message = error.to_string();
     if message.starts_with("CONFIG_SYNC_DEPENDENCY") {
         Some("dependency")
@@ -561,237 +601,201 @@ fn deferred_apply_reason(error: &anyhow::Error) -> Option<&'static str> {
     }
 }
 
-fn retain_deferred_entity(bundle: &mut PendingBundle, entity: &PortableEntity, reason: &str) {
-    if let Some(item) = bundle.approvals.iter_mut().find(|item| {
-        item.entity.domain == entity.domain && item.entity.entity_id == entity.entity_id
-    }) {
-        item.approved = false;
-        item.reason = reason.to_string();
-        return;
-    }
-    bundle.approvals.push(PendingApproval {
-        approval_id: Uuid::new_v4().to_string(),
-        entity: entity.clone(),
-        reason: reason.to_string(),
-        approved: false,
-    });
+/// What one apply did.
+pub(crate) struct ApplyOutcome {
+    /// Entities this device now matches the merged revision on.
+    pub applied: BTreeSet<(String, String)>,
+    /// Entities left as they were, with the reason the user or a dependency
+    /// left them alone.
+    pub held: Vec<PendingApproval>,
+    /// Entities this device refuses to write because the local target is not
+    /// its own file (a linked skill package or instruction file).
+    pub skipped: Vec<domains::SkippedEntity>,
 }
 
-fn apply_priority(domain: &str) -> u8 {
-    match domain {
-        // Providers are prerequisites for application-level model bindings.
-        domains::DOMAIN_PROVIDERS => 20,
-        domains::DOMAIN_INSTRUCTIONS => 30,
-        domains::DOMAIN_MCP
-        | domains::DOMAIN_SKILLS
-        | domains::DOMAIN_SUBAGENTS
-        | domains::DOMAIN_AUTOMATION
-        | domains::DOMAIN_LEARNED_MEMORY
-        | domains::DOMAIN_MEMORY => 40,
-        domains::DOMAIN_PLUGINS => 50,
-        domains::DOMAIN_APPLICATION => 90,
-        _ => 60,
-    }
+/// Whether a refusal is "this is not my file to write".
+fn is_link_skip(error: &anyhow::Error) -> bool {
+    error.to_string().starts_with("CONFIG_SYNC_SKIPPED_SYMLINK")
 }
 
-fn acknowledged_manifest(
-    base: Option<&RevisionManifest>,
-    merged: &RevisionManifest,
-    applied: &BTreeSet<(String, String)>,
-) -> RevisionManifest {
-    let mut values = manifest_map(base);
-    for entity in &merged.entities {
-        let candidate_key = entity_key(entity);
-        if !applied.contains(&candidate_key) {
-            continue;
-        }
-        let mut acknowledged = entity.clone();
-        if let Some(base_id) = conflict_base_id(&acknowledged.entity_id) {
-            acknowledged.entity_id = base_id.to_string();
-            domains::refresh_digest(&mut acknowledged);
-        }
-        let acknowledged_key = entity_key(&acknowledged);
-        values.insert(acknowledged_key, acknowledged);
-    }
-    let mut entities: Vec<_> = values.into_values().collect();
-    entities.sort_by(|left, right| {
-        left.domain
-            .cmp(&right.domain)
-            .then(left.entity_id.cmp(&right.entity_id))
-    });
-    RevisionManifest {
-        format: REVISION_FORMAT.into(),
-        version: 1,
-        revision_id: merged.revision_id.clone(),
-        parents: merged.parents.clone(),
-        created_at: merged.created_at.clone(),
-        resource_ids: merged.resource_ids.clone(),
-        entities,
-    }
+/// Whether the local skill package root this entity names is a symbolic link.
+///
+/// The check reads the record the entity would write to, by the id the payload
+/// carries, so it covers both `update` and `create` on a device that already has
+/// a linked folder for the same skill.
+fn linked_skill_root(st: &mut AppState, entity: &PortableEntity) -> Result<bool> {
+    let Some(id) = entity.payload.get("id").and_then(Value::as_str) else {
+        return Ok(false);
+    };
+    let level = entity
+        .payload
+        .get("level")
+        .and_then(Value::as_str)
+        .and_then(|value| CapabilityLevel::parse(Some(value)).ok())
+        .unwrap_or(CapabilityLevel::Global);
+    let project_path = entity.payload.get("projectPath").and_then(Value::as_str);
+    let Some(record) = st
+        .user_skills
+        .list(level, project_path)?
+        .into_iter()
+        .find(|record| record.id == id)
+    else {
+        return Ok(false);
+    };
+    let path = Path::new(&record.path);
+    let Some(root) = path.parent() else {
+        return Ok(false);
+    };
+    Ok(fs::symlink_metadata(root)
+        .map(|metadata| metadata.file_type().is_symlink())
+        .unwrap_or(false))
 }
 
-fn apply_bundle_locked(
+/// Whether this device still looks the way the merge assumed.
+///
+/// `None` from `capture_one` means the record is gone, which counts as an edit:
+/// a local deletion must never be undone by applying a stale revision.
+fn unchanged_since_capture(
     st: &mut AppState,
-    config: &mut StoredConfig,
     key: &VaultKey,
-    base: Option<&RevisionManifest>,
-    local_before: &RevisionManifest,
-    bundle: &PendingBundle,
-) -> Result<()> {
-    // Conflict candidates carry a temporary `:local`/`:remote` entity ID.
-    // Compare them by their original logical ID so an edit made after the
-    // snapshot capture cannot be overwritten merely because the candidate
-    // ID is new.
-    let local_map = logical_manifest_map(Some(local_before));
-    let mut applied = BTreeSet::new();
-    let mut staged = bundle.clone();
-    let mut entities = bundle.manifest.entities.iter().collect::<Vec<_>>();
-    entities.sort_by(|left, right| {
-        apply_priority(&left.domain)
-            .cmp(&apply_priority(&right.domain))
-            .then(left.domain.cmp(&right.domain))
-            .then(left.entity_id.cmp(&right.entity_id))
-    });
-    for entity in entities {
-        let ready = ready_entity(config, &staged, entity);
-        if !ready {
-            continue;
-        }
-        let key_id = entity_key(entity);
-        let logical_key = logical_entity_key(entity);
-        let current = domains::capture(
-            st,
-            key,
-            &selection(config),
-            config.include_secrets,
-            &config.plugin_intents,
-            &config.oversized_skills,
-        )?;
-        let current_map = logical_manifest_map(Some(&current.manifest));
-        if let Some(before) = local_map.get(&logical_key) {
-            if entity.deleted && before.deleted && !current_map.contains_key(&logical_key) {
-                // The local snapshot already represented this tombstone and
-                // the live record is still absent. Acknowledge the deletion
-                // without treating the missing record as a concurrent edit.
-                applied.insert(key_id);
-                continue;
-            }
-            let unchanged = if before.deleted {
-                !current_map.contains_key(&logical_key)
-            } else {
-                current_map
-                    .get(&logical_key)
-                    .is_some_and(|current| merge::same_version(current, before))
-            };
-            if !unchanged {
-                continue;
-            }
-            if merge::same_version(entity, before) {
-                // The candidate already matches the coherent local snapshot.
-                // Treat it as acknowledged without re-applying it; this is
-                // important for path-bound entities whose local overlay is
-                // valid but cannot be reconstructed from a portable payload.
-                applied.insert(key_id);
-                continue;
-            }
-        } else if current_map.contains_key(&logical_key) {
-            continue;
-        }
-        match apply_entity(st, config, &staged, entity) {
-            Ok(()) => {
-                applied.insert(key_id);
-            }
-            Err(error) => {
-                if let Some(reason) = deferred_apply_reason(&error) {
-                    retain_deferred_entity(&mut staged, entity, reason);
-                } else {
-                    return Err(error);
-                }
-            }
-        }
-    }
-    conflicts::record(config, bundle, &applied);
-    let next_base = acknowledged_manifest(base, &bundle.manifest, &applied);
-    let remaining: Vec<_> = staged
-        .approvals
-        .iter()
-        .filter(|item| !item.approved)
-        .cloned()
-        .collect();
-    let after = domains::capture(
+    config: &StoredConfig,
+    entity: &PortableEntity,
+    before: Option<&PortableEntity>,
+) -> bool {
+    let current = capture_one(
         st,
         key,
         &selection(config),
         config.include_secrets,
         &config.plugin_intents,
         &config.oversized_skills,
-    )?;
-    let previous = baseline::load(st, key)?;
-    let applied_logical = bundle
-        .manifest
-        .entities
-        .iter()
-        .filter(|entity| applied.contains(&entity_key(entity)))
-        .map(logical_entity_key)
-        .collect();
-    let observed = baseline::advance_observed(
-        previous.as_ref().map(|value| &value.observed),
-        &after.manifest,
-        &applied_logical,
+        &entity.domain,
+        &entity.entity_id,
     );
-    baseline::store(st, key, &next_base, &observed)?;
-    config.last_local_digest = Some(domains::snapshot_digest(&after));
-    config.local_change_seen_at = None;
-    config.last_success_at = Some(Utc::now().to_rfc3339());
-    config.last_revision_id = Some(bundle.remote_revision_id.clone());
-    clear_error(config);
-    save_config(st, config)?;
-    if remaining.is_empty() {
-        clear_pending(st)?;
-    } else {
-        let mut next = staged;
-        next.approvals = remaining;
-        next.journal_state = "staged".into();
-        store_pending(st, key, &next)?;
-    }
-    Ok(())
-}
-
-pub(crate) async fn apply_bundle(
-    state: &Arc<Mutex<AppState>>,
-    config: &mut StoredConfig,
-    key: &VaultKey,
-    base: Option<&RevisionManifest>,
-    local_before: &RevisionManifest,
-    bundle: &PendingBundle,
-) -> Result<()> {
-    let mut st = state.lock().await;
-    apply_bundle_locked(&mut st, config, key, base, local_before, bundle)
-}
-
-fn empty_manifest() -> RevisionManifest {
-    RevisionManifest {
-        format: REVISION_FORMAT.into(),
-        version: 1,
-        revision_id: String::new(),
-        parents: Vec::new(),
-        created_at: String::new(),
-        entities: Vec::new(),
-        resource_ids: Vec::new(),
+    match (current, before) {
+        // A credential-excluded device is compared through the same projection
+        // its capture uses, or the credential the baseline still carries would
+        // read as a local edit on every run.
+        (Ok(Some(current)), Some(before)) => {
+            clock::same_capture(&current, before, config.include_secrets)
+        }
+        // The record was absent when the merge ran and is absent now, or the
+        // merge carries a tombstone for a record this device already dropped.
+        (Ok(None), None) => true,
+        (Ok(None), Some(before)) => before.deleted,
+        // An unreadable capture, or a record that appeared since the merge,
+        // keeps its acknowledged version this run.
+        _ => false,
     }
 }
 
-pub(crate) fn recover_import_journal(
+/// Write a merged revision to this device.
+///
+/// `local_before` is the capture the merge used, so a record edited after that
+/// capture is left alone here and reconciled on the next run.
+/// Ten inputs because the call describes one whole merge-and-apply step; a
+/// struct would only move the same list one line up.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_merged_locked(
     st: &mut AppState,
     config: &mut StoredConfig,
     key: &VaultKey,
-    bundle: &PendingBundle,
-) -> Result<()> {
-    let base = load_base(st, key)?;
-    let local_before = bundle
-        .local_before
-        .clone()
-        .or_else(|| base.clone())
-        .unwrap_or_else(empty_manifest);
-    apply_bundle_locked(st, config, key, base.as_ref(), &local_before, bundle)
+    baseline: Option<&Baseline>,
+    local_before: &RevisionManifest,
+    merged: &RevisionManifest,
+    resources: &BTreeMap<String, Vec<u8>>,
+    devices: &[DeviceStamp],
+    clock: &mut HlcClock,
+    approvals: Vec<PendingApproval>,
+) -> Result<ApplyOutcome> {
+    let local_map = manifest_map(Some(local_before));
+    let approval_keys: BTreeSet<(String, String)> = approvals
+        .iter()
+        .map(|item| entity_key(&item.entity))
+        .collect();
+    let mut ordered = merged.entities.iter().collect::<Vec<_>>();
+    ordered.sort_by(|left, right| {
+        apply_priority(&left.domain)
+            .cmp(&apply_priority(&right.domain))
+            .then(left.domain.cmp(&right.domain))
+            .then(left.entity_id.cmp(&right.entity_id))
+    });
+    let mut applied = BTreeSet::new();
+    let mut held: Vec<PendingApproval> = approvals;
+    let mut skipped: Vec<domains::SkippedEntity> = Vec::new();
+    for entity in ordered {
+        let item = entity_key(entity);
+        if domains::adapter_for(&entity.domain).is_none() {
+            // A domain this build has no adapter for was passed through by the
+            // merge; it is not this device's to write, and it is acknowledged so
+            // the next run republishes it unchanged instead of dropping it.
+            applied.insert(item);
+            continue;
+        }
+        if approval_keys.contains(&item) {
+            // The user has not answered yet: this device keeps its own value,
+            // and every other entity in this revision is still applied.
+            continue;
+        }
+        let before = local_map.get(&item);
+        if !unchanged_since_capture(st, key, config, entity, before) {
+            // Edited here after the capture: the next run reconciles it instead
+            // of overwriting work the user just did.
+            continue;
+        }
+        if before.is_some_and(|before| merge_v2::same_version(entity, before)) {
+            // Already this device's value: acknowledge without rewriting.
+            applied.insert(item);
+            continue;
+        }
+        match apply_entity(st, config, resources, entity) {
+            Ok(()) => {
+                applied.insert(item);
+            }
+            Err(error) if is_link_skip(&error) => {
+                skipped.push(
+                    domains::SkippedEntity::new(
+                        &entity.domain,
+                        entity.label.clone(),
+                        "symlinkRoot",
+                    )
+                    .with_entity_id(entity.entity_id.clone()),
+                );
+            }
+            Err(error) => match deferred_reason(&error) {
+                Some(reason) => {
+                    let mut kept = BTreeMap::new();
+                    for id in &entity.resource_ids {
+                        if let Some(bytes) = resources.get(id) {
+                            kept.insert(id.clone(), bytes.clone());
+                        }
+                    }
+                    held.push(PendingApproval {
+                        entity: entity.clone(),
+                        reason: reason.to_string(),
+                        resources: kept,
+                    })
+                }
+                None => return Err(error),
+            },
+        }
+    }
+    let shared = baseline::acknowledged(baseline.map(|value| &value.shared), merged, &applied);
+    let observed = baseline::acknowledged(baseline.map(|value| &value.observed), merged, &applied);
+    baseline::store(st, key, &shared, &observed, devices)?;
+    remember_clock(config, clock);
+    Ok(ApplyOutcome {
+        applied,
+        held,
+        skipped,
+    })
+}
+
+/// Record one completed run against the configuration.
+pub(crate) fn record_run(config: &mut StoredConfig, digest: &str, revision_id: &str) {
+    config.last_local_digest = Some(digest.to_string());
+    config.local_change_seen_at = None;
+    config.last_success_at = Some(Utc::now().to_rfc3339());
+    config.last_revision_id = Some(revision_id.to_string());
+    clear_error(config);
 }

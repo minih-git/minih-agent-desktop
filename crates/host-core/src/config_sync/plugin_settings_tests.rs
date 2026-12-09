@@ -166,6 +166,7 @@ fn plugin_category_opt_out_excludes_settings_and_preview_uses_plugin_category() 
     selection.0.insert("plugins".into(), false);
     assert!(!selection.is_selected(DOMAIN_PLUGIN_SETTINGS));
     let snapshot = super::super::domains::LocalSnapshot {
+        skipped_entities: Vec::new(),
         manifest: super::super::domains::RevisionManifest {
             format: "test".into(),
             version: 1,

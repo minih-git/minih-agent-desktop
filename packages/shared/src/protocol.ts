@@ -264,6 +264,8 @@ export const IPC = {
     configSyncRestore: "minih-agent-desktop/configSync/restore",
     configSyncChangePassword: "minih-agent-desktop/configSync/changePassword",
     configSyncDisconnect: "minih-agent-desktop/configSync/disconnect",
+    configSyncListResolutions: "minih-agent-desktop/configSync/listResolutions",
+    configSyncRestoreResolution: "minih-agent-desktop/configSync/restoreResolution",
     /** Explicit project archive: one logical project or group as a ZIP file. */
     projectArchiveExport: "minih-agent-desktop/projectArchive/export",
     projectArchiveImport: "minih-agent-desktop/projectArchive/import",
