@@ -224,6 +224,23 @@ window.configSyncProbe = async () => {
   vaultExists = true;
   await click("testConnection");
   await until(() => joinQuestion(), "an existing vault did not offer a join strategy");
+  // Two answers, one outcome each: merge is the default and preferRemote is
+  // only a compatibility alias the interface no longer offers.
+  flushSync(() => joinQuestion().click());
+  await frame();
+  const strategyLabels = [...document.querySelectorAll('[role="option"]')].map((node) => node.textContent.trim());
+  // The exact pair, in order: merge is the default the trigger shows, and a
+  // third entry would mean the alias came back into the interface.
+  check(
+    strategyLabels.join(" | ") === [label("joinStrategyMerge"), label("joinStrategyPreferLocal")].join(" | "),
+    "the join question must offer merge then preferLocal: " + strategyLabels.join(" | "),
+  );
+  check(
+    joinQuestion().textContent.trim() === label("joinStrategyMerge"),
+    "merge must be the answer the question starts on",
+  );
+  flushSync(() => joinQuestion().click());
+  await frame();
   await choose("joinStrategyTitle", "joinStrategyPreferLocal");
   await click("enable");
   await until(() => releaseSync, "first run did not start");

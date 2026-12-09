@@ -93,6 +93,11 @@ the epoch clock so the vault wins and this device's version becomes a
 resolution; `preferLocal` seeds the current clock so this device wins while a
 vault-only entity still arrives. A join produces no conflicts.
 
+The interface offers `merge` and `preferLocal` only. `preferRemote` stays
+accepted as a compatibility alias for `merge` — an older draft or renderer must
+not fail to configure — but it is not a third outcome, so a page that showed
+both asked the user to choose between two names for one decision.
+
 ### D5 — Resolution log
 
 `config-sync/router/<state-id>/resolutions.bin` holds `{id, at, domain,

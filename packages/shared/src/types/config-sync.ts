@@ -266,6 +266,10 @@ export type ConfigSyncStorage = {
  * What a first join does when the vault already holds a version of the same
  * entity. Read only while this device has no acknowledged baseline; later runs
  * order versions by their clocks.
+ *
+ * `preferRemote` is a compatibility alias for `merge`: the host still accepts it
+ * so an older draft or an older renderer cannot fail, but the interface offers
+ * only the two answers that differ in outcome.
  */
 export type ConfigSyncJoinStrategy = "merge" | "preferRemote" | "preferLocal";
 
