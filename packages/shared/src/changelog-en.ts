@@ -2,6 +2,15 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const enEntries: ChangelogEntry[] = [
   {
+    version: "1.14.1",
+    date: "2026-12-09",
+    highlights: [
+      "Fixed cloud sync failing after the 1.14.0 upgrade on a device whose network policy is strict: sync now uses the account's public HTTPS address instead of stopping on the local tunnel address the policy does not allow.",
+      "The oversized-skill choice now saves: Sync the document and Do not sync answered with an id the host did not match, so every answer was refused. Skipped items that are not oversized are listed separately, each with why it was skipped.",
+      "A pending import left over from before the upgrade is cleared, so cloud sync no longer reports Awaiting activation while the page shows nothing to approve.",
+    ],
+  },
+  {
     version: "1.14.0",
     date: "2026-12-09",
     highlights: [
