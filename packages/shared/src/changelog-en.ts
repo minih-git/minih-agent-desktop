@@ -2,6 +2,22 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const enEntries: ChangelogEntry[] = [
   {
+    version: "1.14.0",
+    date: "2026-12-09",
+    highlights: [
+      "Upgrade every device that uses cloud sync to 1.14.0 together. This release changes the vault format: a device still on an older build reads the vault as an unsupported format and stops syncing until it is upgraded.",
+      "When two devices changed the same item, the newer edit is the one that stays. The version it replaced is kept on this device and can be put back from the sync page, where restoring it becomes an ordinary local edit that the next sync publishes.",
+      "Changes made on another device now apply here on their own. Only three things stop and ask on this device: an MCP server whose command, arguments, transport, address, working directory or environment/header key set changed, a saved credential, and a plugin installation.",
+      "Joining a vault that already exists offers two answers: merge, where items both sides hold take the vault's version while this device's own items stay and upload, or keep this device's version. Either way the losing version stays restorable.",
+      "A skill folder that is a symbolic link is left out of sync, and the sync page names the item it skipped and why, instead of failing the whole run.",
+      "When this device cannot read its sync state, the page offers a retry, and it no longer tells you that no account is connected.",
+      "When another device in the vault runs a newer build, the sync page says an upgrade is needed here instead of leaving the run unexplained.",
+      "The sync page lists the devices that publish to this vault and shows how much vault storage is in use when the server reports it.",
+      "Images a tool returns stay beside the call that produced them, instead of collecting at the end of the turn.",
+      "Plugin panels and docked views follow the system's light and dark appearance while the app preference is System.",
+    ],
+  },
+  {
     version: "1.13.0",
     date: "2026-11-30",
     highlights: [
