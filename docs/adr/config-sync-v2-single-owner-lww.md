@@ -1,6 +1,6 @@
 # ADR: Single-owner last-writer-wins configuration sync (v2)
 
-Status: accepted and implemented.
+- Status: Accepted and implemented.
 
 ## Context
 
