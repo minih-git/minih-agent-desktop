@@ -303,7 +303,11 @@ async fn a_lan_forward_that_never_answers_retries_the_public_address() -> Result
         allow_insecure_http: true,
     })?;
     assert!(transport.probe().await?.conditional_writes);
-    assert!(transport.put_if_none("vault/one/head", b"body".to_vec()).await?);
+    assert!(
+        transport
+            .put_if_none("vault/one/head", b"body".to_vec())
+            .await?
+    );
     Ok(())
 }
 

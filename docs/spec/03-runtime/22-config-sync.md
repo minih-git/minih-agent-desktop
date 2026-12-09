@@ -291,7 +291,13 @@ or server response bodies.
 
 The gateway address comes from the connected account row's base URL; when the
 EasyTier LAN endpoint is reachable it is preferred, with the public address as
-fallback — the same resolution the chat path uses. Redirects and public
+fallback — the same resolution the chat path uses. The network policy decides
+which of the two may be used, and never the other way round: under strict
+policy the LAN forward is a plaintext loopback address, so sync uses the
+account's public HTTPS address instead, and the policy is never relaxed to make
+the forward acceptable. A transport built on the LAN forward also retries once
+on the public address when the first request cannot connect or times out,
+because a forward can accept a connection and stay silent. Redirects and public
 plaintext HTTP are rejected; LAN HTTP is allowed only by the Host's relaxed
 network policy. Connection timeout is 10 seconds, request timeout is 60
 seconds, streamed objects are capped at 64 MiB, and the backend caps each
@@ -587,7 +593,14 @@ as a resolution), and every migrated entity is seeded with the epoch clock so
 this device's real changes order after it. Local state migrates from version 1
 in place: vault/device/state identity, categories, modes, and skill choices are
 kept, and the retired conflict bookkeeping is decoded for compatibility and
-then cleared.
+then cleared. A version 1 pending bundle is retired once: a bundle that was
+interrupted mid-apply (`journalState: "applying"`) is dropped and the next sync
+reconciles whatever the interrupted run left, and any other bundle is dropped
+without applying. A stored flag records that this happened, so it runs once. A
+pending bundle is also filtered on read: only the approval reasons this build
+asks about survive, and a v1 conflict candidate (`x:local`/`x:remote`) is never
+an entity. The Host and the interface read one reason list, so a device never
+waits for an approval the page cannot show.
 The learned-memory domain is the first that added a portable domain to a vault
 whose other devices may predate it: a device on an older build refuses a
 revision carrying `learnedMemory` (see §2), so the vault's devices move

@@ -51,7 +51,6 @@ pub struct RouterTransport {
     fallback: Option<Url>,
 }
 
-
 fn safe_path(value: &str) -> Result<()> {
     if value.is_empty() || value.len() > 1024 {
         bail!("CONFIG_SYNC_INVALID: invalid backup object path length");
@@ -176,7 +175,9 @@ impl RouterTransport {
         // first failed request is what reveals it. One retry on the public
         // address keeps a healthy vault reachable without a policy change.
         let retry = match (&first, &self.fallback) {
-            (Err(error), Some(fallback)) if error.is_connect() || error.is_timeout() => Some(fallback),
+            (Err(error), Some(fallback)) if error.is_connect() || error.is_timeout() => {
+                Some(fallback)
+            }
             _ => None,
         };
         let response = match retry {

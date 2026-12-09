@@ -9,6 +9,12 @@ use super::*;
 
 pub(crate) async fn get_state(state: Arc<Mutex<AppState>>) -> Result<Value> {
     let mut st = state.lock().await;
+    // The upgrade hides behind the first state read: a v1 pending bundle is
+    // retired here, before anything can report "awaiting activation" for a
+    // decision this build cannot even show.
+    if let Some(mut config) = load_config(&st)? {
+        retire_v1_pending(&mut st, &mut config)?;
+    }
     public_state(&mut st)
 }
 
@@ -521,9 +527,7 @@ pub(crate) async fn set_skill_choice(state: Arc<Mutex<AppState>>, params: Value)
         .user_skills
         .list(crate::agent_capabilities::CapabilityLevel::Global, None)?
         .iter()
-        .find(|record| {
-            record.id == requested || domains::skill_entity_id(&record.id) == requested
-        })
+        .find(|record| record.id == requested || domains::skill_entity_id(&record.id) == requested)
         .map(|record| record.id.clone())
         .ok_or_else(|| anyhow!("CONFIG_SYNC_INVALID: skill was not found"))?;
     let mut config =

@@ -127,19 +127,31 @@ export type ConfigSyncSkippedPackage = {
    */
   choice?: ConfigSyncSkillPackageChoice;
 };
+/**
+ * The approval reasons this build recognises and shows.
+ *
+ * One list for both sides: the Host decides which reasons make a state
+ * "awaiting activation", and the interface decides which of them it can render.
+ * A reason the Host counts but the interface cannot show would leave a device
+ * waiting on an answer that is never asked, so both read this constant.
+ */
+export const CONFIG_SYNC_APPROVAL_REASONS = [
+  "securityChange",
+  "credential",
+  "pluginInstall",
+  "dependency",
+] as const;
+
+/** A reason this build asks the user for; anything else is dropped. */
+export type ConfigSyncApprovalReason = (typeof CONFIG_SYNC_APPROVAL_REASONS)[number];
+
 export type ConfigSyncPendingApproval = {
   id: string;
   domain: ConfigSyncDomain;
   entityId: string;
   label: string;
-  reason:
-    | "newDevice"
-    | "securityChange"
-    | "credential"
-    | "pluginInstall"
-    | "dependency"
-    | "mapping"
-    | "conflict";
+  /** v1 also sent `newDevice`, `mapping` and `conflict`; v2 never does. */
+  reason: ConfigSyncApprovalReason | "newDevice" | "mapping" | "conflict";
   digest: string;
   createdAt: string;
   mappingKey?: string;

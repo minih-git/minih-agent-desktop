@@ -319,6 +319,7 @@ pub(super) fn config_from_input(
         app_version: same_state.and_then(|v| v.app_version.clone()),
         last_gc_at: same_state.and_then(|v| v.last_gc_at.clone()),
         join_strategy,
+        v1_pending_retired: same_state.is_some_and(|v| v.v1_pending_retired),
     })
 }
 
