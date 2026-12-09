@@ -72,6 +72,9 @@ pub(crate) mod engine_test_support;
 mod handlers;
 #[path = "engine_history.rs"]
 mod history;
+#[cfg(test)]
+#[path = "engine_link_refusal_tests.rs"]
+mod link_refusal_tests;
 #[path = "progress.rs"]
 mod progress;
 #[path = "engine_remote.rs"]
