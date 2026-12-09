@@ -1086,6 +1086,8 @@ JSON-RPC 错误携带一个数字 `code` 以及 `data.errorCode`，后者是来�
 | 1000 | CONFIG_SYNC_REMOTE | router backup object, authentication, quota, or availability failure |
 | 1000 | CONFIG_SYNC_SERVER | the sync endpoint answered with a server fault |
 | 1000 | CONFIG_SYNC_TIMEOUT | the sync call did not finish in time |
+| 1000 | CONFIG_SYNC_SKIPPED_SYMLINK | a skill or instruction the vault describes is a symbolic link, so the sync left it alone |
+| 1000 | CONFIG_SYNC_VERSION_SKEW | the vault holds a revision written by a newer build; this one cannot read it |
 | 1000 | TURN_RUNNING | the session has a turn running; the history mutation is refused |
 | 1001 | UNAUTHORIZED | missing/invalid 握手或功能 |
 | 1001 | HOST_SHUTTING_DOWN | 主机在 EOF 后正在排空，拒绝了该调用 |
