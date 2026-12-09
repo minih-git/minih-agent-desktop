@@ -13,12 +13,12 @@
       "reason": "Native Pi discovery, immutable projection, guarded continuation, and fork publication share one sidecar-private source boundary; split by lifecycle once the native adapter contract stabilises without widening path ownership."
     },
     "packages/shared/src/changelog-en.ts": {
-      "maxLoc": 1445,
-      "reason": "Declarative English release-note catalog kept as one independently loaded locale chunk; changelog data is exempt from the ordinary source-module size budget."
+      "maxLoc": 1461,
+      "reason": "Declarative English release-note catalog kept as one independently loaded locale chunk; changelog data is exempt from the ordinary source-module size budget. Ceiling raised 1445 -> 1461 for the 1.14.0 release notes with reviewer approval; release-note catalogs are append-only, so exempting them from the ceiling ratchet is tracked as a separate gate change."
     },
     "packages/shared/src/changelog-zh-CN.ts": {
-      "maxLoc": 1445,
-      "reason": "Declarative Simplified Chinese release-note catalog kept as one independently loaded locale chunk; changelog data is exempt from the ordinary source-module size budget."
+      "maxLoc": 1461,
+      "reason": "Declarative Simplified Chinese release-note catalog kept as one independently loaded locale chunk; changelog data is exempt from the ordinary source-module size budget. Ceiling raised 1445 -> 1461 for the 1.14.0 release notes with reviewer approval; release-note catalogs are append-only, so exempting them from the ceiling ratchet is tracked as a separate gate change."
     },
     "packages/shared/src/changelog-zh-TW.ts": {
       "maxLoc": 1307,

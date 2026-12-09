@@ -24,7 +24,7 @@ Local-first · Model-agnostic · Plugin-powered · macOS / Windows / Linux
 <br />
 </div>
 
-> **Current release line: 1.13.x.**
+> **Current release line: 1.14.x.**
 
 ---
 
