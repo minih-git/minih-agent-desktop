@@ -1285,6 +1285,50 @@ destination is a no-op.
 `*.active` returns the entries that apply to the given project after
 activation-scope filtering (`CAPABILITY_INVALID` for an unknown scope).
 
+### Bot home folders
+
+A bot's home is `SOUL.md` (who it is), `MEMORY.md` (one dated fact per line),
+`memory/<topic>.md` (detail) and `.history/` (one snapshot per write), under
+`<data dir>/bots/<botSessionId>/`. host-core owns it; no renderer path builds
+these files itself. `botSessionId` must name a live session whose role is `bot`,
+otherwise every method answers `NOT_FOUND`. A write never reports success
+without its bytes on disk: it snapshots the previous text, then replaces the
+file through a temp file plus rename.
+
+- `botHome.ensure({ botSessionId }) -> { path, soul, memory }` — create the
+  folder and whichever starting file is missing; an existing file is never
+  rewritten. SOUL.md starts from the profile's `duty` (or `Not set yet.`) with
+  `## How I work` and `## Never`, and MEMORY.md starts empty.
+- `botHome.read({ botSessionId }) -> { path, soul, memory, soulHash, memoryHash,
+  topics }` — `topics` is `[{ name, lines, modifiedAt }]`, name order.
+- `botHome.soul.replace({ botSessionId, text, expectedHash?, byOwner? }) ->
+  { soulHash }` — `expectedHash` is a `CONFLICT` when stale. Without `byOwner`
+  the `## Never` block must equal the stored one byte for byte, otherwise
+  `INVALID_ARGUMENT`. Only the IPC surface passes `byOwner`: a tool call never
+  can, so a bot cannot widen its owner's floor.
+- `botHome.memory.add({ botSessionId, line }) -> { line, memoryHash }` — the
+  host prefixes `YYYY-MM-DD `; a duplicate line, a multi-line value or a value
+  over 500 characters is `INVALID_ARGUMENT`.
+- `botHome.memory.forget({ botSessionId, line }) -> { removed, memoryHash }` —
+  exact match on the words after the date prefix; `NOT_FOUND` when none.
+- `botHome.memory.replace({ botSessionId, text, expectedHash? }) ->
+  { memoryHash }` — whole-file edit; the same line and byte ceilings apply.
+- `botHome.topic.read({ botSessionId, name }) -> { name, text, hash }` —
+  `NOT_FOUND` when absent.
+- `botHome.topic.write({ botSessionId, name, text, expectedHash? }) -> { hash }`
+  — `name` must be `[a-z0-9-]{1,40}`, so no separator, `..` or drive letter can
+  be expressed; at most 100 topic files, 64 KiB each.
+- `botHome.history.list({ botSessionId }) -> { snapshots }` —
+  `[{ id, file, at, bytes }]`, oldest first, at most 30 per file.
+- `botHome.history.restore({ botSessionId, snapshotId }) -> { file, text, hash }`
+  — the current bytes are snapshotted first, so an undo is itself undoable. An
+  id that names anything but a home snapshot is `INVALID_ARGUMENT`.
+
+Credential-shaped text is refused with `MEMORY_CREDENTIAL_DETECTED` on every
+method that writes, using the same detector `MemoryRemember` uses. MEMORY.md
+holds at most 200 lines and 64 KiB; SOUL.md holds at most 64 KiB. A write logs
+its method name and a byte count, never the text.
+
 ### Search, artifacts, keyboard
 - `search.query` — legacy indexed-message hits; existing response and limit remain compatible
 - `search.sessions({ query, offset? }) -> { hits, nextOffset }` — global session

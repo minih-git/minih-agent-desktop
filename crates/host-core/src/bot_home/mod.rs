@@ -267,7 +267,7 @@ fn refused(error: anyhow::Error) -> JsonRpcError {
     let message = error.to_string();
     let code = message.split(':').next().unwrap_or("INTERNAL").trim();
     match code {
-        "SECRET_DETECTED" => host_error(
+        "MEMORY_CREDENTIAL_DETECTED" => host_error(
             "MEMORY_CREDENTIAL_DETECTED",
             "the text looks like a credential",
         ),

@@ -168,6 +168,12 @@ narrative text, commands, source code, secrets, and arbitrary plugin-private for
 are preserved. Credentials and their machine key migrate as bytes with their
 permissions. SQLite ownership stays exclusively in Rust.
 
+A bot's home folder is `<data dir>/bots/<botSessionId>/`: `SOUL.md`, `MEMORY.md`,
+`memory/<topic>.md` and `.history/`. It sits inside the data root, so the copy
+stage carries it whole and relocation rewrites nothing inside it — a path a SOUL
+mentions is the person's prose, not a stored key. host-core owns its structure
+(`bot_home`); see `03-runtime/06-host-rpc-protocol.md` §5.29.
+
 Relocated project database paths, project-memory/instruction keys and path-keyed
 learned-memory scopes use the repository's canonical project identity: resolve
 existing directory aliases, then normalize separators and trailing slashes.

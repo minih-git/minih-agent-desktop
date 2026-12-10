@@ -50,7 +50,9 @@ pub(crate) fn looks_like_credential(text: &str) -> bool {
 
 fn refuse_credential(text: &str) -> Result<()> {
     if looks_like_credential(text) {
-        return Err(anyhow!("SECRET_DETECTED: the text looks like a credential"));
+        return Err(anyhow!(
+            "MEMORY_CREDENTIAL_DETECTED: the text looks like a credential"
+        ));
     }
     Ok(())
 }
