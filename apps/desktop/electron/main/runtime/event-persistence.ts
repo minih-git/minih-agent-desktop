@@ -6,6 +6,8 @@ import type { InflightCheckpointer } from "@minih-agent/host-runtime";
 import type { Logger } from "../logger";
 import type { PersistenceOutbox } from "../persistence-outbox";
 import type { SessionCoordination } from "./session-coordination";
+import type { BotHomeWriteDeps } from "./bot-home-write";
+import { handleBotHomeWrite } from "./bot-home-write";
 
 export type EventPersistenceDependencies = {
   runtimeState: RuntimeState;
@@ -38,6 +40,12 @@ export type EventPersistenceDependencies = {
   >;
   finishApprovedExecution: (...args: any[]) => Promise<void>;
   emitAgentEvent: (envelope: AgentEventEnvelope) => void;
+  /**
+   * A bot writes its own home through a tool, not through IPC, so the write is
+   * announced from here (ADR bot-home-items-waits §2.3, §5). Absent, a bot's own
+   * change would be reported back to it as somebody else's.
+   */
+  botHomeWrites?: BotHomeWriteDeps;
 };
 
 export function createEventPersistence({
@@ -61,6 +69,7 @@ export function createEventPersistence({
   transcriptRewrite,
   finishApprovedExecution,
   emitAgentEvent,
+  botHomeWrites,
 }: EventPersistenceDependencies): {
   subagentTagged: (message: UiMessage, envelope: AgentEventEnvelope) => UiMessage;
   persistAgentEvent: (envelope: AgentEventEnvelope) => UiMessage | undefined;
@@ -422,6 +431,11 @@ function persistAgentEvent(envelope: AgentEventEnvelope): UiMessage | undefined 
     const key = activeToolCallKey(envelope.sessionId, event.toolCallId);
     const started = activeToolCalls.get(key);
     activeToolCalls.delete(key);
+    // A bot's own home write: record it as known and tell the panel, so the next
+    // turn does not report it back and the memory tab is not stale.
+    if (botHomeWrites) {
+      void handleBotHomeWrite(botHomeWrites, envelope, started?.toolName, event.isError);
+    }
     const message: UiMessage = {
       id: event.toolCallId,
       role: "tool",

@@ -85,9 +85,9 @@ import {
 } from "./runtime/provider-catalog";
 import { createSessionLaunchRuntime } from "./runtime/session-launch";
 import { createSessionKeepWarm } from "./runtime/keep-warm";
-import { botHomeHost } from "./runtime/bot-home-host";
 import { createBotHomeState } from "./runtime/bot-home-state";
-import { startBotGreetingTurn } from "./runtime/bot-home-greeting";
+import { createBotHomeWiring } from "./runtime/bot-home-wiring";
+import { botHomeHost } from "./runtime/bot-home-host";
 import { createSessionCoordination } from "./runtime/session-coordination";
 import { createScheduledRuntime } from "./runtime/scheduled";
 import { createDesktopServices } from "./services/desktop-services";
@@ -444,74 +444,9 @@ const {
   listRuntimeProviders,
 } = providerCatalogRuntime;
 
-/**
- * What Main remembers about each bot's home between turns (ADR
- * bot-home-items-waits §2.3–2.5).
- *
- * Process-local on purpose: it answers "what did this conversation last see?".
- * A restart forgets it, so the next turn receives the whole MEMORY.md once,
- * which is the correct behaviour and the reason nothing is persisted.
- */
+/** What Main remembers about each bot's home between turns (ADR §2.3–2.5). */
 const botHomeState = createBotHomeState(botHomeHost(() => runtimeState.host));
 runtimeState.botHome = botHomeState;
-
-/**
- * Record that a bot's first run is over.
- *
- * A failed write means one more greeting rather than a broken session: the next
- * turn retries it, and the transcript's own history suppresses the rules anyway.
- */
-async function stampBotFirstRun(sessionId: string): Promise<void> {
-  const host = runtimeState.host;
-  if (!host) return;
-  try {
-    await host.call("bot.update", {
-      sessionId,
-      profile: { firstRunAt: new Date().toISOString() },
-    });
-  } catch (error) {
-    logger.app("session", "warn", "bot first-run stamp failed", {
-      sessionId,
-      data: String(error),
-    });
-  }
-}
-
-/**
- * The greeting turn a created bot's Home Chat starts with (ADR
- * bot-home-items-waits §2.5).
- *
- * It runs here rather than in the renderer because it is not the person's
- * message: the turn has no user row, so nothing the renderer holds can carry it.
- * Starting it in Main also means a closed window does not decide whether the bot
- * says hello.
- */
-function startBotGreeting(sessionId: string) {
-  return startBotGreetingTurn(
-    {
-      host: runtimeState.host!,
-      sidecar: runtimeState.sidecar!,
-      resolveLaunch: (id, session, settings) =>
-        resolveAgentRuntimeLaunch(id, session, settings),
-      beginTurn: async ({ sessionId: id, providerId, modelId }) => {
-        const turn = await runtimeState.host!.call<{ turnId?: string }>("session.beginTurn", {
-          sessionId: id,
-          ...(providerId ? { providerId } : {}),
-          ...(modelId ? { modelId } : {}),
-        });
-        const turnId = String(turn?.turnId ?? "").trim();
-        if (turnId) activeTurns.set(id, turnId);
-        return turnId;
-      },
-      recordTurnStart: (id, turnId) => {
-        activeTurns.set(id, turnId);
-        recordTurnStart(id, turnId);
-      },
-      log: (message, data) => logger.app("session", "warn", message, { data: String(data) }),
-    },
-    sessionId,
-  );
-}
 
 const createdSessionLaunchRuntime = createSessionLaunchRuntime({
   runtimeState,
@@ -862,6 +797,16 @@ const sessionCollaboration = createSessionCollaborationService({
   log: (message, data) => logger.app("runtime", "warn", message, { data }),
 });
 
+const botHome = createBotHomeWiring({
+  state: botHomeState,
+  runtimeState,
+  logger,
+  resolveLaunch: (id, session, settings) => resolveAgentRuntimeLaunch(id, session, settings),
+  activeTurns,
+  recordTurnStart,
+  settleCollaboration: (sessionId, turnId) => sessionCollaboration.settle(sessionId, turnId),
+});
+
 const planRuntime = createPlanRuntime({
   runtimeState,
   planState: planRuntimeState,
@@ -884,16 +829,7 @@ const planRuntime = createPlanRuntime({
   acquireSessionOperation,
   resolveAgentRuntimeLaunch,
   isQuitting: () => mainState.quitting,
-  onTurnSettled: async (sessionId, turnId) => {
-    // A bot's first run ends when the owner's first message has been handled, so
-    // the stamp is written here rather than when the turn starts (ADR
-    // bot-home-items-waits §2.5). A turn that fell over leaves it unwritten, and
-    // the rules arrive again next time.
-    if (runtimeState.botHome?.takeFirstRunCompleted(sessionId)) {
-      await stampBotFirstRun(sessionId);
-    }
-    await sessionCollaboration.settle(sessionId, turnId);
-  },
+  onTurnSettled: botHome.onTurnSettled,
 });
 const {
   finishTurn,
@@ -924,6 +860,13 @@ const eventPersistence = createEventPersistence({
   transcriptRewrite: sessionCoordination,
   finishApprovedExecution,
   emitAgentEvent: (envelope) => emitAgentEvent(envelope),
+  // A bot's own home write is announced from here, not from IPC.
+  botHomeWrites: {
+    state: botHomeState,
+    read: (id) => botHomeHost(() => runtimeState.host).read(id),
+    announce: (event) => sendToRenderer(IPC.event.botHomeChanged, event),
+    log: (message, data) => logger.app("session", "warn", message, { data }),
+  },
 });
 const { persistAgentEvent } = eventPersistence;
 
@@ -1188,7 +1131,7 @@ function registerIpc() {
     getRuntimeState: () => runtimeState,
     taskChanges,
     generateFollowUpSuggestion,
-    startBotGreeting,
+    startBotGreeting: botHome.startGreeting,
     announceSessionTitleChanged: (sessionId) => void sessionChangeNotifier.titleChanged(sessionId),
     // The extractor's lifecycle is Main's: a deleted session and a switch that
     // went off both cancel the runs already waiting to start.
