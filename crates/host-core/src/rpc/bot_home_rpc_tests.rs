@@ -112,10 +112,14 @@ async fn bot_home_surface_is_reachable_over_the_real_rpc_route() {
         .await;
     assert!(added["line"].as_str().unwrap().ends_with("route fact"));
 
+    // The add above changed MEMORY.md, so the hash is read again: the point of
+    // the precondition is exactly that a stale one is refused.
+    let read = route.ok("botHome.read", json!({})).await;
+    let memory_hash = read["memoryHash"].as_str().unwrap().to_string();
     let written = route
         .ok(
             "botHome.memory.replace",
-            json!({ "text": "2026-12-10 replaced fact\n" }),
+            json!({ "text": "2026-12-10 replaced fact\n", "expectedHash": memory_hash }),
         )
         .await;
     assert!(written["memoryHash"].is_string());
@@ -210,4 +214,63 @@ async fn the_route_refuses_a_session_that_is_not_a_bot() {
             .and_then(|data| data["errorCode"].as_str()),
         Some("NOT_FOUND")
     );
+}
+
+/// The panel's editors read before they open, so the hash is always there — and
+/// the route enforces that rather than trusting the caller (F1).
+///
+/// Both whole-file writes are checked, because the reason is the same for each:
+/// a write that did not read has no idea what it would discard.
+#[tokio::test]
+async fn a_whole_file_write_over_the_route_requires_the_hash_it_read() {
+    let route = Route::new();
+    route.ok("botHome.ensure", json!({})).await;
+    let read = route.ok("botHome.read", json!({})).await;
+
+    for (method, params) in [
+        (
+            "botHome.soul.replace",
+            json!({ "text": read["soul"].as_str().unwrap() }),
+        ),
+        (
+            "botHome.memory.replace",
+            json!({ "text": "2026-12-10 a fact the panel wrote\n" }),
+        ),
+    ] {
+        let error = route
+            .call(method, params)
+            .await
+            .expect_err("a write without its read hash must be refused");
+        assert_eq!(
+            error
+                .data
+                .as_ref()
+                .and_then(|data| data["errorCode"].as_str()),
+            Some("INVALID_ARGUMENT"),
+            "{method}"
+        );
+    }
+
+    // A stale hash is a conflict, not a silent overwrite: the person may have
+    // edited the file in the panel while this caller held an older copy. The
+    // text is the file itself, so the only thing wrong with the call is the hash.
+    let current = read["soul"].as_str().unwrap();
+    let error = route
+        .call(
+            "botHome.soul.replace",
+            json!({ "botSessionId": route.bot, "text": current, "expectedHash": "0".repeat(64) }),
+        )
+        .await
+        .expect_err("a stale hash must be refused");
+    assert_eq!(
+        error
+            .data
+            .as_ref()
+            .and_then(|data| data["errorCode"].as_str()),
+        Some("CONFLICT")
+    );
+    // And the file is exactly as the read left it.
+    let after = route.ok("botHome.read", json!({})).await;
+    assert_eq!(after["soulHash"], read["soulHash"]);
+    assert_eq!(after["memoryHash"], read["memoryHash"]);
 }

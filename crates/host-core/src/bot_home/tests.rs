@@ -107,6 +107,22 @@ fn with_note(soul: &str, note: &str) -> String {
     }
 }
 
+/// The memory hash a caller must send with a whole-file write, as the panel reads
+/// it before opening its editor.
+fn memory_hash(fixture: &Fixture) -> String {
+    fixture.ok("botHome.read", json!({}))["memoryHash"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+fn soul_hash(fixture: &Fixture) -> String {
+    fixture.ok("botHome.read", json!({}))["soulHash"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
 fn text_at(path: &std::path::Path) -> String {
     fs::read_to_string(path).unwrap()
 }
@@ -321,7 +337,7 @@ fn a_credential_shaped_line_is_refused_everywhere() {
     );
     fixture.refused(
         "botHome.memory.replace",
-        json!({ "text": format!("{secret}\n") }),
+        json!({ "text": format!("{secret}\n"), "expectedHash": memory_hash(&fixture) }),
         "MEMORY_CREDENTIAL_DETECTED",
     );
     fixture.refused(
@@ -332,7 +348,10 @@ fn a_credential_shaped_line_is_refused_everywhere() {
     let read = fixture.ok("botHome.read", json!({}));
     fixture.refused(
         "botHome.soul.replace",
-        json!({ "text": with_note(read["soul"].as_str().unwrap(), secret) }),
+        json!({
+            "text": with_note(read["soul"].as_str().unwrap(), secret),
+            "expectedHash": read["soulHash"],
+        }),
         "MEMORY_CREDENTIAL_DETECTED",
     );
     // Nothing was written, and no refused text survives anywhere.
@@ -370,7 +389,7 @@ fn memory_bounds_are_enforced() {
         .collect();
     fixture.refused(
         "botHome.memory.replace",
-        json!({ "text": lines.join("\n") + "\n" }),
+        json!({ "text": lines.join("\n") + "\n", "expectedHash": memory_hash(&fixture) }),
         "INVALID_ARGUMENT",
     );
 }
@@ -462,10 +481,12 @@ fn topic_count_is_bounded() {
         json!({ "name": "one-too-many", "text": "one\n" }),
         "INVALID_ARGUMENT",
     );
-    // Editing an existing one is still allowed.
+    // Editing an existing one is still allowed, with the hash it was read at.
+    let read = fixture.ok("botHome.topic.read", json!({ "name": "topic-0" }));
+    let hash = read["hash"].as_str().unwrap().to_string();
     fixture.ok(
         "botHome.topic.write",
-        json!({ "name": "topic-0", "text": "two\n" }),
+        json!({ "name": "topic-0", "text": "two\n", "expectedHash": hash }),
     );
 }
 

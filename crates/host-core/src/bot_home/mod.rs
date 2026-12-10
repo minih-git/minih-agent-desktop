@@ -163,6 +163,16 @@ fn text_param<'a>(params: &'a Value, name: &str) -> Result<&'a str, JsonRpcError
         .ok_or_else(|| invalid_argument(format!("{name} must be a string")))
 }
 
+/// A required string that must not be blank: the hash precondition of a
+/// whole-file write.
+fn required_text_param<'a>(params: &'a Value, name: &str) -> Result<&'a str, JsonRpcError> {
+    let value = text_param(params, name)?;
+    if value.trim().is_empty() {
+        return Err(invalid_argument(format!("{name} must not be empty")));
+    }
+    Ok(value)
+}
+
 fn optional_text_param<'a>(params: &'a Value, name: &str) -> Result<Option<&'a str>, JsonRpcError> {
     match params.get(name) {
         None | Some(Value::Null) => Ok(None),
@@ -171,17 +181,13 @@ fn optional_text_param<'a>(params: &'a Value, name: &str) -> Result<Option<&'a s
     }
 }
 
-fn topic_file(params: &Value, name_key: &str) -> Result<HomeFile, JsonRpcError> {
-    let name = params
+/// The topic name a request holds. The legality rule itself is
+/// [`memory::topic_file`], so the RPC surface and `BotMemory` cannot disagree.
+fn topic_name_param<'a>(params: &'a Value, name_key: &str) -> Result<&'a str, JsonRpcError> {
+    params
         .get(name_key)
         .and_then(Value::as_str)
-        .ok_or_else(|| invalid_argument(format!("{name_key} must be a string")))?;
-    if !is_valid_topic_name(name) {
-        return Err(invalid_argument(
-            "name must be 1 to 40 characters of a-z, 0-9 and -",
-        ));
-    }
-    Ok(HomeFile::Topic(name.to_string()))
+        .ok_or_else(|| invalid_argument(format!("{name_key} must be a string")))
 }
 
 /// One log line per write: the code and a count, never the text that was written.
@@ -278,46 +284,24 @@ fn refused(error: anyhow::Error) -> JsonRpcError {
     }
 }
 
+/// Replace SOUL.md from the renderer: the owner's editor, which may change the
+/// `## Never` section.
+///
+/// The rules themselves live in [`soul::replace_checked`], so this handler cannot
+/// disagree with the `BotSoul` tool about them. `expectedHash` is required here
+/// too: the panel reads the file before it opens its editor, and a whole-file
+/// write that did not read first would discard a change made in between.
 fn soul_replace(state: &AppState, params: &Value) -> Result<Value, JsonRpcError> {
     let session_id = require_bot_session(state, params)?;
     let home = HomePaths::new(&state.data_dir, &session_id);
     let text = text_param(params, "text")?;
-    let expected_hash = optional_text_param(params, "expectedHash")?;
+    let expected_hash = required_text_param(params, "expectedHash")?;
     let by_owner = params
         .get("byOwner")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    if text.len() > MAX_SOUL_BYTES {
-        return Err(invalid_argument(format!(
-            "SOUL.md must be at most {MAX_SOUL_BYTES} bytes"
-        )));
-    }
-    let current = files::read_optional(&home.path(&HomeFile::Soul)).map_err(internal_error)?;
-    let current_hash = files::sha256_hex(current.as_deref().unwrap_or(""));
-    // An absent `expectedHash` means "the caller read it and is not guarding":
-    // the SOUL tool always sends one, so this is the owner's editor.
-    if let Some(expected) = expected_hash {
-        if expected.trim() != current_hash {
-            return Err(conflict("SOUL.md changed since it was read; read it again"));
-        }
-    }
-    if !by_owner {
-        let before = soul::never_block(current.as_deref().unwrap_or(""));
-        let after = soul::never_block(text);
-        if before != after {
-            return Err(invalid_argument(
-                "the ## Never section may not be changed by the bot (add `byOwner` to override)",
-            ));
-        }
-    }
-    if memory::looks_like_credential(text) {
-        return Err(host_error(
-            "MEMORY_CREDENTIAL_DETECTED",
-            "the text looks like a credential",
-        ));
-    }
-    let written = files::write_file(&home, &HomeFile::Soul, text).map_err(refused)?;
-    log_write("bot_home.soul.replace", &session_id, written);
+    let written = soul::replace_checked(&home, text, expected_hash, by_owner).map_err(refused)?;
+    log_write("bot_home.soul.replace", &session_id, written as usize);
     Ok(json!({ "soulHash": files::sha256_hex(text) }))
 }
 
@@ -339,20 +323,22 @@ fn memory_forget(state: &AppState, params: &Value) -> Result<Value, JsonRpcError
     Ok(json!({ "removed": result.removed, "memoryHash": result.hash }))
 }
 
+/// Replace MEMORY.md from the renderer, with the same required hash precheck the
+/// panel's editor always satisfies by reading first.
 fn memory_replace(state: &AppState, params: &Value) -> Result<Value, JsonRpcError> {
     let session_id = require_bot_session(state, params)?;
     let home = HomePaths::new(&state.data_dir, &session_id);
     let text = text_param(params, "text")?;
-    let expected_hash = optional_text_param(params, "expectedHash")?;
+    let expected_hash = required_text_param(params, "expectedHash")?;
     let written = memory::replace(&home, text, expected_hash).map_err(refused)?;
-    log_write("bot_home.memory.replace", &session_id, written);
+    log_write("bot_home.memory.replace", &session_id, written as usize);
     Ok(json!({ "memoryHash": files::sha256_hex(text) }))
 }
 
 fn topic_read(state: &AppState, params: &Value) -> Result<Value, JsonRpcError> {
     let session_id = require_bot_session(state, params)?;
     let home = HomePaths::new(&state.data_dir, &session_id);
-    let file = topic_file(params, "name")?;
+    let file = memory::topic_file(topic_name_param(params, "name")?).map_err(refused)?;
     let text = files::read_optional(&home.path(&file)).map_err(internal_error)?;
     let Some(text) = text else {
         return Err(not_found(format!("{} does not exist", file.rel_path())));
@@ -364,14 +350,16 @@ fn topic_read(state: &AppState, params: &Value) -> Result<Value, JsonRpcError> {
     }))
 }
 
+/// Write one topic file. A new name needs no hash; an existing one does, and that
+/// rule lives in [`memory::write_topic`] so both paths obey it.
 fn topic_write(state: &AppState, params: &Value) -> Result<Value, JsonRpcError> {
     let session_id = require_bot_session(state, params)?;
     let home = HomePaths::new(&state.data_dir, &session_id);
-    let file = topic_file(params, "name")?;
+    let name = topic_name_param(params, "name")?;
     let text = text_param(params, "text")?;
     let expected_hash = optional_text_param(params, "expectedHash")?;
-    let written = memory::write_topic(&home, &file, text, expected_hash).map_err(refused)?;
-    log_write("bot_home.topic.write", &session_id, written);
+    let written = memory::write_topic(&home, name, text, expected_hash).map_err(refused)?;
+    log_write("bot_home.topic.write", &session_id, written as usize);
     Ok(json!({ "hash": files::sha256_hex(text) }))
 }
 

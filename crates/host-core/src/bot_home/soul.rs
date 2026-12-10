@@ -1,13 +1,18 @@
-//! [INPUT]: nothing outside `std`; the starter text and the `## Never` guard are
-//!   pure string functions over SOUL.md.
-//! [OUTPUT]: `starter_soul`, `STARTER_MEMORY`, `never_block`, `soul_purpose` and
-//!   the `PART_OF_SOUL` section names the profile page renders.
+//! [INPUT]: `super::files` for the snapshot-then-rename write, and `super`'s
+//!   `HomeFile` / `HomePaths` / `MAX_SOUL_BYTES`.
+//! [OUTPUT]: `starter_soul`, `STARTER_MEMORY`, `never_block`, `replace_checked`,
+//!   `soul_purpose`.
 //! [POS]: SOUL.md's own rules: what a new bot's file starts as, and the one
-//!   section a bot may not change. The `## Never` section is the person's floor,
-//!   so `botHome.soul.replace` compares it byte for byte against the stored file
-//!   and refuses a bot-written change; the owner's own edit passes `byOwner` and
-//!   skips the comparison. Nothing here touches the disk.
+//!   section a bot may not change. `replace_checked` is the **only** writer, so
+//!   the hash precondition, the `## Never` comparison and the credential refusal
+//!   hold on the RPC path and the tool path alike; `by_owner` is the single
+//!   difference, and only the IPC surface can set it.
 //! [PROTOCOL]: 变更时更新此头部，然后检查 AGENTS.md
+
+use anyhow::{anyhow, Result};
+
+use super::files;
+use super::{HomeFile, HomePaths, MAX_SOUL_BYTES};
 
 /// The section a bot may not touch. Compared verbatim: whitespace, wording and
 /// the bullet order are all the person's.
@@ -83,6 +88,47 @@ pub(crate) fn never_block(soul: &str) -> String {
 fn is_second_level_heading(line: &str) -> bool {
     let trimmed = line.trim_start();
     trimmed.starts_with("## ") || trimmed == "##"
+}
+
+/// Replace SOUL.md after every rule that governs it.
+///
+/// This is the **one** implementation: `botHome.soul.replace` and the `BotSoul`
+/// tool both arrive here, so a rule cannot hold on one path and not the other.
+/// `by_owner` is the single difference between them — a tool call always passes
+/// `false`, and only the IPC surface can pass `true`, because `byOwner` is
+/// reachable from the renderer alone.
+///
+/// `expected_hash` is required. A caller that did not read the file has no idea
+/// what it is replacing, and silently overwriting a change the person made in the
+/// meantime is exactly the failure the hash exists to prevent.
+pub(crate) fn replace_checked(
+    home: &HomePaths,
+    text: &str,
+    expected_hash: &str,
+    by_owner: bool,
+) -> Result<u64> {
+    if text.len() > MAX_SOUL_BYTES {
+        return Err(anyhow!(
+            "INVALID_ARGUMENT: SOUL.md must be at most {MAX_SOUL_BYTES} bytes"
+        ));
+    }
+    let current = files::read_optional(&home.path(&HomeFile::Soul))?.unwrap_or_default();
+    if expected_hash.trim() != files::sha256_hex(&current) {
+        return Err(anyhow!(
+            "CONFLICT: SOUL.md changed since it was read; read it again"
+        ));
+    }
+    if !by_owner && never_block(&current) != never_block(text) {
+        return Err(anyhow!(
+            "INVALID_ARGUMENT: the ## Never section is your owner's and must be returned unchanged"
+        ));
+    }
+    if crate::bot_home::memory::looks_like_credential(text) {
+        return Err(anyhow!(
+            "MEMORY_CREDENTIAL_DETECTED: the text looks like a credential"
+        ));
+    }
+    files::write_file(home, &HomeFile::Soul, text).map(|bytes| bytes as u64)
 }
 
 /// Whether the text holds the `## Never` heading at all.

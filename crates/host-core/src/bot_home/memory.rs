@@ -180,14 +180,16 @@ pub(crate) fn forget_line(home: &HomePaths, line: &str) -> Result<ForgetOutcome>
 }
 
 /// Replace MEMORY.md whole, as the panel's editor or a text editor does.
-pub(crate) fn replace(home: &HomePaths, text: &str, expected_hash: Option<&str>) -> Result<usize> {
+///
+/// `expected_hash` is required for the same reason as SOUL.md's: a whole-file
+/// write that did not read the file first would silently discard a change made in
+/// between, and the panel always reads before it opens its editor.
+pub(crate) fn replace(home: &HomePaths, text: &str, expected_hash: &str) -> Result<u64> {
     let current = files::read_optional(&home.path(&HomeFile::Memory))?.unwrap_or_default();
-    if let Some(expected) = expected_hash {
-        if expected.trim() != files::sha256_hex(&current) {
-            return Err(anyhow!(
-                "CONFLICT: MEMORY.md changed since it was read; read it again"
-            ));
-        }
+    if expected_hash.trim() != files::sha256_hex(&current) {
+        return Err(anyhow!(
+            "CONFLICT: MEMORY.md changed since it was read; read it again"
+        ));
     }
     let normalized = if text.trim().is_empty() {
         String::new()
@@ -210,34 +212,61 @@ pub(crate) fn replace(home: &HomePaths, text: &str, expected_hash: Option<&str>)
         ));
     }
     refuse_credential(&normalized)?;
-    files::write_file(home, &HomeFile::Memory, &normalized)
+    files::write_file(home, &HomeFile::Memory, &normalized).map(|bytes| bytes as u64)
 }
 
-/// Write one topic file, refusing a new name once the home holds the maximum.
+/// The topic file a name means, or the refusal that name earns.
+///
+/// The **only** place a topic name becomes a path. `[a-z0-9-]{1,40}` is refused
+/// rather than escaped, so `..`, `/`, `\`, a drive letter and a hidden prefix
+/// cannot be expressed at all — and the RPC surface and `BotMemory` therefore
+/// cannot disagree about which names are legal.
+pub(crate) fn topic_file(name: &str) -> Result<HomeFile> {
+    if !super::is_valid_topic_name(name) {
+        return Err(anyhow!(
+            "INVALID_ARGUMENT: topic name must be 1 to 40 characters of a-z, 0-9 and -"
+        ));
+    }
+    Ok(HomeFile::Topic(name.to_string()))
+}
+
+/// Write one topic file under the rules that govern it.
+///
+/// A **new** file needs no hash: there is nothing to overwrite, and the count
+/// bound is checked instead. An **existing** one does, because replacing it blind
+/// would discard whatever it said.
 pub(crate) fn write_topic(
     home: &HomePaths,
-    file: &HomeFile,
+    name: &str,
     text: &str,
     expected_hash: Option<&str>,
-) -> Result<usize> {
-    let path = home.path(file);
-    let current = files::read_optional(&path)?;
-    if let Some(expected) = expected_hash {
-        if expected.trim() != files::sha256_hex(current.as_deref().unwrap_or("")) {
+) -> Result<u64> {
+    let file = topic_file(name)?;
+    let current = files::read_optional(&home.path(&file))?;
+    match (current.as_deref(), expected_hash) {
+        (Some(existing), Some(expected)) => {
+            if expected.trim() != files::sha256_hex(existing) {
+                return Err(anyhow!(
+                    "CONFLICT: {} changed since it was read; read it again",
+                    file.rel_path()
+                ));
+            }
+        }
+        (Some(_), None) => {
             return Err(anyhow!(
-                "CONFLICT: {} changed since it was read; read it again",
+                "INVALID_ARGUMENT: expectedHash is required to overwrite {}; read it first",
                 file.rel_path()
             ));
         }
-    }
-    if current.is_none() {
-        let existing = files::list_topics(home)?;
-        if existing.len() >= MAX_TOPICS {
-            return Err(anyhow!(
-                "INVALID_ARGUMENT: a bot may keep at most {MAX_TOPICS} topic files"
-            ));
+        (None, _) => {
+            let existing = files::list_topics(home)?;
+            if existing.len() >= MAX_TOPICS {
+                return Err(anyhow!(
+                    "INVALID_ARGUMENT: a bot may keep at most {MAX_TOPICS} topic files"
+                ));
+            }
         }
     }
     refuse_credential(text)?;
-    files::write_file(home, file, text)
+    files::write_file(home, &file, text).map(|bytes| bytes as u64)
 }
