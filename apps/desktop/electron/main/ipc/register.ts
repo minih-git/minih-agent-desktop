@@ -8,6 +8,7 @@ import { ROUTE_LOCAL, type BackendRouter } from "../remote/backend-router";
 import { registerAgentExtensionIpc } from "../agent-extensions-ipc";
 import { readNpmPath, writeNpmPath } from "../npm-preferences";
 import { registerAgentIpc } from "./agent-ipc";
+import type { RuntimeState } from "../runtime/context.js";
 import { registerAppIpc } from "./app-ipc";
 import { registerDiagnosticsIpc } from "./diagnostics-ipc";
 import { registerMarketIpc } from "./market-ipc";
@@ -86,6 +87,14 @@ export type RegisterIpcDependencies = {
   getSidecar: () => AgentSidecar | null;
   getAgentHostBridge: () => AgentHostBridge | null;
   /**
+   * The live runtime state, read per call.
+   *
+   * A bot's home state travels with it, and the host handle it reaches is the one
+   * that is up now: a restart replaces it, and a captured copy would keep asking
+   * a dead process.
+   */
+  getRuntimeState: () => RuntimeState;
+  /**
    * Resolves the remote backend router once it exists. Renderer IPC calls whose
    * session is owned by a paired remote host are forwarded through it; every
    * other call — including all internal invokes — runs the local handler
@@ -140,6 +149,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     getHost,
     getSidecar,
     getAgentHostBridge,
+    getRuntimeState,
     getBackendRouter,
     getNotificationViewingSessionId,
     setNotificationViewingSessionId,
@@ -416,6 +426,8 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
     sessionCollaboration: dependencies.sessionCollaboration,
     tasks: dependencies.taskChanges,
     onTaskArchived,
+    startGreeting: dependencies.startBotGreeting,
+    log: (level, message, data) => logger.app("session", level, message, data),
   });
   registerScheduledIpc({
     registrar,
@@ -473,6 +485,7 @@ export function registerIpcHandlers(dependencies: RegisterIpcDependencies) {
   registerAgentIpc({
     registrar,
     getHost,
+    runtimeState: getRuntimeState(),
     getSidecar,
     getAgentHostBridge,
     cancelSessionTools: (sessionId: string, reason?: string) => {

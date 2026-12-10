@@ -83,6 +83,22 @@ export type SessionLaunchRuntimeDependencies = {
     capabilities: ReturnType<typeof capabilitiesFromModelConfig>;
   };
   normalizeThinkingLevel: (value: unknown) => SessionThinkingLevel;
+  /**
+   * A bot's home, composed for this launch (ADR bot-home-items-waits §2.2).
+   *
+   * It is injected because reading the folder is two host calls and this module
+   * already owns enough of the launch; the state that remembers what a chat has
+   * seen lives in `bot-home-state.ts`, which is the only thing that should
+   * decide when a read may be skipped.
+   */
+  botHome?: {
+    launchFor: (
+      sessionId: string,
+      name: string,
+      definitionName?: string,
+      shellAllowed?: boolean,
+    ) => Promise<{ prompt: string; identity: string; shellAllowed: boolean }>;
+  };
 };
 
 /** Resolve the employee definition a bot session runs as, from what the host stored. */
@@ -136,6 +152,7 @@ export function createSessionLaunchRuntime({
   bindingForModel,
   effectiveSubagentModelConfig,
   normalizeThinkingLevel,
+  botHome,
 }: SessionLaunchRuntimeDependencies) {
   const resolveRuntimeModel = createRuntimeModelResolver({
     runtimeState, vendorOAuth, modelsDevCatalog, bindingForModel, normalizeThinkingLevel,
@@ -562,6 +579,25 @@ export function createSessionLaunchRuntime({
           )
         : botPersonaFor(session, subagentCatalog.definitions);
     const botPersona = runtimeBotPersona(personaResolution);
+    // A bot's own folder. `role: "bot"` is what makes a session a Home Chat, and
+    // it is the only kind that gets one: a task session belongs to an employee
+    // rather than being one, so it must never compose its owner's preamble.
+    //
+    // A failed read refuses the launch. Running a bot without its SOUL.md would
+    // put a stranger behind its name, which is the same failure the missing
+    // definition rule already refuses.
+    const botHomeProfile = session.role === "bot" ? normalizeBotProfile(session.botProfile) : null;
+    const botHomeLaunch =
+      botHome && botHomeProfile
+        ? await botHome.launchFor(
+            sessionId,
+            botHomeProfile.name,
+            personaResolution.kind === "resolved"
+              ? personaResolution.definition.name
+              : undefined,
+            botHomeProfile.allowShell === true,
+          )
+        : null;
     const subagentBindings = await resolveSubagentProviders({
       definitions: subagentCatalog.definitions,
       providers: providers.providers,
@@ -834,6 +870,9 @@ export function createSessionLaunchRuntime({
         // default capability set. A named definition that does not resolve is
         // handed over as missing so the turn fails instead of widening.
         ...(botPersona ? { botPersona } : {}),
+        // The bot's home: its preamble is standing context, and its identity is
+        // what retires a warm runtime when the soul or the name changed.
+        ...(botHomeLaunch ? { botHome: botHomeLaunch } : {}),
         // A task's own session may say it is stuck (employee mode 0.5 slice 4a).
         // The role is Main's to read: the runtime never sees a session's role, and
         // the tool it unlocks writes the task row on the host.

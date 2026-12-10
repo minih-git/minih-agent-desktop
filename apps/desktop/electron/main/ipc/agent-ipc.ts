@@ -1,5 +1,6 @@
 import { expandMcpInvocation } from "../composer-mcp";
 import { registerSideNotesIpc } from "./side-notes-ipc";
+import { normalizeBotProfile as normalizeStoredBotProfile } from "@minih-agent/shared";
 import { IPC, ErrorCodes, compactionRecordId, findSkillMentions, rpcErrorCode, isGlobalPermissionMode, isRpcTimeoutError, type AgentEventEnvelope, type AgentPromptRequest, type AgentSteerRequest, type UiMessage, type AgentQueuePushRequest, type AgentStopRequest, type AgentStopSubagentsRequest, type AskToolResolution, type GlobalPermissionMode, type MessageUsage, type PendingInteractiveRequests, type PlanExecutionFinishStatus, type PlanResolutionResult, type PlanResolveRequest, type VoiceOrigin } from "@minih-agent/shared";
 import type { FinishTurn } from "../runtime/plans";
 import { markTurnInterrupted, settleInterruptedTurn } from "../runtime/turn-interrupt";
@@ -14,6 +15,9 @@ import type { HostProcess } from "../host-process";
 import type { Logger } from "../logger";
 import type { PersistenceOutbox } from "../persistence-outbox";
 import { buildTaskSessionBriefing } from "../services/task-status";
+import { botHomeHost } from "../runtime/bot-home-host.js";
+import type { BotHomeSnapshot } from "../runtime/bot-home-state.js";
+import type { RuntimeState } from "../runtime/context.js";
 import { closeTaskWaiting, requestTaskStageReconcile } from "../runtime/task-waiting";
 import type { ComposerCommandService } from "./composer-ipc";
 import type { IpcRegistrar } from "./types";
@@ -55,6 +59,14 @@ export type AgentIpcDependencies = {
   loadComposerTemplatesCached: (root: string | null) => Promise<ComposerTemplate[]>;
   /** Metadata-only notification after the user message is durable. */
   announcePromptSent?: (payload: { sessionId: string; turnId: string }) => void;
+  /**
+   * The live runtime state, read per call rather than captured.
+   *
+   * A bot's home state travels with it, and the host handle it reaches is the one
+   * that is up *now*: a restart replaces it, and a captured copy would keep
+   * asking a dead process.
+   */
+  runtimeState?: Pick<RuntimeState, "botHome" | "host">;
 };
 
 function rejectNativeAgentOperation(sessionId: string): void {
@@ -113,6 +125,7 @@ export function registerAgentIpc({
   composerCommandService,
   loadComposerTemplatesCached,
   announcePromptSent,
+  runtimeState,
 }: AgentIpcDependencies): void {
   registerSideNotesIpc({ registrar, getHost, getSidecar, isTurnDispatchable });
   let host: HostProcess | null = null;
@@ -126,6 +139,80 @@ export function registerAgentIpc({
       return fn(...args);
     });
   };
+  /**
+   * What a bot's turn is told about its own home, and the first-run switch.
+   *
+   * A first run is over once the owner's first message has been handled: that is
+   * what `firstRunAt` records, so the stamp is written after the turn settles
+   * rather than before. An employee hired before the field existed has history
+   * and no stamp, and must never greet: history is the other half of the rule.
+   */
+  const botTurnBriefing = async (
+    session: { id: string; role?: string | null; botProfile?: unknown },
+    sessionId: string,
+    firstRun: boolean,
+  ): Promise<string | undefined> => {
+    const state = runtimeState?.botHome;
+    const currentHost = host ?? runtimeState?.host ?? null;
+    if (!state || !currentHost) return undefined;
+    const snapshot = await botHomeHost(() => currentHost).read(sessionId);
+    if (!snapshot) return undefined;
+    return state.briefingFor(sessionId, { firstRun, snapshot });
+  };
+
+  /**
+   * Whether this bot's first run is still going, read **before** this turn's user
+   * message is appended.
+   *
+   * That order is the whole point: the stamp is what ends a first run, and the
+   * message being handled right now is not evidence that a first run already
+   * happened. Reading afterwards would make the one turn the rules exist for the
+   * one turn that never received them.
+   *
+   * An employee hired before `firstRunAt` existed has history and no stamp, so
+   * history alone also suppresses the greeting — and backfills the stamp once, so
+   * the next turn does not have to read the transcript again.
+   */
+  const firstRunBefore = async (
+    session: { id: string; role?: string | null; botProfile?: unknown },
+    sessionId: string,
+    currentHost: HostProcess | null,
+  ): Promise<boolean> => {
+    if (session.role !== "bot") return false;
+    const state = runtimeState?.botHome;
+    const profile = normalizeStoredBotProfile(session.botProfile);
+    if (profile?.firstRunAt) return false;
+    const hasUserTurn = await sessionHasUserTurn(currentHost, sessionId);
+    if (!hasUserTurn) return true;
+    // Older employee: history is the answer, and the stamp is backfilled so the
+    // next turn does not pay for another transcript read. The write itself is the
+    // turn-settlement handler's, which is where every `firstRunAt` goes.
+    state?.takeFirstRunCompleted(sessionId);
+    state?.markFirstRunStamped(sessionId);
+    return false;
+  };
+
+  /** Whether a session's transcript already holds one of the owner's messages. */
+  const sessionHasUserTurn = async (
+    currentHost: HostProcess | null,
+    sessionId: string,
+  ): Promise<boolean> => {
+    if (!currentHost) return false;
+    try {
+      // `session.get` answers `{ session }`, and the transcript lives inside it:
+      // reading the outer object would answer "no messages" for every session,
+      // which is exactly the mistake that makes every bot look new.
+      const detail = await currentHost.call<{
+        session?: { messages?: Array<{ role?: string }> } | null;
+      }>("session.get", { id: sessionId });
+      return (detail.session?.messages ?? []).some((message) => message.role === "user");
+    } catch {
+      // A transcript that cannot be read is not evidence of a first run: the
+      // safe answer is "already started", which suppresses the greeting.
+      return true;
+    }
+  };
+
   handle(IPC.invoke.agentSteer, async (req: AgentSteerRequest) => {
     if (!host || !sidecar) throw new Error("backend unavailable");
     if (
@@ -350,6 +437,10 @@ export function registerAgentIpc({
     );
     sidecar.setProjectInstructionRoot(req.sessionId, launch.workspaceRoot ?? launch.projectPath);
 
+    // Read before the message below is persisted: the turn being started is not
+    // evidence that a first run already happened.
+    const firstRunBeforeThisTurn = await firstRunBefore(session, req.sessionId, host);
+
     // Open a durable turn row, then persist the user message under it.
     const turn = await host.call<{ turnId?: string }>("session.beginTurn", {
       sessionId: req.sessionId,
@@ -559,7 +650,9 @@ export function registerAgentIpc({
             (method, params) => briefingHost!.call(method, params),
             session.id,
           )
-        : undefined;
+        : session.role === "bot"
+          ? await botTurnBriefing(session, req.sessionId, firstRunBeforeThisTurn)
+          : undefined;
     try {
       result = await sidecar.call<{ accepted: boolean; turnId: string }>(
         "agent.prompt",

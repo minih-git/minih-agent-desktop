@@ -22,6 +22,8 @@ export function registerBotIpc({
   sessionCollaboration,
   onTaskArchived,
   tasks,
+  startGreeting,
+  log,
 }: {
   registrar: IpcRegistrar;
   getHost: () => HostProcess | null;
@@ -44,6 +46,18 @@ export function registerBotIpc({
    * the archive is simply not announced to an extractor.
    */
   onTaskArchived?: () => void;
+  /**
+   * The greeting turn a created bot starts with, when Main can start one.
+   *
+   * Injected rather than imported so this module stays a wire: the turn needs the
+   * sidecar, the launch resolution, and the durable turn row, all of which belong
+   * to the runtime layer. Absent, a created bot simply opens an empty chat.
+   */
+  startGreeting?: (
+    sessionId: string,
+  ) => Promise<{ started: true } | { started: false; reason: string }>;
+  /** Why a greeting did not start, at `info`: not an error the person must see. */
+  log: (level: "info" | "warn", message: string, data?: Record<string, unknown>) => void;
 }): void {
   const { handle } = registrar;
   const { announce: announceTask, reconcileStages: reconcileTaskStages } = tasks;
@@ -56,9 +70,30 @@ export function registerBotIpc({
   handle(IPC.invoke.botList, async () => host().call("bot.list", {}));
 
   handle(IPC.invoke.botCreate, async (request) => {
-    const result = await host().call("bot.create", (request ?? {}) as Record<string, unknown>);
+    const result = await host().call<{ session?: { id?: string } }>(
+      "bot.create",
+      (request ?? {}) as Record<string, unknown>,
+    );
     const event: BotsChangedEvent = { reason: "created" };
     sendToRenderer(IPC.event.botsChanged, event);
+    // A created bot greets on its own (ADR bot-home-items-waits §2.5). The turn
+    // is started here rather than by the renderer because it is not the
+    // renderer's message: it has no user row, and starting it from Main means a
+    // closed window does not decide whether the bot says hello.
+    const createdSessionId = result?.session?.id;
+    if (createdSessionId && startGreeting) {
+      void startGreeting(createdSessionId).then((outcome) => {
+        if (!outcome.started) {
+          // A greeting that cannot start leaves an empty chat the person can
+          // type in, which is a smaller failure than a create that errors after
+          // the bot already exists.
+          log("info", "bot greeting not started", {
+            sessionId: createdSessionId,
+            reason: outcome.reason,
+          });
+        }
+      });
+    }
     return result;
   });
 
