@@ -888,10 +888,6 @@ export const es = {
   // Employees: the sidebar group and the tasks an employee holds (ADR
   // bot-sessions-and-steward).
   "bots": {
-    // Waiting channel and blocked card (employee mode 0.5 slice 4a).
-    "waiting": {
-      title: "{{count}} esperándote",
-    },
     "blocked": {
       title: "{{name}} está atascado",
       where: "Dónde se detuvo",
@@ -1003,7 +999,6 @@ export const es = {
     },
     "group": {
       "title": "Empleados",
-      "openBot": "Abrir {{name}}",
     },
     "status": {
       "attention": "Le espera",
@@ -1038,7 +1033,6 @@ export const es = {
       "mustAskDelete": "Eliminar",
       "mustAskSpend": "Gastar",
       "mustAskCriteriaChange": "Cambiar criterios",
-      "editTitle": "Editar empleado",
       "save": "Guardar",
       "saving": "Guardando…",
       "cancel": "Cancelar",
@@ -1075,30 +1069,6 @@ export const es = {
       "archiveDiscardConfirm": "{{detail}}\n\n¿Archivar igualmente y descartar ese trabajo?",
     },
     "workbench": {
-      "title": "Área de trabajo",
-      "tabs": "Secciones del empleado",
-      "noDuty": "Aún sin función escrita",
-      "modelInherited": "El modelo sigue a este empleado",
-      "scopeAll": "Todos los repositorios",
-      "waitingCount": "{{count}} esperando por usted",
-      "waiting": "Le espera",
-      "inProgress": "En curso",
-      "tabTasks": "Tareas",
-      "tabDone": "Completadas",
-      "tabProfile": "Perfil",
-      "tabMemory": "Memoria",
-      "nothingWaiting": "Nada le espera.",
-      "nothingInProgress": "Nada en curso.",
-      "recentlyDone": "Completadas en los últimos 7 días",
-      "nothingDone": "Nada completado en los últimos 7 días.",
-      "memoryEmpty": "Este empleado aún no tiene memoria. La memoria llega en una versión posterior.",
-      "newTaskPlaceholder": "Encomiende una tarea a {{name}}: pulse Intro para empezar",
-      "newTaskHint": "Intro inicia la tarea directamente, sin tarjeta. Se abre en su propia sesión.",
-      "repository": "Repositorio",
-      "noRepository": "Sin repositorio",
-      "start": "Empezar",
-      "sendFailed": "La tarea se creó, pero su primer mensaje no salió. Ábrala y vuelva a enviarlo.",
-      "untitledTask": "Tarea sin título",
       "originDirect": "Directa",
     },
     // La casa de un bot (ADR bot-home-items-waits §5): el grupo lateral, el

@@ -923,10 +923,6 @@ export const en = {
   // Employees: the sidebar group and the tasks an employee holds (ADR
   // bot-sessions-and-steward).
   bots: {
-    // Waiting channel and blocked card (employee mode 0.5 slice 4a).
-    waiting: {
-      title: "{{count}} waiting for you",
-    },
     blocked: {
       title: "{{name}} is stuck",
       where: "Where it stopped",
@@ -1039,7 +1035,6 @@ export const en = {
     },
     group: {
       title: "Employees",
-      openBot: "Open {{name}}",
     },
     status: {
       attention: "Waiting for you",
@@ -1074,7 +1069,6 @@ export const en = {
       mustAskDelete: "Delete",
       mustAskSpend: "Spend",
       mustAskCriteriaChange: "Change criteria",
-      editTitle: "Edit employee",
       save: "Save",
       saving: "Saving…",
       cancel: "Cancel",
@@ -1111,30 +1105,6 @@ export const en = {
       archiveDiscardConfirm: "{{detail}}\n\nArchive anyway and discard that work?",
     },
     workbench: {
-      title: "Workbench",
-      tabs: "Employee sections",
-      noDuty: "No duty written yet",
-      modelInherited: "Model follows this employee",
-      scopeAll: "All repositories",
-      waitingCount: "{{count}} waiting for you",
-      waiting: "Waiting for you",
-      inProgress: "In progress",
-      tabTasks: "Tasks",
-      tabDone: "Done",
-      tabProfile: "Profile",
-      tabMemory: "Memory",
-      nothingWaiting: "Nothing is waiting for you.",
-      nothingInProgress: "Nothing is in progress.",
-      recentlyDone: "Done in the last 7 days",
-      nothingDone: "Nothing finished in the last 7 days.",
-      memoryEmpty: "This employee has no memory yet. Memory arrives in a later version.",
-      newTaskPlaceholder: "Give {{name}} a task — press Enter to start",
-      newTaskHint: "Enter starts the task directly, without a card. It opens in its own session.",
-      repository: "Repository",
-      noRepository: "No repository",
-      start: "Start",
-      sendFailed: "The task was created, but its first message did not start. Open it and send again.",
-      untitledTask: "Untitled task",
       originDirect: "Direct",
     },
     /**

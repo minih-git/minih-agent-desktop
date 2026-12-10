@@ -888,10 +888,6 @@ export const fr = {
   // Employees: the sidebar group and the tasks an employee holds (ADR
   // bot-sessions-and-steward).
   "bots": {
-    // Waiting channel and blocked card (employee mode 0.5 slice 4a).
-    "waiting": {
-      title: "{{count}} vous attendent",
-    },
     "blocked": {
       title: "{{name}} est bloqué",
       where: "Où cela s'est arrêté",
@@ -1003,7 +999,6 @@ export const fr = {
     },
     "group": {
       "title": "Employés",
-      "openBot": "Ouvrir {{name}}",
     },
     "status": {
       "attention": "En attente de vous",
@@ -1038,7 +1033,6 @@ export const fr = {
       "mustAskDelete": "Supprimer",
       "mustAskSpend": "Dépenser",
       "mustAskCriteriaChange": "Modifier les critères",
-      "editTitle": "Modifier l'employé",
       "save": "Enregistrer",
       "saving": "Enregistrement…",
       "cancel": "Annuler",
@@ -1075,30 +1069,6 @@ export const fr = {
       "archiveDiscardConfirm": "{{detail}}\n\nArchiver quand même et abandonner ce travail ?",
     },
     "workbench": {
-      "title": "Espace de travail",
-      "tabs": "Sections de l'employé",
-      "noDuty": "Aucune fonction définie",
-      "modelInherited": "Le modèle suit cet employé",
-      "scopeAll": "Tous les dépôts",
-      "waitingCount": "{{count}} en attente de vous",
-      "waiting": "Vous attend",
-      "inProgress": "En cours",
-      "tabTasks": "Tâches",
-      "tabDone": "Terminées",
-      "tabProfile": "Profil",
-      "tabMemory": "Mémoire",
-      "nothingWaiting": "Rien ne vous attend.",
-      "nothingInProgress": "Rien en cours.",
-      "recentlyDone": "Terminées ces 7 derniers jours",
-      "nothingDone": "Rien de terminé ces 7 derniers jours.",
-      "memoryEmpty": "Cet employé n'a pas encore de mémoire. Elle arrive dans une version ultérieure.",
-      "newTaskPlaceholder": "Confiez une tâche à {{name}} — Entrée pour démarrer",
-      "newTaskHint": "Entrée démarre la tâche directement, sans carte. Elle s'ouvre dans sa propre session.",
-      "repository": "Dépôt",
-      "noRepository": "Aucun dépôt",
-      "start": "Démarrer",
-      "sendFailed": "La tâche a été créée, mais son premier message n'est pas parti. Ouvrez-la et renvoyez-le.",
-      "untitledTask": "Tâche sans titre",
       "originDirect": "Directe",
     },
     // La maison d'un bot (ADR bot-home-items-waits §5) : le groupe latéral, la

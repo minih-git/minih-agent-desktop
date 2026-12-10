@@ -893,10 +893,6 @@ export const zhTW = {
   // Employees: the sidebar group and the tasks an employee holds (ADR
   // bot-sessions-and-steward).
   bots: {
-    // Waiting channel and blocked card (employee mode 0.5 slice 4a).
-    waiting: {
-      title: "等你 {{count}} 件",
-    },
     blocked: {
       title: "{{name}} 卡住了",
       where: "卡在哪",
@@ -1008,7 +1004,6 @@ export const zhTW = {
     },
     group: {
       title: "員工",
-      openBot: "開啟 {{name}}",
     },
     status: {
       attention: "等你處理",
@@ -1043,7 +1038,6 @@ export const zhTW = {
       mustAskDelete: "刪除",
       mustAskSpend: "花費",
       mustAskCriteriaChange: "變更驗收標準",
-      editTitle: "編輯員工",
       save: "儲存",
       saving: "儲存中…",
       cancel: "取消",
@@ -1080,30 +1074,6 @@ export const zhTW = {
       archiveDiscardConfirm: "{{detail}}\n\n仍要封存並捨棄這些變更？",
     },
     workbench: {
-      title: "工作台",
-      tabs: "員工分區",
-      noDuty: "尚未填寫職務",
-      modelInherited: "模型沿用該員工",
-      scopeAll: "全部儲存庫",
-      waitingCount: "{{count}} 件等你",
-      waiting: "等你",
-      inProgress: "進行中",
-      tabTasks: "任務",
-      tabDone: "已完成",
-      tabProfile: "檔案",
-      tabMemory: "記憶",
-      nothingWaiting: "沒有等你的事。",
-      nothingInProgress: "沒有進行中的事。",
-      recentlyDone: "最近 7 天完成",
-      nothingDone: "最近 7 天沒有完成的事。",
-      memoryEmpty: "該員工還沒有記憶。記憶會在後續版本提供。",
-      newTaskPlaceholder: "直接給「{{name}}」派工作，按 Enter 即開工",
-      newTaskHint: "按 Enter 即開工，不產生卡片；任務會在它自己的對話裡開啟。",
-      repository: "儲存庫",
-      noRepository: "不指定儲存庫",
-      start: "開工",
-      sendFailed: "任務已建立，但第一則訊息沒有送出。請開啟它再送一次。",
-      untitledTask: "未命名任務",
       originDirect: "直接",
     },
     // Bot 的家（ADR bot-home-items-waits §5）：側欄分組、新建對話框、Home Chat

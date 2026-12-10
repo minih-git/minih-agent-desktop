@@ -897,10 +897,6 @@ export const ko = {
   // Employees: the sidebar group and the tasks an employee holds (ADR
   // bot-sessions-and-steward).
   bots: {
-    // Waiting channel and blocked card (employee mode 0.5 slice 4a).
-    waiting: {
-      title: "확인 대기 {{count}}건",
-    },
     blocked: {
       title: "{{name}} 작업이 막혔습니다",
       where: "막힌 지점",
@@ -1012,7 +1008,6 @@ export const ko = {
     },
     group: {
       title: "직원",
-      openBot: "{{name}} 열기",
     },
     status: {
       attention: "확인 대기",
@@ -1047,7 +1042,6 @@ export const ko = {
       mustAskDelete: "삭제",
       mustAskSpend: "지출",
       mustAskCriteriaChange: "기준 변경",
-      editTitle: "직원 편집",
       save: "저장",
       saving: "저장 중…",
       cancel: "취소",
@@ -1084,30 +1078,6 @@ export const ko = {
       archiveDiscardConfirm: "{{detail}}\n\n그래도 보관하고 이 작업을 버릴까요?",
     },
     workbench: {
-      title: "작업대",
-      tabs: "직원 섹션",
-      noDuty: "아직 직무가 없습니다",
-      modelInherited: "모델은 이 직원을 따릅니다",
-      scopeAll: "모든 저장소",
-      waitingCount: "{{count}}건이 기다립니다",
-      waiting: "기다리는 중",
-      inProgress: "진행 중",
-      tabTasks: "작업",
-      tabDone: "완료",
-      tabProfile: "프로필",
-      tabMemory: "기억",
-      nothingWaiting: "기다리는 일이 없습니다.",
-      nothingInProgress: "진행 중인 일이 없습니다.",
-      recentlyDone: "최근 7일 완료",
-      nothingDone: "최근 7일에 끝난 일이 없습니다.",
-      memoryEmpty: "이 직원에게는 아직 기억이 없습니다. 기억은 다음 버전에서 제공됩니다.",
-      newTaskPlaceholder: "{{name}}에게 일을 맡기고 Enter를 누르세요",
-      newTaskHint: "Enter를 누르면 카드 없이 바로 시작합니다. 작업은 자체 세션에서 열립니다.",
-      repository: "저장소",
-      noRepository: "저장소 없음",
-      start: "시작",
-      sendFailed: "작업은 만들어졌지만 첫 메시지가 전송되지 않았습니다. 열어서 다시 보내세요.",
-      untitledTask: "제목 없는 작업",
       originDirect: "직접",
     },
     // 봇의 집(ADR bot-home-items-waits §5): 사이드바 그룹, 만들기 대화상자,

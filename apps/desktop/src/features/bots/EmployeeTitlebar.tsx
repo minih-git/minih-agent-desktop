@@ -4,13 +4,13 @@ import { CollapsedTitlebarActions } from "../app/chrome";
 import { botInitials } from "./bot-status";
 
 /**
- * The titlebar band while the center pane shows an employee's workbench.
+ * The titlebar band while the center pane shows a bot's profile.
  *
  * The pane is not a conversation, so the band must not keep showing the last
  * session's project breadcrumb, its rename control, or its side-notes button:
- * those all act on a conversation that is no longer on screen. It names the
- * employee and the surface instead, and keeps the one control the collapsed
- * sidebar still needs (the dock toggle) exactly where every route band has it.
+ * those all act on a conversation that is no longer on screen. It names the bot
+ * and the surface instead, and keeps the one control the collapsed sidebar still
+ * needs (the dock toggle) exactly where every route band has it.
  */
 export function EmployeeTitlebar({
   employee,
@@ -48,7 +48,7 @@ export function EmployeeTitlebar({
           {employee.profile.avatar?.trim() || botInitials(name)}
         </span>
         <span className="main-titlebar-title">{name}</span>
-        <span className="main-titlebar-sub">{t("bots.workbench.title")}</span>
+        <span className="main-titlebar-sub">{t("bots.home.profileTitle")}</span>
       </div>
     </div>
   );

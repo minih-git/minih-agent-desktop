@@ -914,10 +914,6 @@ export const zhCN = {
   },
   // 员工：侧栏分组，以及员工手里持有的任务（ADR bot-sessions-and-steward）。
   bots: {
-    // Waiting channel and blocked card (employee mode 0.5 slice 4a).
-    waiting: {
-      title: "等你 {{count}} 件",
-    },
     blocked: {
       title: "{{name}} 卡住了",
       where: "卡在哪",
@@ -1030,7 +1026,6 @@ export const zhCN = {
     },
     group: {
       title: "员工",
-      openBot: "打开 {{name}}",
     },
     status: {
       attention: "等你处理",
@@ -1065,7 +1060,6 @@ export const zhCN = {
       mustAskDelete: "删除",
       mustAskSpend: "花钱",
       mustAskCriteriaChange: "改验收标准",
-      editTitle: "编辑员工",
       save: "保存",
       saving: "正在保存…",
       cancel: "取消",
@@ -1102,30 +1096,6 @@ export const zhCN = {
       archiveDiscardConfirm: "{{detail}}\n\n仍要归档并丢弃这些改动？",
     },
     workbench: {
-      title: "工作台",
-      tabs: "员工分区",
-      noDuty: "还没有写岗位",
-      modelInherited: "模型跟随该员工",
-      scopeAll: "全部仓库",
-      waitingCount: "{{count}} 件等你",
-      waiting: "等你",
-      inProgress: "进行中",
-      tabTasks: "任务",
-      tabDone: "已完成",
-      tabProfile: "档案",
-      tabMemory: "记忆",
-      nothingWaiting: "没有等你的事。",
-      nothingInProgress: "没有进行中的事。",
-      recentlyDone: "最近 7 天完成",
-      nothingDone: "最近 7 天没有完成的事。",
-      memoryEmpty: "该员工还没有记忆。记忆在后续版本中提供。",
-      newTaskPlaceholder: "直接给「{{name}}」派活，回车即开工",
-      newTaskHint: "回车即开工，不出卡；任务会在它自己的会话里打开。",
-      repository: "仓库",
-      noRepository: "不指定仓库",
-      start: "开工",
-      sendFailed: "任务已创建，但第一条消息没有发出去。打开它再发一次。",
-      untitledTask: "未命名任务",
       originDirect: "直接",
     },
     // Bot 的家（ADR bot-home-items-waits §5）：侧栏分组、新建对话框、Home Chat

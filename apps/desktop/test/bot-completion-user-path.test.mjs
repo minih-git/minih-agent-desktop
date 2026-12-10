@@ -36,9 +36,7 @@ import {
   TaskCompletionCardForSession,
   TaskBlockedCardForSession,
 } from "../../apps/desktop/src/features/bots/TaskWaitingDock";
-import { EmployeeWorkbench } from "../../apps/desktop/src/features/bots/EmployeeWorkbench";
-import { BotSidebarGroup } from "../../apps/desktop/src/features/bots/BotSidebarGroup";
-import { sortBots } from "../../apps/desktop/src/features/bots/bot-status";
+import { BotHomeGroup } from "../../apps/desktop/src/features/bots/BotHomeGroup";
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 
 await i18n.use(initReactI18next).init({ lng: "zh-CN", keySeparator: false,
@@ -281,14 +279,20 @@ function click(selector) {
   flushSync(() => node.click());
 }
 
+// The shell the cards live in. Tasks now show inside their project's group in
+// the sidebar, which this fixture does not assemble; the strip here is the Bots
+// group, so a shot still shows the app's real left edge. A task is entered from
+// the project group's row, i.e. selectSession(task.sessionId).
 function shell(options) {
   useAppStore.setState({ activeSessionId: options.sessionId });
   return React.createElement("div", { className: "app-shell" },
     React.createElement("aside", { className: "sidebar sidebar-surface" },
       React.createElement("div", { className: "shot-sidebar-body" },
-        React.createElement(BotSidebarGroup, {
-          activeSessionId: options.sessionId, onOpenBot: noop, onOpenTask: noop,
-          bots: [router, desk], tasks: state.tasks,
+        React.createElement(BotHomeGroup, {
+          activeSessionId: options.sessionId,
+          onOpenBot: noop,
+          onNewBot: noop,
+          bots: [router, desk],
         }))),
     React.createElement("section", { className: "main-pane" },
       React.createElement(ConversationTopbar, {
@@ -395,46 +399,22 @@ async function scene(kind) {
     assertNoStrayDock();
     return;
   }
-  if (kind === "workbench") {
-    const direct = task({
-      id: "task-direct", employeeSessionId: "desk", sessionId: "sess-direct",
-      title: "补上登录页加载状态", stage: "person/accept", shortId: "ee7788",
-      latestProgress: "已创建工作区，等待员工继续处理",
-    });
-    state.tasks = [direct];
-    const employee = { ...desk, projectPath: "/repo/Minih-Agent-Desktop" };
-    useAppStore.setState({ activeSessionId: "desk" });
-    mount(React.createElement("div", { className: "app-shell" },
-      React.createElement("aside", { className: "sidebar sidebar-surface" },
-        React.createElement("div", { className: "shot-sidebar-body" },
-          React.createElement(BotSidebarGroup, {
-            activeSessionId: "desk", onOpenBot: noop, onOpenTask: noop,
-            bots: [router, desk], tasks: state.tasks,
-          }))),
-      React.createElement("section", { className: "main-pane" },
-        React.createElement(ConversationTopbar, {
-          sidebarCollapsed: false, workPanelOpen: false,
-          onToggleSidebar: noop, onNewTask: noop, onOpenSearch: noop,
-        }),
-        React.createElement("div", { className: "route-surface route-page shot-workbench" },
-          React.createElement(EmployeeWorkbench, { employee, onOpenTask: noop })) )));
-    await until(() => document.querySelector("[data-testid='employee-workbench']"), "the employee workbench");
-    await until(() => document.querySelector("[data-employee-task='task-direct']"), "the dispatched task");
-    await until(() => document.querySelector("[data-workbench-new-task]"), "the workbench composer");
-    return;
-  }
   if (kind === "sidebar") {
-    state.tasks = many.slice(0, 2);
-    const ordered = sortBots([router, desk]).map((bot) => bot.sessionId);
-    if (ordered.length !== 2) throw new Error("sortBots dropped a row: " + ordered.join(","));
+    // With the workbench and its task rows gone, the sidebar's only bot surface
+    // is the Bots group: the row a person clicks to enter a Home Chat. The
+    // screenshot is of that group, not of a roster of employees with counts.
+    state.tasks = [];
     mount(React.createElement("div", { className: "shot-sidebar" },
-      React.createElement(BotSidebarGroup, {
-        activeSessionId: "desk", onOpenBot: noop, onOpenTask: noop,
-        bots: sortBots([router, desk]), tasks: state.tasks,
+      React.createElement(BotHomeGroup, {
+        activeSessionId: "desk",
+        onOpenBot: noop,
+        onNewBot: noop,
+        bots: [router, desk],
       })));
-    await until(() => document.querySelector("[data-sidebar-bot-entry]"), "the bot rows");
-    const rows = Array.from(document.querySelectorAll("[data-sidebar-bot-entry]")).map((node) => node.getAttribute("data-sidebar-bot-entry"));
-    if (rows.includes("steward")) throw new Error("the sidebar still rendered Super Agent");
+    await until(() => document.querySelector("[data-bot-home-row='router']"), "the bot rows");
+    const rows = Array.from(document.querySelectorAll("[data-bot-home-row]"))
+      .map((node) => node.getAttribute("data-bot-home-row"));
+    if (rows.length !== 2) throw new Error("the Bots group dropped a row: " + rows.join(","));
     return;
   }
   throw new Error("unknown scene " + kind);
@@ -474,25 +454,18 @@ window.shot = {
         state.tasks = [task({})];
         state.accepted = [];
         await scene("card");
-        const before = document.querySelector("[data-sidebar-waiting]");
-        const beforeCount = before ? Number(before.getAttribute("data-sidebar-waiting")) : 0;
         click("[data-completion-accept]");
         await until(() => document.querySelector("[data-completion-accepted='true']"), "the accepted state");
         await settle(3);
-        // The sidebar re-reads on the host's task event; the stub emits none, so
-        // the scene is mounted again — the same read, at the same point.
-        mount(shell({ sessionId: "sess-done", user: "登录超时今天修掉。",
-          answer: "改完了，先收下。",
-          dock: React.createElement(TaskCompletionCardForSession, { sessionId: "sess-done" }) }));
-        await until(() => document.querySelector("[data-task-completion]"), "the re-read card");
-        await settle(2);
-        const after = document.querySelector("[data-sidebar-waiting]");
-        const afterCount = after ? Number(after.getAttribute("data-sidebar-waiting")) : 0;
         if (state.accepted[0] !== "task-done") throw new Error("the host was not asked to accept");
-        if (afterCount !== Math.max(0, beforeCount - 1)) {
-          throw new Error("the waiting count did not update: " + beforeCount + " -> " + afterCount);
+        // The card is what carries the outcome now that the sidebar's waiting
+        // count is gone: accepted is not archived, so the card stays, quieter.
+        const card = document.querySelector("[data-task-completion]");
+        if (!card) throw new Error("the accepted card disappeared");
+        if (card.getAttribute("data-completion-accepted") !== "true") {
+          throw new Error("the card does not read as accepted");
         }
-        return { ok: true, detail: beforeCount + "->" + afterCount };
+        return { ok: true, detail: "accepted" };
       }
       if (name === "reject") {
         state.tasks = [done];
@@ -570,7 +543,7 @@ const harnessCss = `
 `;
 
 test(
-  "completion: the five screens, dark and light, at 1440 and 1024",
+  "completion: the six screens, dark and light, at 1440 and 1024",
   { skip: process.platform === "linux" && !process.env.DISPLAY ? "Electron requires a display" : false, timeout: 300_000 },
   async () => {
     await mkdir(artifactRoot, { recursive: true });
@@ -611,7 +584,7 @@ test(
        <div id="root"></div><script type="module" src="renderer.js"></script>`,
     );
 
-    const scenes = ["card", "card-refused", "card-accepted", "blocked-delivery", "conversation", "workbench", "sidebar"];
+    const scenes = ["card", "card-refused", "card-accepted", "blocked-delivery", "conversation", "sidebar"];
     const plan = [];
     for (const theme of ["dark", "light"]) {
       for (const width of [1440, 1024]) {

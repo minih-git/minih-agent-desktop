@@ -216,9 +216,12 @@ else's.
 - An employee promoted from an existing conversation never greets, and never
   will: its history is older than the field. That is the intended reading, not a
   migration gap.
-- Two components (`BotSidebarGroup`, `EmployeeWorkbench`) are now unreferenced
-  from the application but still referenced by seven existing tests. Deleting
-  them is a separate change; see the delivery report.
+- The employee surfaces this slice left unreferenced (`BotSidebarGroup`,
+  `EmployeeWorkbench`, `EmployeeTitlebar`'s workbench band, the sidebar's
+  waiting badge and the `bots.workbench.*` / `bots.waiting.*` copy) are deleted
+  here rather than kept as dead code. Their task-card and task-session coverage
+  moved to the surfaces that still exist: the completion, blocked and
+  waiting-dock cards above the composer, and the task session's own band.
 
 ## Alternatives
 

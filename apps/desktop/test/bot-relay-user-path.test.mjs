@@ -44,7 +44,7 @@ import { catalogs, flattenCatalog } from "@minih-agent/i18n";
 import { IPC } from "@minih-agent/shared";
 import { ConversationTopbar } from "../../apps/desktop/src/components/ConversationTopbar";
 import { Composer } from "../../apps/desktop/src/components/Composer";
-import { BotSidebarGroup } from "../../apps/desktop/src/features/bots/BotSidebarGroup";
+import { BotHomeGroup } from "../../apps/desktop/src/features/bots/BotHomeGroup";
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 
 await i18n.use(initReactI18next).init({ lng: "zh-CN", keySeparator: false,
@@ -190,7 +190,7 @@ function Shell() {
     <div className="app-shell">
       <aside className="sidebar sidebar-surface">
         <div className="shot-sidebar-body">
-          <BotSidebarGroup activeSessionId={state.activeSessionId} onOpenBot={noop} onOpenTask={noop} />
+          <BotHomeGroup activeSessionId={state.activeSessionId} onOpenBot={noop} onNewBot={noop} />
         </div>
       </aside>
       <section className="main-pane">
@@ -347,7 +347,7 @@ window.shot = {
         // the main pane it spans the pane, not the window.
         topbar: rectOf(".main-pane > .conversation-topbar"),
         sidebar: rectOf(".sidebar"),
-        sidebarRow: rectOf("[data-sidebar-bot-group]"),
+        sidebarRow: rectOf("[data-sidebar-bot-home-group]"),
         composer: rectOf(".composer-dock"),
         viewportBottom: Math.round(window.innerHeight),
         // The card must be a child of the composer's own stack, above the input:
@@ -486,7 +486,7 @@ app.whenReady().then(async () => {
     if (!input) throw new Error(scene + ": the composer input is not on screen");
     if (!sidebar) throw new Error(scene + ": the sidebar is not on screen");
     if (!topbar) throw new Error(scene + ": the topbar is not inside the main pane");
-    if (!sidebarRow) throw new Error(scene + ": the sidebar's bot group is not on screen");
+    if (!sidebarRow) throw new Error(scene + ": the sidebar's Bots group is not on screen");
     // Every picture is of a card; an empty dock would be a picture of a failed
     // read, not of the product.
     if (!card) throw new Error(scene + ": no card is on screen");

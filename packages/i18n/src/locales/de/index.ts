@@ -888,10 +888,6 @@ export const de = {
   // Employees: the sidebar group and the tasks an employee holds (ADR
   // bot-sessions-and-steward).
   "bots": {
-    // Waiting channel and blocked card (employee mode 0.5 slice 4a).
-    "waiting": {
-      title: "{{count}} warten auf Sie",
-    },
     "blocked": {
       title: "{{name}} steckt fest",
       where: "Wo es hängt",
@@ -1003,7 +999,6 @@ export const de = {
     },
     "group": {
       "title": "Mitarbeiter",
-      "openBot": "{{name}} öffnen",
     },
     "status": {
       "attention": "Wartet auf Sie",
@@ -1038,7 +1033,6 @@ export const de = {
       "mustAskDelete": "Löschen",
       "mustAskSpend": "Ausgeben",
       "mustAskCriteriaChange": "Kriterien ändern",
-      "editTitle": "Mitarbeiter bearbeiten",
       "save": "Speichern",
       "saving": "Wird gespeichert…",
       "cancel": "Abbrechen",
@@ -1075,30 +1069,6 @@ export const de = {
       "archiveDiscardConfirm": "{{detail}}\n\nTrotzdem archivieren und diese Arbeit verwerfen?",
     },
     "workbench": {
-      "title": "Arbeitsplatz",
-      "tabs": "Bereiche des Mitarbeiters",
-      "noDuty": "Noch keine Aufgabe beschrieben",
-      "modelInherited": "Modell folgt diesem Mitarbeiter",
-      "scopeAll": "Alle Repositories",
-      "waitingCount": "{{count}} warten auf Sie",
-      "waiting": "Wartet auf Sie",
-      "inProgress": "In Arbeit",
-      "tabTasks": "Aufgaben",
-      "tabDone": "Erledigt",
-      "tabProfile": "Profil",
-      "tabMemory": "Gedächtnis",
-      "nothingWaiting": "Nichts wartet auf Sie.",
-      "nothingInProgress": "Nichts in Arbeit.",
-      "recentlyDone": "In den letzten 7 Tagen erledigt",
-      "nothingDone": "In den letzten 7 Tagen nichts erledigt.",
-      "memoryEmpty": "Dieser Mitarbeiter hat noch kein Gedächtnis. Es kommt in einer späteren Version.",
-      "newTaskPlaceholder": "{{name}} eine Aufgabe geben — Enter zum Starten",
-      "newTaskHint": "Enter startet die Aufgabe direkt, ohne Karte. Sie öffnet in einer eigenen Sitzung.",
-      "repository": "Repository",
-      "noRepository": "Kein Repository",
-      "start": "Starten",
-      "sendFailed": "Die Aufgabe wurde angelegt, aber die erste Nachricht ging nicht raus. Öffnen Sie sie und senden Sie erneut.",
-      "untitledTask": "Unbenannte Aufgabe",
       "originDirect": "Direkt",
     },
     // Das Zuhause eines Bots (ADR bot-home-items-waits §5): Seitengruppe,

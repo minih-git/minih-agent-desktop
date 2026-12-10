@@ -897,10 +897,6 @@ export const tr = {
   // Employees: the sidebar group and the tasks an employee holds (ADR
   // bot-sessions-and-steward).
   bots: {
-    // Waiting channel and blocked card (employee mode 0.5 slice 4a).
-    waiting: {
-      title: "Sizi bekleyen {{count}} iş",
-    },
     blocked: {
       title: "{{name}} takıldı",
       where: "Nerede durdu",
@@ -1012,7 +1008,6 @@ export const tr = {
     },
     group: {
       title: "Çalışanlar",
-      openBot: "{{name}} kişisini aç",
     },
     status: {
       attention: "Sizi bekliyor",
@@ -1047,7 +1042,6 @@ export const tr = {
       mustAskDelete: "Sil",
       mustAskSpend: "Harcama",
       mustAskCriteriaChange: "Ölçütleri değiştir",
-      editTitle: "Çalışanı düzenle",
       save: "Kaydet",
       saving: "Kaydediliyor…",
       cancel: "İptal",
@@ -1084,30 +1078,6 @@ export const tr = {
       archiveDiscardConfirm: "{{detail}}\n\nYine de arşivleyip bu çalışma atılsın mı?",
     },
     workbench: {
-      title: "Çalışma masası",
-      tabs: "Çalışan bölümleri",
-      noDuty: "Henüz görev tanımı yok",
-      modelInherited: "Model bu çalışanı izler",
-      scopeAll: "Tüm depolar",
-      waitingCount: "{{count}} sizi bekliyor",
-      waiting: "Sizi bekliyor",
-      inProgress: "Sürüyor",
-      tabTasks: "Görevler",
-      tabDone: "Tamamlanan",
-      tabProfile: "Profil",
-      tabMemory: "Bellek",
-      nothingWaiting: "Sizi bekleyen bir şey yok.",
-      nothingInProgress: "Süren bir şey yok.",
-      recentlyDone: "Son 7 günde tamamlananlar",
-      nothingDone: "Son 7 günde tamamlanan bir şey yok.",
-      memoryEmpty: "Bu çalışanın henüz belleği yok. Bellek sonraki sürümde gelir.",
-      newTaskPlaceholder: "{{name}} kişisine iş verin — başlamak için Enter",
-      newTaskHint: "Enter işi kart olmadan başlatır. İş kendi oturumunda açılır.",
-      repository: "Depo",
-      noRepository: "Depo yok",
-      start: "Başlat",
-      sendFailed: "Görev oluşturuldu ama ilk mesaj gitmedi. Açıp yeniden gönderin.",
-      untitledTask: "Adsız görev",
       originDirect: "Doğrudan",
     },
     // Bir botun evi (ADR bot-home-items-waits §5): kenar çubuğu grubu, oluşturma

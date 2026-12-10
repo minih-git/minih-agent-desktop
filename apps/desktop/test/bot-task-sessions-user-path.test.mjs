@@ -8,14 +8,13 @@ import test from "node:test";
 import { repositoryRoot, resolveElectronBinary } from "../../../scripts/e2e/boot.mjs";
 
 /*
- * Tasks under an employee, as a person operates them (ADR
- * bot-sessions-and-steward §7).
+ * A task session, as a person operates it (ADR bot-sessions-and-steward §7).
  *
- * This is the representative path of the whole slice, and it runs the
- * production components in a real Electron renderer with real keys, clicks and
- * IPC calls: an employee row, its workbench, a typed task started with Enter,
- * the row that appears under the employee, the task session's header, and what
- * archiving does to all three.
+ * The session is entered the way the project's group opens it, and the band is
+ * the surface this file owns: who the task belongs to, which repository, where
+ * it came from, its short id, the stage in the task's own words, and that
+ * archiving ends it. The production component is driven in a real Electron
+ * renderer, so the assertions are about what the person sees.
  *
  * The host is stubbed at `window.minihAgent`, which is the same seam the
  * renderer uses in production, so the assertions are about what the person
@@ -33,8 +32,6 @@ import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 import { catalogs, flattenCatalog } from "@minih-agent/i18n";
 import { IPC } from "@minih-agent/shared";
-import { BotSidebarGroup } from "../../apps/desktop/src/features/bots/BotSidebarGroup";
-import { EmployeeWorkbench } from "../../apps/desktop/src/features/bots/EmployeeWorkbench";
 import { ConversationTopbar } from "../../apps/desktop/src/components/ConversationTopbar";
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 import { api } from "../../apps/desktop/src/lib/api";
@@ -158,20 +155,14 @@ async function until(predicate, label) {
   }
   throw new Error("timed out waiting for " + label + " body=" + document.body.textContent);
 }
-const button = (label) => [...document.querySelectorAll("button")]
-  .find((node) => node.textContent.replace(/\s+/g, " ").trim() === label);
 const callsTo = (channel) => calls.filter((call) => call.channel === channel);
 
-const readStore = () => JSON.stringify({
-  active: useAppStore.getState().activeSessionId,
-  sessions: useAppStore.getState().sessions.map((session) => [session.id, session.role]),
-});
 /**
  * Put one surface on screen, replacing whatever was there.
  *
  * Each surface gets its own React root, so switching surfaces is an ordinary
  * unmount and mount — which is what the app itself does when a person moves
- * from the sidebar to a workbench to a conversation.
+ * from one session to another.
  */
 function mount(element) {
   const container = document.getElementById("root");
@@ -184,65 +175,31 @@ function mount(element) {
 window.tasksProbe = async () => {
   const report = {};
 
-  // 1. The employee row, and the click that opens its workbench.
-  mount(React.createElement(BotSidebarGroup, { bots, tasks: [], onOpenBot: () => undefined, onOpenTask: () => undefined }));
-  await until(() => document.querySelector("[data-sidebar-bot-row='router']"), "the employee row");
-  check(!document.querySelector("[data-sidebar-bot-task]"), "an idle employee listed a task");
-  check(!document.querySelector("[data-bot-open-count]"), "an idle employee showed an open count");
-
-  // 2. The workbench: a task typed and started with Enter, no card.
-  mount(React.createElement(EmployeeWorkbench, { employee: bots[0], onOpenTask: () => undefined }));
-  await until(() => document.querySelector("[data-workbench-new-task]"), "the new task field");
-  const input = document.querySelector("[data-workbench-new-task]");
-  const placeholder = input.getAttribute("placeholder") ?? "";
-  check(/Give Router 后端 a task/.test(placeholder), "the field does not name the employee: " + placeholder);
-  check(!document.querySelector(".task-card"), "the workbench rendered a task card");
-  const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
-  flushSync(() => {
-    setter.call(input, "修一下登录超时。顺便看下 #234");
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
+  // 1. A task exists in the host (a plugin, a bot's card, or a task created
+  //    before the workbench went away), and it is reached the way the product
+  //    reaches it now: through its own session, which the project's group lists
+  //    like any other conversation.
+  tasks = [task("task-0001", "sess-task-0001", "修一下登录超时", "queued")];
+  sessions = [...sessions.filter((item) => item.id !== "sess-task-0001"),
+    { id: "sess-task-0001", title: "修一下登录超时", role: "task",
+      projectPath: "/repo/router", createdAt: "2026-11-12T09:00:00.000Z",
+      updatedAt: "2026-11-12T09:00:00.000Z" }];
+  // selectSession is the store action a project group's row calls; the fixture
+  // records the id and moves activeSessionId, exactly as the shipped one does.
+  useAppStore.setState({ sessions });
+  await useAppStore.getState().selectSession("sess-task-0001");
   await settle();
-  flushSync(() => {
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-  });
-  await until(() => callsTo(IPC.invoke.taskCreate).length === 1, "task.create");
-  const create = callsTo(IPC.invoke.taskCreate)[0].input;
-  check(create.employeeSessionId === "router", "the task was created under the wrong employee");
-  check(create.origin === "direct", "a typed task is not recorded as direct");
-  check(create.title === "修一下登录超时。", "the title is not the first sentence: " + create.title);
-  check(create.sourceUtterance === "修一下登录超时。顺便看下 #234", "the utterance was not kept");
-  report.createdTitle = create.title;
+  check(useAppStore.getState().activeSessionId === "sess-task-0001",
+    "the task session was not opened");
+  report.selected = useAppStore.getState().activeSessionId;
 
-  // The first message goes into the new task session, through the normal send.
-  await until(() => sentPrompts.length === 1, "the first message");
-  check(selected === "sess-task-0001", "the created task session was not opened");
-  check(sentPrompts[0].target === "sess-task-0001", "the message was sent to the wrong session");
-
-  // 3. The sidebar shows that task under its employee, in progress, and the
-  //    employee's count and dot follow it.
-  //    The workbench is replaced by the conversation once the task exists.
-  mount(React.createElement(BotSidebarGroup, { bots, tasks: [...tasks, ...archived], onOpenBot: () => undefined, onOpenTask: () => undefined }));
-  await until(() => document.querySelector("[data-sidebar-bot-task='task-0001']"), "the task row");
-  const row = document.querySelector("[data-sidebar-bot-task='task-0001']");
-  check(/修一下登录超时/.test(row.textContent), "the row does not show the task title");
-  check(/router/.test(row.textContent), "the row does not name the repository");
-  const openCount = document.querySelector("[data-bot-open-count]");
-  check(openCount && openCount.textContent.trim() === "1", "the employee's open count is wrong");
-  report.sidebarTask = row.textContent.replace(/\s+/g, " ").trim();
-
-  // 4. The task session's header: who, where, stage, origin and short id.
-  sessions = sessions.map((session) => session.id === "sess-task-0001"
-    ? { ...session, role: "task" }
-    : session);
-  useAppStore.setState({ sessions: [...sessions], activeSessionId: "sess-task-0001" });
-
+  // 2. The task session's header: who, where, stage, origin and short id.
   mount(React.createElement(ConversationTopbar, {
     sidebarCollapsed: false, workPanelOpen: false,
     onToggleSidebar: () => undefined, onNewTask: () => undefined, onOpenSearch: () => undefined,
   }));
 
-  await until(() => document.querySelector("[data-task-header]"), "the task header " + report.afterHeader + " err=" + report.mountError + " html=" + report.bodyNow);
+  await until(() => document.querySelector("[data-task-header]"), "the task header " + report.mountError + " html=" + report.bodyNow);
   const header = document.querySelector("[data-task-header]");
   const headerText = header.textContent.replace(/\s+/g, " ").trim();
   check(/Router 后端/.test(headerText), "the header does not name the employee: " + headerText);
@@ -253,42 +210,27 @@ window.tasksProbe = async () => {
   check(stageChip && stageChip.textContent.trim() === "Queued", "the header shows no stage: " + headerText);
   report.header = headerText;
 
-  // 5. The employee's row reads the completion stage in words, and its tone:
-  //    waiting for the person is the only stage allowed to be loud.
+  // 3. The stage is the task's own word, in the header's chip and in the
+  //    composer's placeholder: waiting for the person is the only stage that
+  //    reads as the person's turn.
   tasks = tasks.map((row) => ({ ...row, stage: "person/accept" }));
-  mount(React.createElement(BotSidebarGroup, {
-    bots, tasks: [...tasks, ...archived], onOpenBot: () => undefined, onOpenTask: () => undefined,
+  mount(React.createElement(ConversationTopbar, {
+    sidebarCollapsed: false, workPanelOpen: false,
+    onToggleSidebar: () => undefined, onNewTask: () => undefined, onOpenSearch: () => undefined,
   }));
   await until(
-    () => document.querySelector("[data-sidebar-bot-task='task-0001'][data-task-tone='attention']"),
-    "the completed task's sidebar row",
+    () => document.querySelector("[data-task-stage='person/accept']"),
+    "the completed task's chip",
   );
-  const completedRow = document.querySelector("[data-sidebar-bot-task='task-0001']");
-  // The task's own word for the stage, not the employee's status word: a task
-  // waiting to be reviewed reads "Ready for review", never "Waiting for you".
+  const completedChip = document.querySelector("[data-task-stage='person/accept']");
   check(
-    /Ready for review/.test(completedRow.textContent),
-    "the row does not name the stage it is in: " + completedRow.textContent,
+    /Ready for review/.test(completedChip.textContent),
+    "the chip does not name the stage it is in: " + completedChip.textContent,
   );
-  check(
-    !/Waiting for you/.test(completedRow.textContent),
-    "the row reads the employee's status instead of the task's stage: " + completedRow.textContent,
-  );
-  report.completedRow = completedRow.textContent.replace(/\s+/g, " ").trim();
+  report.stageWord = completedChip.textContent.trim();
 
-  // 6. Archiving moves the task into history, and the session header says so.
-  //    One call, made through the API the workbench uses.
+  // 4. Archiving ends the task, and the header says so.
   await api.archiveTask("task-0001");
-  mount(React.createElement(BotSidebarGroup, { bots, tasks: [...tasks, ...archived], onOpenBot: () => undefined, onOpenTask: () => undefined }));
-  await until(() => button("History (1)"), "the history row");
-  check(!document.querySelector("[data-sidebar-bot-task='task-0001']"), "an archived task stayed in the open list");
-  check(!document.querySelector("[data-bot-open-count]"), "the employee still counts an archived task");
-  flushSync(() => button("History (1)").click());
-  await until(() => document.querySelector("[data-sidebar-bot-task='task-0001']"), "the archived row");
-  const archivedRow = document.querySelector("[data-sidebar-bot-task='task-0001']");
-  check(/Archived/.test(archivedRow.textContent), "the history row does not read as archived");
-  report.archivedRow = archivedRow.textContent.replace(/\s+/g, " ").trim();
-
   mount(React.createElement(ConversationTopbar, {
     sidebarCollapsed: false, workPanelOpen: false,
     onToggleSidebar: () => undefined, onNewTask: () => undefined, onOpenSearch: () => undefined,
@@ -379,10 +321,10 @@ app.whenReady().then(async () => {
 const displayMissing = process.platform === "linux" && !process.env.DISPLAY;
 
 test(
-  "tasks: a typed task appears under its employee, its session shows the task, archiving moves it to history",
+  "tasks: a task session shows its own band, and archiving ends the task",
   { skip: displayMissing ? "Electron requires a display" : false },
   async () => {
-    const report = await runProbe("window.tasksProbe()", "tasks-workbench");
+    const report = await runProbe("window.tasksProbe()", "tasks-session");
     assert.equal(report.passed, true);
   },
 );

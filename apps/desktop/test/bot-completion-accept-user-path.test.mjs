@@ -9,10 +9,10 @@ import { repositoryRoot, resolveElectronBinary } from "../../../scripts/e2e/boot
 /*
  * Accepting finished work, through a real click (employee mode 0.5 slice 4b).
  *
- * An employee whose only task is `person/accept` is the loudest row in the
- * sidebar; after the one click that ends the wait it must go quiet — no orange
- * row, no red dot, one fewer thing in 「等你 N 件」 — while its task row says
- * 「已接受，待合并」.
+ * A task waiting for `person/accept` shows its completion card above the
+ * composer; after the one click that ends the wait the card must read as
+ * accepted — quieter, no second offer, and saying what happens next — because a
+ * bot's row stopped carrying that count when the workbench was removed.
  *
  * The renderer is the real one: the shipped components, the same hooks, the
  * same IPC bridge shape the preload exposes. The host is scripted because this
@@ -31,7 +31,6 @@ import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 import { catalogs, flattenCatalog } from "@minih-agent/i18n";
 import { IPC } from "@minih-agent/shared";
-import { BotSidebarGroup } from "../../apps/desktop/src/features/bots/BotSidebarGroup";
 import { TaskCompletionCardForSession } from "../../apps/desktop/src/features/bots/TaskWaitingDock";
 
 await i18n.use(initReactI18next).init({ lng: "zh-CN", keySeparator: false,
@@ -104,7 +103,6 @@ window.minihAgent = {
   },
 };
 
-const noop = () => undefined;
 const frame = () => new Promise(requestAnimationFrame);
 async function settle(count) { for (let n = 0; n < (count || 3); n += 1) await frame(); }
 async function until(predicate, label) {
@@ -125,79 +123,56 @@ function mount(element) {
   flushSync(() => rootNode.render(element));
 }
 
-function sidebarShell() {
+function cardShell() {
   return React.createElement("div", { className: "app-shell" },
-    React.createElement("aside", { className: "sidebar sidebar-surface" },
-      React.createElement(BotSidebarGroup, { activeSessionId: "sess-done", onOpenBot: noop, onOpenTask: noop })),
     React.createElement("section", { className: "main-pane" },
       React.createElement("div", { className: "composer-dock composer-dock-docked" },
         React.createElement("div", { className: "composer-stack" },
           React.createElement(TaskCompletionCardForSession, { sessionId: "sess-done" })))));
 }
 
-function rowOf(sessionId) {
-  return document.querySelector("[data-sidebar-bot-row='" + sessionId + "']");
-}
-function waitingCount() {
-  const node = document.querySelector("[data-sidebar-waiting]");
-  return node ? Number(node.getAttribute("data-sidebar-waiting")) : 0;
-}
-function taskStageText(taskId) {
-  const row = document.querySelector("[data-sidebar-bot-task='" + taskId + "']");
-  const stage = row?.querySelector(".sidebar-bot-task-stage");
-  return stage ? stage.textContent : null;
-}
-/** The host tells the app its rows changed; every surface re-reads then. */
-async function hostChanged() {
-  for (const listener of listeners.get(IPC.event.tasksChanged) ?? []) listener({ employeeSessionId: "router", reason: "stage" });
-  await settle(4);
-}
-
 window.shot = {
   /**
-   * Accept finished work and watch the employee go quiet: the whole point of
-   * slice 4b, clicked once.
+   * Accept finished work, clicked once.
+   *
+   * The task is entered from its own session, the way the project group's row
+   * opens it; the card above the composer is where the decision lives, so the
+   * assertions are on what the card says before and after the click and on what
+   * the app asked the host to do.
    */
   async acceptClearsAttention() {
     try {
       state.tasks = [task];
       state.acceptCalls = [];
-      mount(sidebarShell());
-      await until(() => rowOf("router"), "the employee row");
-      // Before: the employee is the loudest thing on the sidebar and counts in
-      // 「等你 N 件」.
-      await until(() => rowOf("router").dataset.botStatus === "attention", "the attention dot before the click");
-      await until(() => rowOf("router").classList.contains("needs-person"), "the attention row before the click");
-      await until(() => document.querySelector(".sidebar-bot-status-dot.attention"), "the red dot before the click");
-      await until(() => waitingCount() === 1, "one thing waiting before the click");
-      await until(() => taskStageText("task-done") === i18n.t("bots.taskStage.personAccept"),
-        "the task row still asking to accept");
-      const card = await until(() => document.querySelector("[data-completion-accept]"), "the 只接受 button");
-      if (card.disabled) throw new Error("the 只接受 button is disabled");
-      flushSync(() => card.click());
+      mount(cardShell());
+      await until(() => document.querySelector("[data-completion-accept]"), "the 只接受 button");
+      const card = document.querySelector("[data-task-completion]");
+      if (card.getAttribute("data-completion-accepted") !== "false") {
+        throw new Error("the card already read as accepted before the click");
+      }
+      // The card asks the host whether the work can be merged; it may only offer
+      // the accept button once that answer is in.
+      await until(
+        () => document.querySelector("[data-completion-can-merge='true']"),
+        "the card to read as mergeable before the click",
+      );
+      const button = document.querySelector("[data-completion-accept]");
+      if (button.disabled) throw new Error("the 只接受 button is disabled");
+      flushSync(() => button.click());
       await until(() => state.acceptCalls.length === 1, "the host to be asked to accept");
-      await settle(3);
-      await hostChanged();
-      // After: quiet row, no dot, one fewer thing waiting, and the task row now
-      // says 已接受，待合并 instead of asking again.
-      await until(() => rowOf("router").dataset.botStatus !== "attention", "the dot to go quiet");
-      await settle(2);
-      if (rowOf("router").classList.contains("needs-person")) {
-        throw new Error("the employee row is still painted as needing the person");
+      // Accepting is not archiving: the card stays, quieter, and says so.
+      await until(
+        () => document.querySelector("[data-completion-accepted='true']"),
+        "the card to read as accepted",
+      );
+      const note = document.querySelector("[data-completion-accepted-note]");
+      if (!note) throw new Error("the accepted card does not explain what happened next");
+      // The offer stays on screen but is spent: a second click cannot accept
+      // the same task twice.
+      const spent = document.querySelector("[data-completion-accept]");
+      if (!spent || !spent.disabled) {
+        throw new Error("the accepted card still offers a working 只接受 button");
       }
-      if (document.querySelector(".sidebar-bot-status-dot.attention")) {
-        throw new Error("the red dot is still there");
-      }
-      if (waitingCount() !== 0) throw new Error("the waiting count is still " + waitingCount());
-      if (document.querySelector("[data-sidebar-waiting]")) {
-        throw new Error("the 等你 N 件 button is still on the sidebar");
-      }
-      await until(() => taskStageText("task-done") === i18n.t("bots.taskStage.acceptedPendingMerge"),
-        "the task row to say 已接受，待合并");
-      const row = document.querySelector("[data-sidebar-bot-task='task-done']");
-      if (row.dataset.taskTone === "attention") throw new Error("the task row is still orange");
-      const openCount = document.querySelector("[data-bot-open-count]");
-      if (!openCount) throw new Error("the accepted task vanished from the employee's list");
       return { ok: true, accepted: state.acceptCalls };
     } catch (error) {
       return { ok: false, error: String((error && error.message) || error) };
@@ -286,7 +261,7 @@ app.whenReady().then(async () => {
 }
 
 test(
-  "employees: accepting finished work clears the attention dot, the red row and the waiting count",
+  "completion: accepting finished work turns the card quieter instead of asking again",
   { skip: process.platform === "linux" && !process.env.DISPLAY ? "Electron requires a display" : false, timeout: 300_000 },
   async () => {
     await runAction("acceptClearsAttention");

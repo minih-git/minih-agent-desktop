@@ -616,3 +616,51 @@
 .bot-home-history .bot-home-history-undo {
   margin-left: auto;
 }
+
+/* ── The profile page's titlebar band ───────────────────────────────────────
+   While the center pane shows a bot's profile it is not a conversation, so the
+   band names the bot and the surface instead of keeping the last session's
+   breadcrumb. `EmployeeTitlebar.tsx` owns the markup. */
+
+.main-titlebar-heading {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  margin-right: auto;
+  margin-left: max(0px, calc(var(--ds-window-lead-inset) - 12px));
+  padding-left: 4px;
+}
+
+.main-titlebar-avatar {
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-full);
+  background: var(--ds-bg-active);
+  color: var(--ds-text-secondary);
+  font-size: var(--text-2xs);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-none);
+}
+
+.main-titlebar-title {
+  overflow: hidden;
+  color: var(--ds-text-primary);
+  font-size: var(--text-md);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-row);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.main-titlebar-sub {
+  flex: 0 0 auto;
+  color: var(--ds-text-faint);
+  font-size: var(--text-sm);
+  line-height: var(--leading-row);
+  white-space: nowrap;
+}

@@ -887,10 +887,6 @@ export const ptBR = {
   // Employees: the sidebar group and the tasks an employee holds (ADR
   // bot-sessions-and-steward).
   bots: {
-    // Waiting channel and blocked card (employee mode 0.5 slice 4a).
-    waiting: {
-      title: "{{count}} esperando por você",
-    },
     blocked: {
       title: "{{name}} travou",
       where: "Onde parou",
@@ -1002,7 +998,6 @@ export const ptBR = {
     },
     group: {
       title: "Funcionários",
-      openBot: "Abrir {{name}}",
     },
     status: {
       attention: "Esperando você",
@@ -1037,7 +1032,6 @@ export const ptBR = {
       mustAskDelete: "Excluir",
       mustAskSpend: "Gastar",
       mustAskCriteriaChange: "Alterar critérios",
-      editTitle: "Editar funcionário",
       save: "Salvar",
       saving: "Salvando…",
       cancel: "Cancelar",
@@ -1074,30 +1068,6 @@ export const ptBR = {
       archiveDiscardConfirm: "{{detail}}\n\nArquivar mesmo assim e descartar esse trabalho?",
     },
     workbench: {
-      title: "Área de trabalho",
-      tabs: "Seções do funcionário",
-      noDuty: "Nenhuma função escrita ainda",
-      modelInherited: "O modelo segue este funcionário",
-      scopeAll: "Todos os repositórios",
-      waitingCount: "{{count}} esperando por você",
-      waiting: "Esperando por você",
-      inProgress: "Em andamento",
-      tabTasks: "Tarefas",
-      tabDone: "Concluídas",
-      tabProfile: "Perfil",
-      tabMemory: "Memória",
-      nothingWaiting: "Nada esperando por você.",
-      nothingInProgress: "Nada em andamento.",
-      recentlyDone: "Concluídas nos últimos 7 dias",
-      nothingDone: "Nada concluído nos últimos 7 dias.",
-      memoryEmpty: "Este funcionário ainda não tem memória. A memória chega numa versão posterior.",
-      newTaskPlaceholder: "Passe uma tarefa para {{name}} — Enter para começar",
-      newTaskHint: "Enter começa a tarefa direto, sem cartão. Ela abre na própria sessão.",
-      repository: "Repositório",
-      noRepository: "Sem repositório",
-      start: "Começar",
-      sendFailed: "A tarefa foi criada, mas a primeira mensagem não partiu. Abra-a e envie de novo.",
-      untitledTask: "Tarefa sem título",
       originDirect: "Direta",
     },
     // A casa de um bot (ADR bot-home-items-waits §5): o grupo da barra lateral, o
