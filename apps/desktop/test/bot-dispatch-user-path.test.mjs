@@ -61,6 +61,9 @@ const { createTaskChangeAnnouncer } = load("../electron/main/services/task-chang
 });
 const { registerBotIpc } = load("../electron/main/ipc/bot-ipc.ts", {
   "@minih-agent/shared": shared,
+  // The greeting a created bot starts with is Main's, and these tests never
+  // create one; a created bot logs why its greeting did not start.
+  "../runtime/bot-home-greeting.js": { GREETING_TURN_TEXT: "" },
 });
 
 function ledgerRow(overrides = {}) {

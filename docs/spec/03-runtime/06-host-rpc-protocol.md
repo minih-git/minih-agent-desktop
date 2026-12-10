@@ -1301,8 +1301,10 @@ file through a temp file plus rename.
   `## How I work` and `## Never`, and MEMORY.md starts empty.
 - `botHome.read({ botSessionId }) -> { path, soul, memory, soulHash, memoryHash,
   topics }` — `topics` is `[{ name, lines, modifiedAt }]`, name order.
-- `botHome.soul.replace({ botSessionId, text, expectedHash?, byOwner? }) ->
-  { soulHash }` — `expectedHash` is a `CONFLICT` when stale. Without `byOwner`
+- `botHome.soul.replace({ botSessionId, text, expectedHash, byOwner? }) ->
+  { soulHash }` — `expectedHash` is required and a stale one is `CONFLICT`; the
+  panel reads the file before it opens its editor, so a write that did not read
+  is refused rather than allowed to discard a change made in between. Without `byOwner`
   the `## Never` block must equal the stored one byte for byte, otherwise
   `INVALID_ARGUMENT`. Only the IPC surface passes `byOwner`: a tool call never
   can, so a bot cannot widen its owner's floor.
@@ -1311,13 +1313,17 @@ file through a temp file plus rename.
   over 500 characters is `INVALID_ARGUMENT`.
 - `botHome.memory.forget({ botSessionId, line }) -> { removed, memoryHash }` —
   exact match on the words after the date prefix; `NOT_FOUND` when none.
-- `botHome.memory.replace({ botSessionId, text, expectedHash? }) ->
-  { memoryHash }` — whole-file edit; the same line and byte ceilings apply.
+- `botHome.memory.replace({ botSessionId, text, expectedHash }) ->
+  { memoryHash }` — whole-file edit; `expectedHash` is required for the same
+  reason, and the same line and byte ceilings apply.
 - `botHome.topic.read({ botSessionId, name }) -> { name, text, hash }` —
   `NOT_FOUND` when absent.
 - `botHome.topic.write({ botSessionId, name, text, expectedHash? }) -> { hash }`
   — `name` must be `[a-z0-9-]{1,40}`, so no separator, `..` or drive letter can
-  be expressed; at most 100 topic files, 64 KiB each.
+  be expressed; at most 100 topic files, 64 KiB each. `expectedHash` is required
+  when the file exists and must be absent-or-correct when it does not: a new
+  topic has nothing to overwrite, so requiring a hash there would make the first
+  write of every topic impossible.
 - `botHome.history.list({ botSessionId }) -> { snapshots }` —
   `[{ id, file, at, bytes }]`, oldest first, at most 30 per file.
 - `botHome.history.restore({ botSessionId, snapshotId }) -> { file, text, hash }`
@@ -1328,6 +1334,15 @@ Credential-shaped text is refused with `MEMORY_CREDENTIAL_DETECTED` on every
 method that writes, using the same detector `MemoryRemember` uses. MEMORY.md
 holds at most 200 lines and 64 KiB; SOUL.md holds at most 64 KiB. A write logs
 its method name and a byte count, never the text.
+
+The model reaches the same folder through two tools, `BotSoul` and `BotMemory`,
+which call these same functions with `byOwner` fixed to `false`. The renderer
+reaches them through one IPC channel, `bot/home/call`, which forwards the host
+method the caller names under a `botHome.` prefix; every write answers with a
+`bot/home/event/changed` event so a mounted memory panel re-reads. The
+`botHome.` prefix is absent from `HOST_PROXY_ALLOWED`, the plugin host-API
+allowlist, the MCP control catalog and the RACP remote method table, because
+`byOwner` may only come from a renderer."
 
 ### Search, artifacts, keyboard
 - `search.query` — legacy indexed-message hits; existing response and limit remain compatible

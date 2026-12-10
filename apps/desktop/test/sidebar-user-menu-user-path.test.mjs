@@ -93,14 +93,17 @@ window.employeeSidebarProbe = async ({ theme, locale }) => {
   document.documentElement.dataset.theme = theme;
   await i18n.changeLanguage(locale);
   await settle();
-  check(!document.querySelector('[data-sidebar-bot-group], [data-sidebar-bot-row], [data-bot-status]'), "employee sidebar entry is removed even with legacy employees");
+  // The workbench sidebar entry is gone; what remains is the Bots group, whose
+  // rows are the bots themselves (ADR bot-home-items-waits §5). So a legacy
+  // employee appears once, as a bot row, and never as an ordinary conversation.
+  check(!document.querySelector('[data-sidebar-bot-group], [data-bot-status]'), "the old employee sidebar entry is removed");
   for (const employee of legacyEmployees) {
     check(!document.querySelector('[data-sidebar-session-row="' + employee.id + '"]'), "legacy employee does not become an ordinary conversation");
-    check(!document.querySelector(".sidebar").textContent.includes(employee.title), "legacy employee name is absent");
+    check(document.querySelector('[data-bot-home-row="' + employee.sessionId + '"]'), "legacy employee appears as a bot row");
   }
   check(document.querySelector('[data-sidebar-session-row="ordinary-chat"]'), "ordinary conversation remains reachable");
   check(document.querySelector('[data-sidebar-section="projects"]'), "project navigation remains reachable");
-  check(employeeReads.length === 0, "sidebar does not read employee rosters or tasks");
+  check(employeeReads.every((channel) => channel === IPC.invoke.botList), "the sidebar reads only the bot roster, never tasks");
   check(useAppStore.getState().sessions.length === 3, "removing the entry preserves stored session summaries");
 };
 window.userMenuProbe = async ({ theme, locale }) => {
