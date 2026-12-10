@@ -604,6 +604,33 @@ fn history_is_pruned_per_file() {
     assert_eq!(snapshots.len(), super::HISTORY_KEEP_PER_FILE);
 }
 
+/// A snapshot id built in the same millisecond twice must still be listed, and
+/// must still restore the file it snapshots.
+///
+/// `next_snapshot_id` disambiguates two writes inside one millisecond with a
+/// counter, and the counter sits between the stamp and the file name
+/// (`<stamp>-<n>-MEMORY.md`). Reading a snapshot id therefore has to drop that
+/// counter before it looks for the file name: when it did not, the second write
+/// of a millisecond vanished from history, and the panel's undo list silently
+/// skipped it.
+#[test]
+fn two_writes_inside_one_millisecond_are_two_snapshots() {
+    let fixture = Fixture::new();
+    fixture.ok("botHome.ensure", json!({}));
+    fixture.ok("botHome.memory.add", json!({ "line": "first fact" }));
+    fixture.ok("botHome.memory.add", json!({ "line": "second fact" }));
+
+    let history = fixture.ok("botHome.history.list", json!({}));
+    let snapshots = history["snapshots"].as_array().unwrap();
+    assert_eq!(snapshots.len(), 2, "two writes, two snapshots: {history}");
+    // Every snapshot restores its own file, whichever form its id took.
+    for entry in snapshots {
+        let id = entry["id"].as_str().unwrap();
+        let restored = fixture.ok("botHome.history.restore", json!({ "snapshotId": id }));
+        assert_eq!(restored["file"], json!("MEMORY.md"), "restoring {id}");
+    }
+}
+
 /// §6: an existing employee's home is created lazily from its `duty`.
 #[test]
 fn an_existing_employee_gets_a_home_from_its_duty() {

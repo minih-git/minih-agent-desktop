@@ -284,23 +284,34 @@ fn prune_history(home: &HomePaths, file: &HomeFile) -> Result<()> {
     Ok(())
 }
 
-/// The part of a snapshot id that names the file it restores.
+/// The file a snapshot id restores, as the id spells it.
 ///
-/// An id is `<stamp>-<suffix>` and the stamp contains no `-` after the ISO date is
-/// flattened, so the first position at which a known suffix starts is the split.
-fn snapshot_suffix_of(file_name: &str) -> Option<&str> {
-    if let Some(position) = file_name.find("SOUL.md") {
-        if position > 0 && file_name.ends_with("SOUL.md") {
-            return Some(&file_name[position..]);
+/// An id is `<stamp>_<file>`: the stamp ends with `_` (the ISO `Z` is flattened
+/// to it) and `<file>` is `SOUL.md`, `MEMORY.md` or `memory-<topic>.md`.
+/// `next_snapshot_id` appends `-<n>` when two writes land inside one
+/// millisecond, so a trailing `-<digits>` is that collision counter and is not
+/// part of the name — an id carrying it still names the file it snapshots.
+fn snapshot_file_of(file_name: &str) -> Option<&str> {
+    let after_stamp = &file_name[file_name.rfind('_')? + 1..];
+    // `next_snapshot_id` puts its collision counter before the file name, so the
+    // id reads `<stamp>-<n>-<file>` when a second write lands in the same
+    // millisecond. Both forms are `<file>` once the counter is dropped.
+    let tail = after_stamp.strip_prefix('-').unwrap_or(after_stamp);
+    let suffix = match tail.split_once('-') {
+        Some((counter, rest))
+            if !counter.is_empty() && counter.chars().all(|c| c.is_ascii_digit()) =>
+        {
+            rest
         }
-    }
-    if let Some(position) = file_name.find("MEMORY.md") {
-        if position > 0 && file_name.ends_with("MEMORY.md") {
-            return Some(&file_name[position..]);
-        }
-    }
-    let position = file_name.find("-memory-")?;
-    Some(&file_name[position + 1..])
+        _ => tail,
+    };
+    let known = suffix == "SOUL.md"
+        || suffix == "MEMORY.md"
+        || suffix
+            .strip_prefix("memory-")
+            .and_then(|rest| rest.strip_suffix(".md"))
+            .is_some_and(is_valid_topic_name);
+    known.then_some(suffix)
 }
 
 /// The snapshots of one file, oldest first.
@@ -316,7 +327,7 @@ fn snapshots_of(home: &HomePaths, file: &HomeFile) -> Result<Vec<SnapshotEntry>>
     for entry in entries {
         let entry = entry?;
         let id = entry.file_name().to_string_lossy().into_owned();
-        if snapshot_suffix_of(&id) != Some(wanted.as_str()) {
+        if snapshot_file_of(&id) != Some(wanted.as_str()) {
             continue;
         }
         let metadata = entry.metadata()?;
@@ -356,7 +367,7 @@ fn file_of_snapshot(file_name: &str) -> Result<HomeFile> {
             "INVALID_ARGUMENT: snapshotId must be a snapshot name"
         ));
     }
-    let suffix = snapshot_suffix_of(file_name)
+    let suffix = snapshot_file_of(file_name)
         .ok_or_else(|| anyhow!("INVALID_ARGUMENT: snapshotId is not a bot home snapshot"))?;
     match suffix {
         "SOUL.md" => Ok(HomeFile::Soul),
