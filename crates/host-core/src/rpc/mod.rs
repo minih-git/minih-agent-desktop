@@ -1982,6 +1982,13 @@ async fn handle_request(
             crate::session_collaboration::handle(&st.db, method, &params)
                 .map_err(session_collaboration_rpc_err)
         }
+        // A bot's home folder (`botHome.*`): SOUL.md, MEMORY.md, the topic notes
+        // and their snapshots, all under the data directory and owned by
+        // host-core. Its own arm because nothing here is a session row.
+        method if method.starts_with("botHome.") => {
+            let st = state.lock().await;
+            crate::bot_home::handle(&st, method, &params)
+        }
         // Tasks under an employee (ADR bot-sessions-and-steward §7): creating
         // and archiving one also prepares or removes its workspace.
         method if method.starts_with("task.") => task_rpc::handle(&state, method, params).await,
@@ -6144,6 +6151,9 @@ async fn handle_request(
         _ => Err(not_found(format!("method not found: {method}"))),
     }
 }
+
+#[cfg(test)]
+mod bot_home_rpc_tests;
 
 #[cfg(test)]
 mod bot_surface_extras;
