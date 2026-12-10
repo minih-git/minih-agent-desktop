@@ -19796,9 +19796,12 @@ plugin-form fixtures in an isolated temporary directory at runtime.
   the `standard`/`detailed`/`compact` transcript detail presentations
   (`apps/desktop/test/transcript-density.test.mjs` covers the resolver);
   `pnpm test:e2e:transcript-disclosure` verifies
-  manual-open retention and viewport anchoring; `apps/desktop/test/turn-process.test.mjs`
-  covers process defaults and `apps/desktop/test/thinking-visibility.test.mjs`
-  covers the `showThinking`/legacy resolver precedence.
+  manual-open retention and viewport anchoring;
+  `apps/desktop/test/turn-process.test.mjs` covers process defaults,
+  `apps/desktop/test/turn-process-live-narration.test.mjs` proves that a running
+  turn keeps its process disclosure open while narration streams, and
+  `apps/desktop/test/thinking-visibility.test.mjs` covers the
+  `showThinking`/legacy resolver precedence.
   `tool-run-head.test.mjs` and `transcript-style.test.mjs` guard the neutral
   inline failure treatment and retained diagnostic styling.
 - **Specs:** 04-ux/06-settings-ia, 04-ux/08-component-spec,

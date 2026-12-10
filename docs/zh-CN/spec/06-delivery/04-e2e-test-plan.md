@@ -9878,7 +9878,9 @@ Follow the [current router-account acceptance scenario](/spec/06-delivery/04-e2e
 - **自动化：** `pnpm test:e2e:transcript` 覆盖默认及运行中到完成时的过程披露行为；
   `pnpm test:e2e:transcript-disclosure` 验证手动展开状态保留和视口锚定；
   `apps/desktop/test/turn-process.test.mjs` 覆盖过程默认值，
-  `apps/desktop/test/thinking-visibility.test.mjs` 覆盖 `showThinking`／旧版解析优先级。
+  `apps/desktop/test/turn-process-live-narration.test.mjs` 证明运行中的回合在叙述流式输出时
+  保持过程披露展开，`apps/desktop/test/thinking-visibility.test.mjs` 覆盖
+  `showThinking`／旧版解析优先级。
 - **规格：** 04-ux/06-settings-ia、04-ux/08-component-spec、
   04-ux/09-interaction-patterns；ADR turn-process-and-thinking-display。
 ### E2E-CONTEXT-estimate-calibration-stays-safe

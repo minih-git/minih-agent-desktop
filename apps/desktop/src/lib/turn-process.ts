@@ -120,6 +120,33 @@ export function projectTurnProcess(entry: AssistantTurnEntry) {
 }
 
 /**
+ * The part a running turn's process disclosure follows as its live tail.
+ *
+ * `projectTurnProcess` moves a live trailing assistant text out of the process
+ * as the answer, so while the model streams narration no process part owns the
+ * turn's tail. The disclosure still has to read as running: the last process
+ * part inherits the ownership until later activity takes the tail back, or
+ * every narration paragraph folded the process and the next tool call reopened
+ * it. A finished turn has no live tail, so it keeps folding as before, and a
+ * live reasoning burst the tail already superseded inherits nothing: the header
+ * would otherwise keep a "Thinking" state the turn has moved past.
+ */
+export function processDisclosureActivePart(
+  process: readonly AssistantTurnPart[],
+  activePart: AssistantTurnPart | undefined,
+): AssistantTurnPart | undefined {
+  if (!activePart) return undefined;
+  if (process.includes(activePart)) return activePart;
+  const last = process.at(-1);
+  if (!last) return undefined;
+  const lastItem = last.kind === "activity" ? last.items.at(-1) : undefined;
+  if (lastItem?.kind === "thinking" && isThinkingActive(lastItem.message, true)) {
+    return undefined;
+  }
+  return last;
+}
+
+/**
  * Steps a process body renders under the thinking preference.
  *
  * `hideThinking` is `!showThinking`: completed reasoning rows and excerpts are

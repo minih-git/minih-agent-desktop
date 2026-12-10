@@ -6,6 +6,7 @@ const { buildTranscriptEntries, isStandaloneRunActivity } = await import(
   "../src/lib/assistant-turns.ts"
 );
 const {
+  processDisclosureActivePart,
   projectTurnProcess,
   segmentTurnProcess,
   visibleProcessSteps,
@@ -57,6 +58,36 @@ test("streamed text stays readable until later work establishes it as progress",
   );
   assert.equal(projected.responses.length, 0);
   assert.equal(projected.process[0].message, text);
+});
+
+test("a running process follows its last part while a live narration owns the tail", () => {
+  const entry = turn([
+    message("user", "user", "Inspect"),
+    tool("read", "Read", { toolResult: "result" }),
+    message("narration", "assistant", "Checking the header", {
+      status: "streaming",
+    }),
+  ]);
+  const { process } = projectTurnProcess(entry);
+  // The live narration is projected out as the answer, so the tail part is not
+  // in the process at all; the last process part stands in as its owner instead
+  // of collapsing the disclosure on every streamed paragraph.
+  const tail = entry.parts.at(-1);
+  assert.equal(tail.message.id, "narration");
+  assert.equal(process.includes(tail), false);
+  assert.equal(processDisclosureActivePart(process, tail), process.at(-1));
+  // A part that does own the tail keeps it: a later tool call takes over again.
+  const tooling = turn([
+    message("user2", "user", "Inspect"),
+    tool("read2", "Read", { toolResult: "result" }),
+    message("narration2", "assistant", "Checking", { status: "streaming" }),
+    tool("grep", "Grep", { toolResult: "result2" }),
+  ]);
+  const toolingProcess = projectTurnProcess(tooling).process;
+  const toolingTail = tooling.parts.at(-1);
+  assert.equal(processDisclosureActivePart(toolingProcess, toolingTail), toolingTail);
+  // A finished turn has no live tail, so nothing claims the disclosure.
+  assert.equal(processDisclosureActivePart(toolingProcess, undefined), undefined);
 });
 
 test("plain answers need no empty process disclosure", () => {

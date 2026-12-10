@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-09-17
-- Amended: 2026-10-17, 2026-10-23
+- Amended: 2026-10-17, 2026-10-23, 2026-12-10
 - Issues: #510, #461, #1806
 - Amends: D071, [ADR 0242](0242-delta-only-streaming-updates.md)
 
@@ -122,7 +122,11 @@ the chunk's own parts, so each segmented chunk reports its own span rather than
 the whole turn's. A folded completed chunk also previews the most recent progress
 text inside it, so a collapsed header still says what the model reported; a
 chunk without narration previews nothing, and an active or open chunk shows the
-live tail instead of the preview.
+live tail instead of the preview. While the turn runs, a chunk whose last part
+is outside the process - a live narration projected out as the answer - still
+counts as the running owner, so the process stays open across narration
+paragraphs instead of collapsing until the next tool call. A live reasoning
+burst the tail already superseded inherits nothing.
 
 The presentation is chosen by one setting, `transcriptDensity`. Narration is
 never folded away in any density: the model's progress text is the reading
@@ -243,3 +247,15 @@ scroll/resize/session change/unmount. This does not alter usage storage, billing
 or the latest-request context inspector. The owning component spec and focused
 tests define behavior; actual development results live in the selected-import
 source record, not in this design decision.
+
+## 2026-12-10 live-narration amendment
+
+A running turn keeps its process disclosure open while the model streams
+narration. The live trailing text is projected out of the process as the
+answer, so the disclosure follows the turn's last process part until later
+activity takes the tail back. A live reasoning burst the tail already
+superseded still inherits nothing. Validation for this amendment is
+`apps/desktop/test/turn-process-live-narration.test.mjs` at the rendered
+AssistantTurn level for `standard` and `compact`, plus the helper unit test in
+`apps/desktop/test/turn-process.test.mjs`; the existing Electron turn-process
+probe keeps its superseded-thinking and hidden-thinking contracts.

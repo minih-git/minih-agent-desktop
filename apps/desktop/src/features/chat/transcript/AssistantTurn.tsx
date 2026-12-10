@@ -21,6 +21,7 @@ import {
   collectDelegationTimings,
 } from "../../../lib/subagent-topology";
 import {
+  processDisclosureActivePart,
   segmentTurnProcess,
   turnElapsedMs,
   visibleStepCount,
@@ -388,8 +389,11 @@ export const AssistantTurn = memo(function AssistantTurn({
   // The live tail is the turn's actual last part. A process chunk opens and
   // reports live state only while it owns that part, so a superseded thinking
   // chunk cannot keep a false "Thinking" header once a Bash call or a separate
-  // streamed answer takes over the turn.
+  // streamed answer takes over the turn. A live narration is projected out of
+  // the process as the answer, so the disclosure follows the last process part
+  // instead of collapsing on every streamed paragraph.
   const activePart = isActive ? entry.parts.at(-1) : undefined;
+  const disclosurePart = processDisclosureActivePart(process, activePart);
   const partContext = { isActive, activePart, runtimeActivity, turnDelegationStatuses, turnDelegationTimings };
 
   return (
@@ -404,6 +408,10 @@ export const AssistantTurn = memo(function AssistantTurn({
       <div className="message-col">
         {imageSegments.map((imageSegment) => {
           const segmentActivePart = imageSegmentActivePart(imageSegment, activePart);
+          const segmentDisclosurePart = imageSegmentActivePart(
+            imageSegment,
+            disclosurePart,
+          );
           const context = { ...partContext, activePart: segmentActivePart };
           return <Fragment key={imageSegment.key}>
             {folded ? (
@@ -412,7 +420,7 @@ export const AssistantTurn = memo(function AssistantTurn({
                   return <StandaloneRunRow key={`run-${segment.key}`} segment={segment} />;
                 }
                 const ownsActiveTail =
-                  segmentActivePart !== undefined && segment.parts.includes(segmentActivePart);
+                  segmentDisclosurePart !== undefined && segment.parts.includes(segmentDisclosurePart);
                 return (
                   <TurnProcess
                     key={`process-${segment.key}`}
@@ -431,7 +439,7 @@ export const AssistantTurn = memo(function AssistantTurn({
                 turnId={imageSegment.key}
                 processParts={imageSegment.parts}
                 turnParts={entry.parts}
-                isActive={isActive && Boolean(segmentActivePart)}
+                isActive={isActive && Boolean(segmentDisclosurePart)}
                 delegationStatuses={turnDelegationStatuses}
               >
                 <AssistantTurnParts parts={imageSegment.parts} {...context} flat dense />
