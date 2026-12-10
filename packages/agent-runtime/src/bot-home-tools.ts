@@ -188,6 +188,41 @@ export function botHomeToolCeiling(shellAllowed: boolean): Set<string> {
 }
 
 /**
+ * The tool ceiling of a bot's Home Chat, intersected with a definition's own when
+ * the bot carries one.
+ *
+ * The home's set is authoritative and a role may only narrow it: a bot whose
+ * definition lists `Write` still cannot write, because its home chat is not the
+ * place code changes. Without a definition the home set is the whole ceiling.
+ */
+export function narrowBotHomeCeiling(
+  definitionCeiling: Set<string> | undefined,
+  shellAllowed: boolean,
+): Set<string> {
+  const home = botHomeToolCeiling(shellAllowed);
+  if (!definitionCeiling) return home;
+  return new Set([...home].filter((name) => definitionCeiling.has(name)));
+}
+
+/**
+ * Whether one warm runtime may serve a turn with this home.
+ *
+ * The identity alone, never the prompt: memory reaches a turn through the
+ * briefing, so a write to it must not retire the runtime. The shell switch is
+ * checked as well because it changes the catalog even when a caller passes a
+ * matching identity.
+ */
+export function botHomeMatches(
+  current: { identity: string; shellAllowed?: boolean } | undefined,
+  next: { identity: string; shellAllowed?: boolean } | undefined,
+): boolean {
+  if (!botHomeIdentitiesMatch(current?.identity ?? "none", next?.identity ?? "none")) {
+    return false;
+  }
+  return (current?.shellAllowed === true) === (next?.shellAllowed === true);
+}
+
+/**
  * Whether a Home Chat's `Bash` must go through an approval card whatever the
  * session's permission mode says.
  *
@@ -199,3 +234,21 @@ export function botHomeToolCeiling(shellAllowed: boolean): Set<string> {
 export function botShellRequiresApproval(toolName: string): boolean {
   return toolName === "Bash";
 }
+
+/**
+ * A bot's home folder as one turn's standing context (ADR bot-home-items-waits
+ * §2): the composed preamble, the identity the reuse check compares, and the
+ * owner's shell switch.
+ *
+ * It is its own option rather than part of `botPersona`, because a bot's home is
+ * not a definition: the preamble is composed from files the person edits, and a
+ * bot may also carry a definition whose prompt is appended after it. The identity
+ * is what retires a warm runtime — a changed SOUL or a rename changes it, while a
+ * MEMORY.md write does not, because memory reaches a turn through the briefing.
+ */
+export type BotHomeRuntimeContext = {
+  prompt: string;
+  identity: string;
+  /** Whether the owner switched shell access on for this Home Chat. */
+  shellAllowed?: boolean;
+};

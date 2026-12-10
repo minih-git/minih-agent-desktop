@@ -38,8 +38,10 @@ import { createJevClassifierTool } from "./jev-classifier-tool.js";
 import { scheduledToolParameters, scheduledToolDescriptions } from "./scheduled-tools.js";
 import {
   BOT_HOME_TOOL_NAMES,
-  botHomeIdentitiesMatch,
+  botHomeMatches,
+  type BotHomeRuntimeContext,
   botHomeToolCeiling,
+  narrowBotHomeCeiling,
   botHomeToolDescriptions,
   botHomeToolSchemas,
 } from "./bot-home-tools.js";
@@ -1249,19 +1251,8 @@ export type AgentRuntimeOptions = {
   botPersona?:
     | { definition: SubagentDefinition; taskSession?: boolean }
     | { missingName: string };
-  /**
-   * A bot's home folder as one turn's standing context (ADR
-   * bot-home-items-waits §2): the composed preamble and the identity the reuse
-   * check compares.
-   *
-   * It is its own option rather than part of `botPersona`, because a bot's home
-   * is not a definition: the preamble is composed from files the person edits,
-   * and a bot may also carry a definition whose prompt is appended after it. The
-   * identity is what retires a warm runtime — a changed SOUL or a rename changes
-   * it, while a MEMORY.md write does not, because memory reaches a turn through
-   * the briefing instead.
-   */
-  botHome?: { prompt: string; identity: string; shellAllowed?: boolean };
+  /** A bot's home folder; see {@link BotHomeRuntimeContext}. */
+  botHome?: BotHomeRuntimeContext;
   /**
    * Whether this session is a **task**'s own session, so it may report that it
    * is stuck (employee mode 0.5 slice 4a).
@@ -1345,12 +1336,8 @@ export type RuntimeMatchConfig = {
   botPersona?:
     | { definition: SubagentDefinition; taskSession?: boolean }
     | { missingName: string };
-  /**
-   * The bot home this turn runs with. Compared by its identity alone: the prompt
-   * is derived from the same files, and comparing it would make every MEMORY.md
-   * write retire the runtime — the thing the identity exists to avoid.
-   */
-  botHome?: { prompt: string; identity: string; shellAllowed?: boolean };
+  /** The bot home this turn runs with, compared by identity only. */
+  botHome?: BotHomeRuntimeContext;
   /** A task session keeps `TaskReport`; nothing else declares it. */
   taskReporter?: boolean;
 };
@@ -1390,23 +1377,6 @@ function personaFingerprint(
     // same warm runtime.
     taskSession: persona.taskSession === true,
   });
-}
-
-/**
- * The tool ceiling of a bot's Home Chat, intersected with a definition's own when
- * the bot carries one.
- *
- * The home's set is authoritative and a role may only narrow it: a bot whose
- * definition lists `Write` still cannot write, because its home chat is not the
- * place code changes. Without a definition the home set is the whole ceiling.
- */
-function narrowBotHomeCeiling(
-  definitionCeiling: Set<string> | undefined,
-  shellAllowed: boolean,
-): Set<string> {
-  const home = botHomeToolCeiling(shellAllowed);
-  if (!definitionCeiling) return home;
-  return new Set([...home].filter((name) => definitionCeiling.has(name)));
 }
 
 function messageRequestsTools(message: unknown): boolean {
@@ -2112,14 +2082,7 @@ export class DesktopAgentRuntime {
   private readonly taskReporter: boolean;
   /** That definition's prompt, composed into the system prompt. */
   private personaPrompt?: string;
-  /** The bot home preamble, composed into the system prompt after the persona. */
-  private botHomePrompt?: string;
-  /** Value identity of that home, so the reuse check can see it change. */
-  private readonly botHomeIdentity: string;
-  /** Whether this session has a home at all, i.e. is a bot. */
-  private readonly botHomeOwned: boolean;
-  /** Whether the owner switched shell access on for this Home Chat. */
-  private readonly botHomeShellAllowed: boolean;
+  private readonly botHome: BotHomeRuntimeContext | undefined;
   /** The delegate role this session acts in, as stored on the session row. */
   private agentRoleName?: string;
   /** That definition's prompt as a role section, recomposed at every turn start. */
@@ -2439,18 +2402,10 @@ export class DesktopAgentRuntime {
     this.trustedExtensionSpecs = opts.trustedExtensions ?? [];
     this.subagents = opts.subagents ?? [];
     this.personaIdentity = personaFingerprint(opts.botPersona);
-    // A bot's home folder (§2.2). Its prompt joins the system prompt after the
-    // persona's own, so a person's SOUL.md refines a role rather than replacing
-    // it; the identity is the compare item, and an absent home is "none".
-    this.botHomePrompt = opts.botHome?.prompt.trim() || undefined;
-    this.botHomeIdentity = opts.botHome?.identity ?? "none";
-    // The tools follow the home, not the prompt: a launch that could not read
-    // the folder still must not offer `BotMemory` a target it does not have.
-    this.botHomeOwned = opts.botHome !== undefined;
-    // Shell access is the owner's switch, and it is part of the ceiling rather
-    // than of the prompt alone: a note saying "Bash is available" over a catalog
-    // that has no Bash would be a prompt that lies.
-    this.botHomeShellAllowed = opts.botHome?.shellAllowed === true;
+    // A bot's home follows the folder, not the prompt alone: the tools exist only
+    // when there is a home to write, and the shell switch is part of the catalog
+    // rather than a note in the prompt.
+    this.botHome = opts.botHome;
     this.taskReporter = opts.taskReporter === true;
     if (opts.botPersona && "missingName" in opts.botPersona) {
       // A named definition that does not resolve must not fall back to the full
@@ -2473,15 +2428,11 @@ export class DesktopAgentRuntime {
       // it belongs in the system prompt rather than in a user turn.
       this.personaPrompt = opts.botPersona.definition.prompt.trim();
     }
-    // A bot's home is a ceiling of its own (ADR bot-home-items-waits §3), and it
-    // is the narrower of the two when the bot also carries a definition: the
-    // home chat's set is what a bot may do, and a role may only take away from
-    // it. That is what keeps Write, Edit and Bash out of a Home Chat even when
-    // an installed definition lists them.
-    if (this.botHomeOwned) {
+    // A role may only narrow a home chat's own ceiling, never widen it.
+    if (this.botHome) {
       this.personaToolCeiling = narrowBotHomeCeiling(
         this.personaToolCeiling,
-        this.botHomeShellAllowed,
+        this.botHome.shellAllowed === true,
       );
     }
     // The role section is captured here so the first composed prompt already
@@ -3057,7 +3008,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       subagentProviders: this.subagentProviders,
       subagentModelKeys: this.subagentModelKeys,
       persona: this.personaIdentity,
-      botHome: this.botHomeIdentity,
+      botHome: this.botHome?.identity ?? "none",
       trustedExtensions: trustedExtensionIds(this.trustedExtensionSpecs),
       projectPath: this.projectPath,
       workspaceRoot: this.workspaceRoot,
@@ -3212,9 +3163,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         // model's instructions and before the workspace's own rules.
         ...(this.agentRolePrompt ? [this.agentRolePrompt] : []),
         ...(this.personaPrompt ? [this.personaPrompt] : []),
-        // A bot's home after its role prompt: the definition says what the job
-        // is, SOUL.md and MEMORY.md say who does it and what it has learned.
-        ...(this.botHomePrompt ? [this.botHomePrompt] : []),
+        // SOUL.md and MEMORY.md come after the role: who does the job.
+        ...(this.botHome?.prompt.trim() ? [this.botHome.prompt.trim()] : []),
         ...(optionalToolsPrompt ? [optionalToolsPrompt] : []),
         ...(projectPrompt ? [projectPrompt] : []),
         ...(memoryPrompt ? [memoryPrompt] : []),
@@ -3540,15 +3490,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       // or not this session is an employee; the persona therefore needs its own
       // item, or becoming a steward would keep the previous turn's toolset.
       ["botPersona", this.personaIdentity === personaFingerprint(config.botPersona)],
-      // The identity alone, never the prompt: memory reaches a turn through the
-      // briefing, so a write to it must not retire the warm runtime.
-      [
-        "botHome",
-        botHomeIdentitiesMatch(this.botHomeIdentity, config.botHome?.identity ?? "none"),
-      ],
-      // The shell switch is its own item as well as part of the identity: it
-      // changes the catalog even when a caller passes a matching identity.
-      ["botHomeShell", this.botHomeShellAllowed === (config.botHome?.shellAllowed === true)],
+      ["botHome", botHomeMatches(this.botHome, config.botHome)],
       ["taskReporter", this.taskReporter === (config.taskReporter === true)],
       ["agentRoleName", (this.agentRoleName ?? "") === (config.agentRoleName?.trim() ?? "")],
       ["subagents", safeJson(this.subagents) === safeJson(config.subagents ?? [])],
@@ -4741,9 +4683,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         name: toolName,
         label: toolName,
         description: describe(toolName),
-        // A bot's home tools declare a schema rather than a bare property map:
-        // `expectedHash` is required for a write and absent for a read, and that
-        // condition cannot be said in the map alone.
+        // A bot's home tools declare a whole schema: `expectedHash` is required
+        // for a write and absent for a read, which a property map cannot say.
         parameters: (botHomeToolSchemas[toolName] ??
           Type.Object(
             scheduledToolParameters[toolName] ??
@@ -4847,12 +4788,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       // Plan or Goal turn must not hand work to another Agent.
       tools.push(...Object.keys(sessionToolParameters));
     }
-    // A bot's home tools exist only on a bot session (ADR bot-home-items-waits
-    // §3): they are the two ways a bot writes what it is and what it remembers,
-    // and no other kind of session has a home to write. Declared in every mode
-    // the session may run in, because a Home Chat is an ordinary conversation
-    // that happens to have these two tools.
-    if (this.botHomeOwned) {
+    // Only a bot has a home to write, so only a bot declares these two tools.
+    if (this.botHome) {
       tools.push(...BOT_HOME_TOOL_NAMES);
     }
     // Recall reads earlier conversations and learned memory, and the remember

@@ -23,7 +23,7 @@ const MEMORY_LIMIT = 60;
  * panel from showing a copy the bot has already written over.
  */
 export function BotHomePanel({ botSessionId }: { botSessionId: string }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const home = useBotHome(botSessionId);
   const [tab, setTab] = useState<"home" | "memory">("home");
   const [busyLine, setBusyLine] = useState<string | null>(null);
@@ -162,7 +162,7 @@ export function BotHomePanel({ botSessionId }: { botSessionId: string }) {
               history.map((entry) => (
                 <div key={entry.id} className="bot-home-history">
                   <span>
-                    {shortDateTime(entry.at)} · {fileLabel(entry.file, t)}
+                    {shortDateTime(entry.at, i18n.language)} · {fileLabel(entry.file, t)}
                   </span>
                   <button
                     type="button"
@@ -184,18 +184,32 @@ export function BotHomePanel({ botSessionId }: { botSessionId: string }) {
   );
 }
 
-/** `YYYY-MM-DD` as the two-number day the panel's narrow date column holds. */
+/**
+ * `YYYY-MM-DD` as the month-day the panel's narrow date column holds.
+ *
+ * Not `learnedMemoryBudgetDay`: that formats a `Date` as a whole local day for
+ * the learning budget, and this narrows a string the host already stamped as
+ * already-written — different input, different meaning.
+ */
 function shortDate(date: string): string {
   const match = /^\d{4}-(\d{2})-(\d{2})$/.exec(date);
   return match ? `${match[1]}-${match[2]}` : date;
 }
 
-/** A snapshot's time as the panel shows it: month-day and hour, local time. */
-function shortDateTime(at: string): string {
+/**
+ * A snapshot's time as the panel shows it: month-day and hour, in the app's own
+ * locale rather than the host's default (i18n policy §2.6).
+ */
+function shortDateTime(at: string, locale: string): string {
   const parsed = new Date(at);
   if (Number.isNaN(parsed.getTime())) return at;
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())} ${pad(parsed.getHours())}:${pad(parsed.getMinutes())}`;
+  return parsed.toLocaleString(locale, {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
 }
 
 /** The file a snapshot restores, named the way the panel's own rows name it. */

@@ -2,6 +2,10 @@ import { IPC } from "@minih-agent/shared";
 import i18n from "i18next";
 
 const localOnly = new Set<string>([
+  // A bot's home is this computer's folder: a remote session has no `bots/`
+  // tree here, and the host method names a bot session id this renderer does
+  // not own (ADR bot-home-items-waits §5).
+  IPC.invoke.botHomeCall,
   // `sessionConfigure` is deliberately absent: the local handler still serves
   // local sessions, and a remote session id is routed to the remote backend,
   // which maps it onto the Host's own `session/configure` (model, thinking,

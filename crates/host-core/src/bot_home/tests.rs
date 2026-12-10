@@ -639,3 +639,46 @@ fn the_never_block_ends_at_the_next_section() {
     let text = "Purpose.\n\n## Never\n- a\n\n## Later\n- b\n";
     assert_eq!(soul::never_block(text), "## Never\n- a");
 }
+/// The two optional fields a bot profile grew (ADR bot-home-items-waits §2.5).
+///
+/// They live in the profile rather than in the folder, and `normalize_bot_profile`
+/// is the one reader and writer of a stored profile, so a field it drops cannot
+/// be stored at all: `firstRunAt` would never persist (a bot would greet on every
+/// turn) and `allowShell` would never survive a save. It lives here, not in
+/// `sessions.rs`, because it is this slice's contract rather than that module's.
+#[test]
+fn bot_profile_keeps_first_run_and_shell_consent_and_accepts_their_absence() {
+    use sessions::normalize_bot_profile;
+
+    // An older profile: neither field is required.
+    let old = json!({
+        "name": "Repo steward",
+        "permissionMode": "ask",
+        "mustAsk": [],
+        "observe": false,
+    });
+    let normalized = normalize_bot_profile(&old).unwrap();
+    assert!(normalized.get("firstRunAt").is_none());
+    assert!(normalized.get("allowShell").is_none());
+
+    // A profile with both, which must survive the round trip.
+    let mut with = old.clone();
+    with["firstRunAt"] = json!("2026-12-10T09:00:00Z");
+    with["allowShell"] = json!(true);
+    let normalized = normalize_bot_profile(&with).unwrap();
+    assert_eq!(normalized["firstRunAt"], "2026-12-10T09:00:00Z");
+    assert_eq!(normalized["allowShell"], true);
+
+    // A value that is not a timestamp is dropped rather than repaired: a bot
+    // whose first run never visibly ended would greet forever.
+    let mut bad = old.clone();
+    bad["firstRunAt"] = json!("last tuesday");
+    let normalized = normalize_bot_profile(&bad).unwrap();
+    assert!(normalized.get("firstRunAt").is_none());
+
+    // `allowShell` explicitly off stays off, and absent reads as off.
+    let mut shell_off = old.clone();
+    shell_off["allowShell"] = json!(false);
+    let normalized = normalize_bot_profile(&shell_off).unwrap();
+    assert_eq!(normalized["allowShell"], false);
+}

@@ -25,8 +25,8 @@
       "reason": "Declarative Traditional Chinese release-note catalog kept as one independently loaded locale chunk; changelog data is exempt from the ordinary source-module size budget."
     },
     "packages/agent-runtime/src/runtime.ts": {
-      "maxLoc": 10733,
-      "reason": "Historical God module: one Runtime class that owns the turn loop, tool dispatch and provider binding. Shrink or stay stable; new behaviour belongs in its own module."
+      "maxLoc": 10774,
+      "reason": "Historical God module: one Runtime class that owns the turn loop, tool dispatch and provider binding. Shrink or stay stable; new behaviour belongs in its own module. Ceiling raised 10733 -> 10774 for the bot home slice with reviewer approval: the runtime needs a `botHome` option, one compare item, one prompt section and two tool declarations, and the slice moved all of its own logic (schemas, ceiling, identity comparison, context type) into `bot-home-tools.ts`. The remaining 41 lines are the call sites that cannot leave the class."
     },
     "apps/desktop/electron/main/plugin-runtime.ts": {
       "maxLoc": 7383,
