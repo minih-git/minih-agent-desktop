@@ -1,5 +1,6 @@
 import {
   IPC,
+  type BotHomeChangedEvent,
   type BotsChangedEvent,
   type SessionCollaborationMessage,
   type TaskArchiveResult,
@@ -93,6 +94,37 @@ export function registerBotIpc({
           });
         }
       });
+    }
+    return result;
+  });
+  /**
+   * One bot-home call, forwarded to the host method it names.
+   *
+   * The method whitelist lives in host-core's own dispatcher, which is the only
+   * place that knows what exists; this handler therefore checks the prefix and
+   * nothing else. Every write answers the renderer with a `botHomeChanged`
+   * event, so any mounted memory panel re-reads rather than keeping a copy that
+   * a bot wrote over in the meantime.
+   */
+  handle(IPC.invoke.botHomeCall, async (request: { botSessionId?: string; method?: string; params?: Record<string, unknown> }) => {
+    const method = String(request?.method ?? "").trim();
+    const botSessionId = String(request?.botSessionId ?? "").trim();
+    if (!method.startsWith("botHome.") || !botSessionId) {
+      throw Object.assign(new Error("a bot home call needs botSessionId and a botHome. method"), {
+        errorCode: "INVALID_ARGUMENT",
+      });
+    }
+    const result = await host().call(method, {
+      ...(request.params ?? {}),
+      botSessionId,
+    });
+    if (!method.endsWith(".read") && !method.endsWith(".list") && !method.endsWith(".ensure")) {
+      sendToRenderer(IPC.event.botHomeChanged, { botSessionId } satisfies BotHomeChangedEvent);
+      // A SOUL write changes the bot's name line, its profile page and its next
+      // prompt, so the roster is refreshed too; a memory write does not.
+      if (method.startsWith("botHome.soul") || method.startsWith("botHome.history")) {
+        sendToRenderer(IPC.event.botsChanged, { reason: "updated" } satisfies BotsChangedEvent);
+      }
     }
     return result;
   });

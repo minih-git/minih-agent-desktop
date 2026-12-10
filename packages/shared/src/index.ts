@@ -116,6 +116,7 @@ export * from "./learned-memory-budget.js";
 export * from "./model-key.js";
 export * from "./project-path.js";
 export * from "./bot-session.js";
+export * from "./bot-home.js";
 export * from "./bot-stage.js";
 export * from "./record.js";
 export * from "./bot-ipc.js";

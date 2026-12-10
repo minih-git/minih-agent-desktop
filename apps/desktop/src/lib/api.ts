@@ -20,6 +20,10 @@ import type {
   LearnedMemoryUpdateResult,
   ActivationScope,
   BotCreateRequest,
+  BotHomeChangedEvent,
+  BotHomeCreated,
+  BotHomeSnapshot,
+  BotHomeSnapshotEntry,
   BotList,
   BotSeedDefaultsResult,
   BotUpdateRequest,
@@ -1717,6 +1721,97 @@ export const api = {
   dismissBot: (sessionId: string) =>
     invoke<{ session: SessionSummary }>(IPC.invoke.botDismiss, { sessionId }),
   seedDefaultBots: () => invoke<BotSeedDefaultsResult>(IPC.invoke.botSeedDefaults),
+
+  // --- A bot's home folder (ADR bot-home-items-waits §2–§5) -----------------
+  /**
+   * One `botHome.*` host method.
+   *
+   * Every call names its method, so the host's dispatcher stays the single list
+   * of what exists. `botSessionId` is always separate from the method's own
+   * params: it is which bot, never an argument a caller could get wrong.
+   */
+  botHome: <T>(botSessionId: string, method: string, params: Record<string, unknown> = {}) =>
+    invoke<T>(IPC.invoke.botHomeCall, { botSessionId, method, params }),
+  /** Create the folder and its starting files; idempotent. */
+  ensureBotHome: (botSessionId: string) =>
+    invoke<BotHomeCreated>(IPC.invoke.botHomeCall, {
+      botSessionId,
+      method: "botHome.ensure",
+      params: {},
+    }),
+  readBotHome: (botSessionId: string) =>
+    invoke<BotHomeSnapshot>(IPC.invoke.botHomeCall, {
+      botSessionId,
+      method: "botHome.read",
+      params: {},
+    }),
+  /**
+   * Replace SOUL.md as its owner.
+   *
+   * `byOwner` is the one thing a tool call can never set: it is the flag that
+   * lets this write past the `## Never` guard, and it exists only because this
+   * path is a person editing their own bot in the app.
+   */
+  replaceBotSoul: (botSessionId: string, text: string, expectedHash: string) =>
+    invoke<{ soulHash: string }>(IPC.invoke.botHomeCall, {
+      botSessionId,
+      method: "botHome.soul.replace",
+      params: { text, expectedHash, byOwner: true },
+    }),
+  addBotMemory: (botSessionId: string, line: string) =>
+    invoke<{ line: string; memoryHash: string }>(IPC.invoke.botHomeCall, {
+      botSessionId,
+      method: "botHome.memory.add",
+      params: { line },
+    }),
+  forgetBotMemory: (botSessionId: string, line: string) =>
+    invoke<{ removed: number; memoryHash: string }>(IPC.invoke.botHomeCall, {
+      botSessionId,
+      method: "botHome.memory.forget",
+      params: { line },
+    }),
+  replaceBotMemory: (botSessionId: string, text: string, expectedHash: string) =>
+    invoke<{ memoryHash: string }>(IPC.invoke.botHomeCall, {
+      botSessionId,
+      method: "botHome.memory.replace",
+      params: { text, expectedHash },
+    }),
+  readBotTopic: (botSessionId: string, name: string) =>
+    invoke<{ name: string; text: string; hash: string }>(IPC.invoke.botHomeCall, {
+      botSessionId,
+      method: "botHome.topic.read",
+      params: { name },
+    }),
+  writeBotTopic: (
+    botSessionId: string,
+    name: string,
+    text: string,
+    expectedHash?: string,
+  ) =>
+    invoke<{ hash: string }>(IPC.invoke.botHomeCall, {
+      botSessionId,
+      method: "botHome.topic.write",
+      params: { name, text, ...(expectedHash ? { expectedHash } : {}) },
+    }),
+  listBotHomeHistory: (botSessionId: string) =>
+    invoke<{ snapshots: BotHomeSnapshotEntry[] }>(IPC.invoke.botHomeCall, {
+      botSessionId,
+      method: "botHome.history.list",
+      params: {},
+    }),
+  restoreBotHomeSnapshot: (botSessionId: string, snapshotId: string) =>
+    invoke<{ file: string; text: string; hash: string }>(IPC.invoke.botHomeCall, {
+      botSessionId,
+      method: "botHome.history.restore",
+      params: { snapshotId },
+    }),
+  /** Re-read a mounted memory panel after any write, whoever made it. */
+  onBotHomeChanged: (listener: (event: BotHomeChangedEvent) => void) => {
+    if (!window.minihAgent?.on) return () => undefined;
+    return window.minihAgent.on(IPC.event.botHomeChanged, (payload) =>
+      listener((payload ?? { botSessionId: "" }) as BotHomeChangedEvent),
+    );
+  },
   // --- Tasks under an employee (ADR bot-sessions-and-steward §7) -----------
   /**
    * Start one task. The host creates the task and its session in one

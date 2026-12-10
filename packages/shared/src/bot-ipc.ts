@@ -52,6 +52,12 @@ export type BotProfileInput = {
   observe: boolean;
   /** Subagent definition the bot runs as, e.g. `code-reviewer`. */
   definition?: string;
+  /**
+   * Whether the bot may run commands in its Home Chat (ADR
+   * bot-home-items-waits §3). Absent reads as off; the stored profile is what
+   * the launch reads, so this is how the profile page's switch is written.
+   */
+  allowShell?: boolean;
 };
 
 /**
