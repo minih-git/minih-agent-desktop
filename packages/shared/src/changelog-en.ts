@@ -2,6 +2,13 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const enEntries: ChangelogEntry[] = [
   {
+    version: "1.14.2",
+    date: "2026-12-10",
+    highlights: [
+      "While an agent works, the tools-and-thinking section no longer folds every time the agent narrates what it is doing and reopens on the next tool call: it stays open for the whole run and folds once the run finishes.",
+    ],
+  },
+  {
     version: "1.14.1",
     date: "2026-12-09",
     highlights: [
