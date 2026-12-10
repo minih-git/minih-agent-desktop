@@ -1118,6 +1118,7 @@ export const zhTW = {
       createPurposePlaceholder: "一句話就夠",
       createRuns: "執行於{{machine}}，模型{{model}}，權限{{permission}}",
       createChange: "變更",
+      createModelInherited: "預設模型",
       createNote: "它的身分和記憶存成 Markdown 檔案，你隨時可以打開修改。按下「建立」之前什麼都不會建立。",
       create: "建立",
       creating: "正在建立…",

@@ -1122,6 +1122,7 @@ export const ko = {
       createPurposePlaceholder: "한 줄이면 충분합니다",
       createRuns: "{{machine}}에서 실행, 모델 {{model}}, 권한 {{permission}}",
       createChange: "변경",
+      createModelInherited: "기본 모델",
       createNote: "이 봇의 정체성과 기억은 Markdown 파일로 저장되며 언제든 열어 고칠 수 있습니다. 만들기를 누르기 전에는 아무것도 만들어지지 않습니다.",
       create: "만들기",
       creating: "만드는 중…",

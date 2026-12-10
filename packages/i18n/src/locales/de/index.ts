@@ -1113,6 +1113,7 @@ export const de = {
       "createPurposePlaceholder": "Eine Zeile genügt",
       "createRuns": "Läuft auf {{machine}}, Modell {{model}}, Berechtigung {{permission}}",
       "createChange": "Ändern",
+      "createModelInherited": "Standardmodell",
       "createNote": "Seine Identität und sein Gedächtnis sind Markdown-Dateien, die Sie jederzeit öffnen und ändern können. Bis Sie auf Anlegen klicken, wird nichts erstellt.",
       "create": "Anlegen",
       "creating": "Wird angelegt…",

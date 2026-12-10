@@ -1141,6 +1141,7 @@ export const zhCN = {
       createPurposePlaceholder: "一句话就够",
       createRuns: "运行在{{machine}}，模型{{model}}，权限{{permission}}",
       createChange: "更改",
+      createModelInherited: "默认模型",
       createNote: "它的身份和记忆存成 Markdown 文件，你随时可以打开改。点「创建」之前什么都不会建。",
       create: "创建",
       creating: "正在创建…",

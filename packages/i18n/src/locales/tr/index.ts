@@ -1122,6 +1122,7 @@ export const tr = {
       createPurposePlaceholder: "Bir satır yeter",
       createRuns: "{{machine}} üzerinde çalışır, model {{model}}, izin {{permission}}",
       createChange: "Değiştir",
+      createModelInherited: "Varsayılan model",
       createNote: "Kimliği ve hafızası Markdown dosyalarıdır; istediğiniz zaman açıp düzenleyebilirsiniz. Oluştur'a basmadan hiçbir şey oluşturulmaz.",
       create: "Oluştur",
       creating: "Oluşturuluyor…",

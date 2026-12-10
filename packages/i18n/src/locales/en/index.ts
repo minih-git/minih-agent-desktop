@@ -1155,6 +1155,7 @@ export const en = {
       createPurposePlaceholder: "One line is enough",
       createRuns: "Runs on {{machine}}, model {{model}}, permission {{permission}}",
       createChange: "Change",
+      createModelInherited: "Default model",
       createNote: "Its identity and memory are Markdown files you can open and edit any time. Nothing is created until you press Create.",
       create: "Create",
       creating: "Creating…",

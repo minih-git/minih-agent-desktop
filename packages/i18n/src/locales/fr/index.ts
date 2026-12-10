@@ -1113,6 +1113,7 @@ export const fr = {
       "createPurposePlaceholder": "Une ligne suffit",
       "createRuns": "Tourne sur {{machine}}, modèle {{model}}, permission {{permission}}",
       "createChange": "Modifier",
+      "createModelInherited": "Modèle par défaut",
       "createNote": "Son identité et sa mémoire sont des fichiers Markdown que vous pouvez ouvrir et modifier à tout moment. Rien n'est créé avant que vous cliquiez sur Créer.",
       "create": "Créer",
       "creating": "Création…",

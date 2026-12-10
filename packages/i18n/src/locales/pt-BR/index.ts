@@ -1112,6 +1112,7 @@ export const ptBR = {
       createPurposePlaceholder: "Uma linha basta",
       createRuns: "Roda em {{machine}}, modelo {{model}}, permissão {{permission}}",
       createChange: "Alterar",
+      createModelInherited: "Modelo padrão",
       createNote: "A identidade e a memória dele são arquivos Markdown que você pode abrir e editar quando quiser. Nada é criado antes de você clicar em Criar.",
       create: "Criar",
       creating: "Criando…",

@@ -270,6 +270,16 @@
   margin-left: auto;
 }
 
+/* The two controls "Change" reveals: the model and the permission a new chat
+   starts with. Shown in place, because closing the dialog to pick a model would
+   lose the name the person just typed. */
+.bot-home-dialog-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 4px;
+}
+
 .bot-home-dialog-note {
   margin-top: 12px;
   color: var(--ds-text-faint);
