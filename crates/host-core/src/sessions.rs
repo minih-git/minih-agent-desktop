@@ -16,8 +16,8 @@ mod history_mutations;
 pub use history_mutations::{
     activate_message_revision_canonical, delete_message, retract_pending_prompt,
 };
-mod model_system;
 mod bot_profile;
+mod model_system;
 mod usage;
 pub use usage::record_usage;
 mod keep_warm;
@@ -117,8 +117,8 @@ fn default_session_origin() -> String {
     crate::session_origin::ORIGIN_USER.to_string()
 }
 
-pub use bot_profile::{normalize_bot_profile, ALWAYS_MUST_ASK, BOT_MUST_ASK};
 pub(crate) use bot_profile::read_bot_profile;
+pub use bot_profile::{normalize_bot_profile, ALWAYS_MUST_ASK, BOT_MUST_ASK};
 
 fn validate_session_role(role: &str) -> Result<()> {
     if is_valid_session_role(role) {

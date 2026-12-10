@@ -4573,9 +4573,13 @@ async fn handle_request(
                     // so every call asks, whatever the profile's mode says. The
                     // rule lives in `bot_home_tools::effective_mode_for` beside
                     // the tool it governs, and can only narrow.
-                    let effective_pm =
-                        bot_home_tools::effective_mode_for(&st.db, &p.session_id, &p.tool_name, &effective_pm)
-                            .map_err(|e| internal(e.to_string()))?;
+                    let effective_pm = bot_home_tools::effective_mode_for(
+                        &st.db,
+                        &p.session_id,
+                        &p.tool_name,
+                        &effective_pm,
+                    )
+                    .map_err(|e| internal(e.to_string()))?;
                     // Resolve the tool root from the persisted session instead of
                     // the mutable global workspace. This keeps background turns
                     // isolated when the renderer switches between project tabs.

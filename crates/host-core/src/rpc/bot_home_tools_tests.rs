@@ -391,9 +391,12 @@ fn a_home_chat_bash_always_needs_a_card() {
     let bot_id = bot(&state, "Repo steward");
     let grants = std::collections::HashMap::new();
     for profile_mode in ["ask", "accept-edits", "auto"] {
-        let effective = bot_home_tools::effective_mode_for(&state.db, &bot_id, "Bash", profile_mode)
-            .unwrap();
-        assert_eq!(effective, "ask", "a bot Bash call resolves to ask under {profile_mode}");
+        let effective =
+            bot_home_tools::effective_mode_for(&state.db, &bot_id, "Bash", profile_mode).unwrap();
+        assert_eq!(
+            effective, "ask",
+            "a bot Bash call resolves to ask under {profile_mode}"
+        );
         let decision = state
             .permissions
             .evaluate_auto_with_permission_mode_and_risk_and_path(
