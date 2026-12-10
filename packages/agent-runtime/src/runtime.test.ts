@@ -204,6 +204,7 @@ function createRuntime(
     onDiagnostic: (diagnostic: unknown) => void;
     onEvent: (envelope: unknown) => void;
     botPersona: { definition: SubagentDefinition; taskSession?: boolean } | { missingName: string };
+    botHome: { prompt: string; identity: string; shellAllowed?: boolean };
     taskReporter: boolean;
     trustedExtensions: TrustedExtensionSpec[];
     keepWarmLedger: KeepWarmLedger;
@@ -238,6 +239,7 @@ function createRuntime(
     learnedMemoryIndex: overrides.learnedMemoryIndex,
     pluginSkills: overrides.pluginSkills,
     ...(overrides.botPersona ? { botPersona: overrides.botPersona } : {}),
+    ...(overrides.botHome ? { botHome: overrides.botHome } : {}),
     ...(overrides.taskReporter ? { taskReporter: true } : {}),
     trustedExtensions: overrides.trustedExtensions,
     onEvent: overrides.onEvent ?? vi.fn(),
@@ -317,6 +319,15 @@ function runtimeMatches(
     subagentModelKeys: [...(runtime as any).subagentModelKeys],
     ...((runtime as any).botPersona
       ? { botPersona: { definition: (runtime as any).botPersona } }
+      : {}),
+    ...((runtime as any).botHomePrompt
+      ? {
+          botHome: {
+            prompt: (runtime as any).botHomePrompt,
+            identity: (runtime as any).botHomeIdentity,
+            shellAllowed: (runtime as any).botHomeShellAllowed,
+          },
+        }
       : {}),
     ...overrides,
   });
@@ -2285,6 +2296,112 @@ describe("DesktopAgentRuntime configuration matching", () => {
     // call must not leave its handler in the registry a later Stop would run.
     expect(host.call).not.toHaveBeenCalledWith("tools.abort", expect.anything());
     expect((runtime as any).toolAborts.size).toBe(0);
+    await runtime.dispose();
+  });
+});
+
+describe("DesktopAgentRuntime bot home", () => {
+  const botHome = {
+    prompt: "You are Repo steward, a bot that runs in Minih-Agent-Desktop.\n\n## SOUL.md\n\nOwn the release train.",
+    identity: "rules:1\nsoul:abc\nname:Repo steward\ndefinition:\nmemory:m",
+  };
+
+  function catalogNames(runtime: DesktopAgentRuntime): string[] {
+    return [...(runtime as any).toolCatalog.keys()];
+  }
+
+  it("declares BotSoul and BotMemory for a bot, and nothing that writes files", async () => {
+    const runtime = createRuntime({ botHome });
+    const names = catalogNames(runtime);
+    expect(names).toContain("BotSoul");
+    expect(names).toContain("BotMemory");
+    // A home chat cannot change the workspace: that is a worker's job, and the
+    // tool catalog is where the difference is visible to the model at all.
+    expect(names).not.toContain("Write");
+    expect(names).not.toContain("Edit");
+    expect(names).not.toContain("Bash");
+    await runtime.dispose();
+  });
+
+  it("declares neither tool for an ordinary session", async () => {
+    const runtime = createRuntime({});
+    const names = catalogNames(runtime);
+    expect(names).not.toContain("BotSoul");
+    expect(names).not.toContain("BotMemory");
+    // The ordinary catalog still has the writing tools, which is what makes the
+    // two assertions above meaningful rather than an empty catalog.
+    expect(names).toContain("Write");
+    await runtime.dispose();
+  });
+
+  it("composes the home preamble into the system prompt after the persona", async () => {
+    const definition: SubagentDefinition = {
+      name: "dispatcher",
+      description: "Dispatches work.",
+      tools: ["Read"],
+      source: "builtin",
+      prompt: "You dispatch work.",
+    };
+    const runtime = createRuntime({ botHome, botPersona: { definition } });
+    const prompt = (runtime as any).composedSystemPrompt as string;
+    expect(prompt).toContain("You dispatch work.");
+    expect(prompt).toContain("Own the release train.");
+    expect(prompt.indexOf("You dispatch work.")).toBeLessThan(
+      prompt.indexOf("Own the release train."),
+    );
+    await runtime.dispose();
+  });
+
+  it("is part of the reuse comparison by identity only", async () => {
+    const runtime = createRuntime({ botHome });
+    expect(runtimeMatches(runtime, { botHome } as never)).toBe(true);
+    // Another soul: a new runtime, because the standing context changed.
+    expect(
+      runtimeMatches(runtime, {
+        botHome: { ...botHome, identity: botHome.identity.replace("soul:abc", "soul:xyz") },
+      } as never),
+    ).toBe(false);
+    // Only the memory hash moved: the same runtime, because memory arrives
+    // through the briefing instead.
+    expect(
+      runtimeMatches(runtime, {
+        botHome: { ...botHome, identity: botHome.identity.replace("memory:m", "memory:m2") },
+      } as never),
+    ).toBe(true);
+    await runtime.dispose();
+  });
+
+  it("adds Bash only when the owner switched shell access on", async () => {
+    const off = createRuntime({ botHome });
+    expect(catalogNames(off)).not.toContain("Bash");
+    await off.dispose();
+
+    const on = createRuntime({ botHome: { ...botHome, shellAllowed: true } });
+    expect(catalogNames(on)).toContain("Bash");
+    // The switch adds the shell and nothing else that writes.
+    expect(catalogNames(on)).not.toContain("Write");
+    expect(catalogNames(on)).not.toContain("Edit");
+    await on.dispose();
+  });
+
+  it("retires the runtime when the shell switch moves", async () => {
+    // Turning it on changes both the catalog and the prompt, so a warm runtime
+    // built without it must not serve the next turn.
+    const runtime = createRuntime({ botHome });
+    expect(
+      runtimeMatches(runtime, {
+        botHome: { ...botHome, shellAllowed: true },
+      } as never),
+    ).toBe(false);
+    await runtime.dispose();
+  });
+
+  it("keeps the home tools off a session that has no home", async () => {
+    // A launch that could not read the folder must not hand the model a tool
+    // whose target does not exist; an ordinary session is the same case.
+    const runtime = createRuntime();
+    expect(catalogNames(runtime)).not.toContain("BotSoul");
+    expect(catalogNames(runtime)).not.toContain("BotMemory");
     await runtime.dispose();
   });
 });
