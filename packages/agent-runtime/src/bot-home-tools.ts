@@ -252,3 +252,41 @@ export type BotHomeRuntimeContext = {
   /** Whether the owner switched shell access on for this Home Chat. */
   shellAllowed?: boolean;
 };
+
+/**
+ * Everything the runtime needs from a bot's home, resolved in one call.
+ *
+ * The runtime keeps one field — this slice — and asks it four questions: is
+ * there a home at all, which prompt section does it add, what does the reuse
+ * comparison call it, and what schema and description do its tools carry. Doing
+ * that resolution here rather than inline keeps the five call sites in
+ * `runtime.ts` down to one line each, which is the only reason this function
+ * exists: `runtime.ts` is at its architecture ceiling, and the slice's own logic
+ * belongs beside the slice's own declarations.
+ */
+export function botHomeRuntimeSlice(home: BotHomeRuntimeContext | undefined) {
+  return {
+    /** Whether this session has a home, i.e. is a bot. */
+    owned: home !== undefined,
+    /** The prompt section, or nothing when the preamble is blank. */
+    prompt: home?.prompt.trim() || undefined,
+    /** The value the reuse comparison sees. */
+    identity: home?.identity ?? "none",
+    /** Whether the owner switched shell access on. */
+    shellAllowed: home?.shellAllowed === true,
+    /** Whether one warm runtime may serve a turn with the given home. */
+    matches: (next: BotHomeRuntimeContext | undefined) => botHomeMatches(home, next),
+    /** The ceiling for this home, intersected with a role's when there is one. */
+    ceiling: (roleCeiling: Set<string> | undefined) =>
+      narrowBotHomeCeiling(roleCeiling, home?.shellAllowed === true),
+    /** The tool declaration for a bot home tool, or undefined for any other. */
+    schema: (toolName: string) => botHomeToolSchemas[toolName],
+    /** That tool's description, or undefined for any other tool. */
+    description: (toolName: string) => botHomeToolDescriptions[toolName],
+    /** The tools a Home Chat declares. */
+    tools: BOT_HOME_TOOL_NAMES,
+  };
+}
+
+/** The resolved slice type, so the runtime can hold one field. */
+export type BotHomeRuntimeSlice = ReturnType<typeof botHomeRuntimeSlice>;
