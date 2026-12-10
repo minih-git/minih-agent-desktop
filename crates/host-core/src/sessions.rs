@@ -196,6 +196,20 @@ pub fn normalize_bot_profile(raw: &Value) -> Result<Value> {
             profile.insert(field.into(), Value::String(value.to_string()));
         }
     }
+    // The first run ends when the owner's first message has been handled
+    // (ADR bot-home-items-waits §2.5). A value that is not a timestamp is dropped
+    // rather than repaired: a bot whose first run never visibly ended would
+    // greet forever, which is worse than greeting once more.
+    if let Some(value) = object.get("firstRunAt").and_then(Value::as_str) {
+        let trimmed = value.trim();
+        if !trimmed.is_empty() && chrono::DateTime::parse_from_rfc3339(trimmed).is_ok() {
+            profile.insert("firstRunAt".into(), Value::String(trimmed.to_string()));
+        }
+    }
+    // Shell access in a Home Chat, off unless the profile says otherwise.
+    if let Some(value) = object.get("allowShell").and_then(Value::as_bool) {
+        profile.insert("allowShell".into(), Value::Bool(value));
+    }
     profile.insert(
         "permissionMode".into(),
         Value::String(permission_mode.to_string()),
@@ -4936,6 +4950,44 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("minih-agent-desktop-test-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         Database::open(&dir.join("test.sqlite")).unwrap()
+    }
+
+    /// The two optional fields a bot profile grew (ADR bot-home-items-waits
+    /// §2.5): a profile written before either existed must load, and one that
+    /// carries them must keep them through a normalize round trip.
+    #[test]
+    fn bot_profile_keeps_first_run_and_shell_consent_and_accepts_their_absence() {
+        // An older profile: neither field is required.
+        let old = serde_json::json!({
+            "name": "Repo steward",
+            "permissionMode": "ask",
+            "mustAsk": [],
+            "observe": false,
+        });
+        let normalized = normalize_bot_profile(&old).unwrap();
+        assert!(normalized.get("firstRunAt").is_none());
+        assert!(normalized.get("allowShell").is_none());
+
+        // A profile with both, which must survive the round trip.
+        let mut with = old.clone();
+        with["firstRunAt"] = serde_json::json!("2026-12-10T09:00:00Z");
+        with["allowShell"] = serde_json::json!(true);
+        let normalized = normalize_bot_profile(&with).unwrap();
+        assert_eq!(normalized["firstRunAt"], "2026-12-10T09:00:00Z");
+        assert_eq!(normalized["allowShell"], true);
+
+        // A value that is not a timestamp is dropped rather than repaired: a bot
+        // whose first run never visibly ended would greet forever.
+        let mut bad = old.clone();
+        bad["firstRunAt"] = serde_json::json!("last tuesday");
+        let normalized = normalize_bot_profile(&bad).unwrap();
+        assert!(normalized.get("firstRunAt").is_none());
+
+        // `allowShell` absent stays absent, which reads as off.
+        let mut shell_off = old.clone();
+        shell_off["allowShell"] = serde_json::json!(false);
+        let normalized = normalize_bot_profile(&shell_off).unwrap();
+        assert_eq!(normalized["allowShell"], false);
     }
 
     fn user_msg(id: &str, content: &str, ts: &str) -> UiMessage {
