@@ -31,7 +31,13 @@ function scannedFiles() {
   const bots = readdirSync(botsDir)
     .filter((name) => name.endsWith(".tsx"))
     .map((name) => join(botsDir, name));
-  return [...bots, join(srcRoot, "components", "ConversationTopbar.tsx")];
+  return [
+    ...bots,
+    join(srcRoot, "components", "ConversationTopbar.tsx"),
+    // The Home panel is mounted by the work panel, so its classes are audited
+    // from where they are written rather than from the bot feature directory.
+    join(srcRoot, "components", "workpanel", "WorkPanel.tsx"),
+  ];
 }
 
 /**

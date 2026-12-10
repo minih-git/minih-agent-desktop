@@ -400,7 +400,7 @@ export function createSessionSlice({
           stateAtStart.sessionHistory[stateAtStart.activeSessionId],
         );
       }
-      set({ selectingSessionId: id, page: "chat", workbenchEmployeeId: null });
+      set({ selectingSessionId: id, page: "chat", botProfileSessionId: null });
       const outcomeAcknowledgement = get().acknowledgeSessionOutcome(id);
 
       const commitSelection = (
@@ -422,7 +422,7 @@ export function createSessionSlice({
           sessionHistory: { ...state.sessionHistory, [id]: historyWindow },
           page: "chat" as const,
           // A conversation replaces whatever the workbench was showing.
-          workbenchEmployeeId: null,
+          botProfileSessionId: null,
           isRunning: state.runningSessions[id] ?? false,
         });
         if (!record) {

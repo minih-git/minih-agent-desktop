@@ -1,0 +1,608 @@
+/*
+  A bot's home (ADR bot-home-items-waits §5): the sidebar group, the create
+  dialog, the Home Chat header, the profile page and the right-hand panel.
+
+  Every value here is an existing token. The rule the whole surface follows is
+  the prototype's: a bot reads like a person's own row and never like a second
+  kind of chat, so the sidebar row reuses the list pitch and only the avatar is
+  new, and the panels below reuse the work panel's own headers.
+*/
+
+/* ── Sidebar: the Bots group ───────────────────────────────────────────────
+   Above the project groups, never hidden, and one row per bot. The empty row is
+   the entry point, which is why it is painted like a row rather than like an
+   empty state. */
+
+.sidebar-session-group.bot-home-group {
+  flex: 0 0 auto;
+  padding-bottom: 2px;
+}
+
+.sidebar-bot-home-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 4px 0;
+}
+
+.sidebar-bot-home-toggle {
+  display: inline-flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sidebar-bot-home-toggle:hover {
+  color: var(--ds-text-secondary);
+}
+
+.sidebar-bot-home-toggle .icon {
+  flex: 0 0 auto;
+  transition: transform var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.sidebar-bot-home-toggle .icon.is-collapsed {
+  transform: rotate(-90deg);
+}
+
+.sidebar-bot-home-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 2px 0 0;
+}
+
+.sidebar-bot-home-row {
+  display: flex;
+  width: 100%;
+  min-height: 28px;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 6px 3px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ds-text-secondary);
+  font-size: var(--text-md);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--motion-duration-fast) var(--motion-ease-out),
+    color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.sidebar-bot-home-row:hover {
+  background: var(--ds-bg-hover);
+  color: var(--ds-text-primary);
+}
+
+.sidebar-bot-home-row.active {
+  background: var(--ds-bg-active);
+  color: var(--ds-text-primary);
+}
+
+.sidebar-bot-home-row-empty {
+  color: var(--ds-text-muted);
+}
+
+.sidebar-bot-home-avatar {
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  background: var(--ds-accent-soft);
+  color: var(--ds-text-primary);
+  font-size: var(--text-2xs);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-none);
+}
+
+.sidebar-bot-home-avatar-empty {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--ds-border-strong);
+  color: var(--ds-text-muted);
+}
+
+.sidebar-bot-home-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Home Chat header ─────────────────────────────────────────────────────
+   The avatar, the name, one truncated line of SOUL.md, and the two buttons the
+   prototype puts there. Nothing else: a bot's header is not a chat's header
+   with extra parts. */
+
+/* The Home Chat's title row: the bot's name and its purpose line, in place of
+   the project crumb an ordinary conversation shows. */
+.bot-home-topbar {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+/* The create dialog's backdrop only holds the card; the `.overlay` layer paints
+   the scrim, so this class exists to let a test find it. */
+.bot-home-dialog-overlay {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bot-home-avatar {
+  display: inline-flex;
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  background: var(--ds-accent-soft);
+  color: var(--ds-text-primary);
+  font-size: var(--text-2xs);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-none);
+}
+
+.bot-home-avatar.lg {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-md);
+  font-size: var(--text-lg);
+}
+
+.bot-home-purpose {
+  overflow: hidden;
+  max-width: 42ch;
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bot-home-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.bot-home-action {
+  height: 26px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.bot-home-action:hover {
+  background: var(--ds-bg-hover);
+  color: var(--ds-text-primary);
+}
+
+.bot-home-action[disabled] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* ── The empty main pane before a bot exists ─────────────────────────────── */
+
+.bot-home-empty-main {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  color: var(--ds-text-muted);
+  font-size: var(--text-md);
+  text-align: center;
+}
+
+/* ── Create dialog ────────────────────────────────────────────────────────
+   One card, the prototype's four rows, and a footer. Nothing is created until
+   Create: cancelling here leaves no row, no folder and no session. */
+
+.bot-home-dialog {
+  display: flex;
+  width: min(440px, calc(100vw - 48px));
+  max-height: calc(100vh - 96px);
+  flex-direction: column;
+  gap: 0;
+  overflow: auto;
+  padding: 20px;
+  border-radius: var(--radius-lg);
+  background: var(--ds-raised);
+  box-shadow: var(--ds-raised-shadow), 0 0 0 0.5px var(--ds-border-strong);
+}
+
+.bot-home-dialog-title {
+  margin: 0 0 4px;
+  color: var(--ds-text-primary);
+  font-size: var(--text-lg);
+  font-weight: var(--font-weight-semibold);
+}
+
+.bot-home-dialog-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 12px;
+}
+
+.bot-home-dialog-label {
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm);
+}
+
+.bot-home-dialog-runs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--ds-bg-hover);
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm);
+}
+
+.bot-home-dialog-runs b {
+  color: var(--ds-text-primary);
+  font-weight: var(--font-weight-medium);
+}
+
+.bot-home-dialog-runs .bot-home-dialog-change {
+  margin-left: auto;
+}
+
+.bot-home-dialog-note {
+  margin-top: 12px;
+  color: var(--ds-text-faint);
+  font-size: var(--text-sm);
+}
+
+.bot-home-dialog-error {
+  margin-top: 10px;
+  color: var(--ds-error);
+  font-size: var(--text-sm);
+}
+
+.bot-home-dialog-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+/* ── Profile page ─────────────────────────────────────────────────────────
+   The prototype's middle column: who it is, SOUL.md with the owner's section
+   marked, then the four settings rows. */
+
+.bot-home-profile {
+  display: flex;
+  width: 100%;
+  max-width: 640px;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0 auto;
+  padding: 8px 24px 28px;
+}
+
+.bot-home-profile-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.bot-home-profile-name {
+  color: var(--ds-text-primary);
+  font-size: var(--text-lg);
+  font-weight: var(--font-weight-semibold);
+}
+
+.bot-home-profile-runs {
+  margin-top: 2px;
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm);
+}
+
+.bot-home-soul {
+  padding: 16px 18px;
+  border-radius: var(--radius-md);
+  background: var(--ds-bg-primary);
+  color: var(--ds-text-secondary);
+  font-size: var(--text-sm);
+  line-height: var(--leading-relaxed);
+}
+
+.bot-home-soul-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 14px 0 4px;
+  color: var(--ds-text-primary);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-semibold);
+}
+
+.bot-home-soul-heading:first-child {
+  margin-top: 0;
+}
+
+.bot-home-soul-locked {
+  color: var(--ds-text-faint);
+  font-size: var(--text-2xs);
+  font-weight: var(--font-weight-normal);
+}
+
+.bot-home-soul-list {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.bot-home-soul-paragraph {
+  margin: 0 0 6px;
+}
+
+.bot-home-soul-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bot-home-soul-toolbar .bot-home-soul-actions {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.bot-home-soul-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bot-home-soul-editor textarea {
+  min-height: 260px;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: var(--leading-relaxed);
+  resize: vertical;
+}
+
+.bot-home-fields {
+  display: flex;
+  flex-direction: column;
+}
+
+.bot-home-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 4px;
+  color: var(--ds-text-secondary);
+  font-size: var(--text-sm);
+}
+
+.bot-home-field-value {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ds-text-primary);
+}
+
+.bot-home-field-hint {
+  color: var(--ds-text-faint);
+  font-size: var(--text-2xs);
+}
+
+.bot-home-danger {
+  display: flex;
+  justify-content: flex-start;
+  padding-top: 4px;
+}
+
+.bot-home-dismiss {
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ds-error);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.bot-home-dismiss:hover {
+  background: color-mix(in oklab, var(--ds-error) 10%, transparent);
+}
+
+.bot-home-dismiss-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklab, var(--ds-error) 8%, transparent);
+  color: var(--ds-text-secondary);
+  font-size: var(--text-sm);
+}
+
+/* ── The Home panel ──────────────────────────────────────────────────────── */
+
+.bot-home-panel {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+
+.bot-home-panel-tabs {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+  padding: 0 10px 4px;
+}
+
+.bot-home-panel-tab {
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.bot-home-panel-tab[aria-selected="true"] {
+  background: var(--ds-bg-active);
+  color: var(--ds-text-primary);
+}
+
+.bot-home-panel-body {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow: auto;
+  padding: 4px 12px 80px;
+}
+
+.bot-home-panel-empty {
+  padding: 10px 4px;
+  color: var(--ds-text-faint);
+  font-size: var(--text-sm);
+  line-height: var(--leading-relaxed);
+}
+
+.bot-home-panel-error {
+  margin: 0 4px 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklab, var(--ds-error) 8%, transparent);
+  color: var(--ds-error);
+  font-size: var(--text-sm);
+}
+
+.bot-home-panel-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 4px 4px;
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm);
+}
+
+.bot-home-panel-group .bot-home-panel-count {
+  color: var(--ds-text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.bot-home-memory-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  color: var(--ds-text-secondary);
+  font-size: var(--text-sm);
+  line-height: var(--leading-relaxed);
+}
+
+.bot-home-memory-line:hover {
+  background: var(--ds-bg-hover);
+}
+
+.bot-home-memory-date {
+  width: 44px;
+  flex: 0 0 auto;
+  padding-top: 1px;
+  color: var(--ds-text-faint);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.bot-home-memory-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Forgetting is hover-only, exactly like the prototype: a row that showed a
+   destructive control all the time would read as the row's purpose. */
+.bot-home-memory-forget {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 0 5px;
+  border: 0;
+  border-radius: var(--radius-2xs);
+  background: transparent;
+  color: var(--ds-text-faint);
+  font-size: var(--text-2xs);
+  opacity: 0;
+  cursor: pointer;
+}
+
+.bot-home-memory-line:hover .bot-home-memory-forget,
+.bot-home-memory-forget:focus-visible {
+  opacity: 1;
+}
+
+.bot-home-memory-forget:hover {
+  background: var(--ds-bg-hover);
+  color: var(--ds-error);
+}
+
+.bot-home-topic {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ds-text-secondary);
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.bot-home-topic:hover {
+  background: var(--ds-bg-hover);
+}
+
+.bot-home-topic-lines {
+  margin-left: auto;
+  color: var(--ds-text-faint);
+  font-size: var(--text-2xs);
+}
+
+.bot-home-history {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm);
+}
+
+.bot-home-history .bot-home-history-undo {
+  margin-left: auto;
+}

@@ -38,7 +38,7 @@ export function createInteractionSlice({
 }: InteractionSliceDependencies): Pick<
   AppState,
   | "setPage"
-  | "setWorkbenchEmployee"
+  | "setBotProfile"
   | "openSidebarPluginView"
   | "closeSidebarPluginView"
   | "setSettingsTab"
@@ -73,8 +73,8 @@ export function createInteractionSlice({
       set((state) => {
         // Leaving the chat route leaves the workbench: it is a view of a
         // session, and every other page owns the center pane.
-        if (page !== "chat" && state.workbenchEmployeeId) {
-          return { page, workbenchEmployeeId: null };
+        if (page !== "chat" && state.botProfileSessionId) {
+          return { page, botProfileSessionId: null };
         }
         if (!record) return { page };
         const entry = {
@@ -97,10 +97,10 @@ export function createInteractionSlice({
       });
     },
 
-    setWorkbenchEmployee: (sessionId) => {
+    setBotProfile: (sessionId) => {
       runtime.beginNavigationIntent();
       get().setPage("chat");
-      set({ workbenchEmployeeId: sessionId });
+      set({ botProfileSessionId: sessionId });
     },
 
     openSidebarPluginView: (ref) => {

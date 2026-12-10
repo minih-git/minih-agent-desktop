@@ -45,6 +45,7 @@ import {
 } from "../icons";
 import { ReviewTab } from "./ReviewTab";
 import { FilesTab } from "./FilesTab";
+import { BotHomePanel } from "../../features/bots/BotHomePanel";
 import { PluginViewTab } from "./PluginViewTab";
 import { SubagentTranscriptTab } from "./SubagentTranscriptTab";
 import { SessionSubagentRoster } from "./SessionSubagentRoster";
@@ -67,6 +68,7 @@ const TAB_ICONS = {
   plugin: IconPlug,
   subagent: IconBot,
   sideNotes: IconChat,
+  botHome: IconBot,
 } as const;
 
 type WorkPanelResizeState = {
@@ -1039,6 +1041,17 @@ function LocalWorkPanel({
               aria-labelledby={`work-panel-tab-${activeTab.id}`}
             >
               <FilesTab />
+            </div>
+          )}
+          {activeTab?.kind === "botHome" && (
+            <div
+              key={activeTab.id}
+              id={`work-panel-surface-${activeTab.id}`}
+              className="work-panel-tabpane"
+              role="tabpanel"
+              aria-labelledby={`work-panel-tab-${activeTab.id}`}
+            >
+              <BotHomePanel botSessionId={activeTab.resource ?? ""} />
             </div>
           )}
           {activeTab?.kind === "plugin" &&

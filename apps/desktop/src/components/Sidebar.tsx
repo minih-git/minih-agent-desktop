@@ -46,6 +46,8 @@ import {
   showMoreProjectSessions,
 } from "../lib/sidebar-project-sessions";
 import { isEmployeeSession } from "../lib/session-origin";
+import { BotCreateDialog } from "../features/bots/BotCreateDialog";
+import { BotHomeGroup } from "../features/bots/BotHomeGroup";
 import { formatRelativeMoment } from "../features/scheduled/scheduled-format.ts";
 import { SessionOriginTag } from "../features/sessions/SessionOriginTag.tsx";
 import {
@@ -282,6 +284,7 @@ export function Sidebar({
   const canNavBack = useAppStore((s) => s.canNavBack);
   const page = useAppStore((s) => s.page);
   const settings = useAppStore((s) => s.settings);
+  const [newBotOpen, setNewBotOpen] = useState(false);
   const prefetchSession = useAppStore((s) => s.prefetchSession);
   const selectSession = useAppStore((s) => s.selectSession);
   const newSession = useAppStore((s) => s.newSession);
@@ -2706,6 +2709,30 @@ export function Sidebar({
               no loaded plugin declares one. */}
           <PluginSidebarDestinations />
         </nav>
+        {/* A bot's rows sit above the project groups: a bot is someone the
+            person talks to, and its place is not inside a repository (ADR
+            bot-home-items-waits §5). The group is drawn on every page: it is
+            the only way into a bot from anywhere in the app. */}
+        <BotHomeGroup
+          activeSessionId={activeSessionId}
+          onOpenBot={(bot) => {
+            closeMenus(false);
+            void selectSession(bot.sessionId);
+          }}
+          onNewBot={() => {
+            closeMenus(false);
+            setNewBotOpen(true);
+          }}
+        />
+        {newBotOpen ? (
+          <BotCreateDialog
+            onCancel={() => setNewBotOpen(false)}
+            onCreated={(sessionId) => {
+              setNewBotOpen(false);
+              void selectSession(sessionId);
+            }}
+          />
+        ) : null}
         {activityOpen ? (
           <section
             className="sidebar-activity-panel min-h-0 flex-1"

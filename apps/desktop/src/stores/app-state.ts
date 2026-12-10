@@ -212,16 +212,16 @@ export type AppState = {
   unreadNotificationCount: number;
   page: "chat" | "scheduled" | "plugins" | "pluginView" | "settings";
   /**
-   * The employee whose workbench is on screen (ADR bot-sessions-and-steward §7),
-   * or null when the center pane shows an ordinary conversation.
+   * The bot whose profile page is on screen (ADR bot-home-items-waits §5), or
+   * null when the center pane shows a conversation.
    *
-   * A workbench is a view of one employee session, not a page of its own: it has
-   * no address outside the session, so opening any conversation clears it rather
-   * than being a second thing to track in the nav stack.
+   * A profile is a view of one bot session, not a page of its own: it has no
+   * address outside that session, so opening any conversation clears it instead
+   * of adding a second thing to track in the nav stack.
    */
-  workbenchEmployeeId: string | null;
-  /** Show one employee's workbench, or leave it with `null`. */
-  setWorkbenchEmployee: (sessionId: string | null) => void;
+  botProfileSessionId: string | null;
+  /** Show one bot's profile page, or go back to its chat with `null`. */
+  setBotProfile: (sessionId: string | null) => void;
   /**
    * `<pluginId>/<viewId>` of the contributed view the `pluginView` page shows.
    * Kept beside `page` so a nav entry can restore both, and null on every other

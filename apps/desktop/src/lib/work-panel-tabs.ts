@@ -4,7 +4,9 @@ export type WorkPanelTabKind =
   | "file"
   | "plugin"
   | "subagent"
-  | "sideNotes";
+  | "sideNotes"
+  /** A bot's own Home panel: only for a Home Chat (ADR bot-home-items-waits §5). */
+  | "botHome";
 
 export type WorkPanelTab = {
   id: string;
@@ -103,6 +105,18 @@ export function toolWorkPanelTab(
  */
 export function sideNotesWorkPanelTab(): WorkPanelTab {
   return { id: "side-notes", kind: "sideNotes" };
+}
+
+/**
+ * A bot's own Home panel (ADR bot-home-items-waits §5).
+ *
+ * One per bot session rather than a singleton: the memory it lists belongs to
+ * that bot, so two bots' panels are two different documents and must not share
+ * an id. It is opened by the chat surface when a Home Chat becomes active, not
+ * from the `+` menu: a bot's panel is part of what that chat is.
+ */
+export function botHomeWorkPanelTab(botSessionId: string): WorkPanelTab {
+  return { id: `bot-home:${botSessionId}`, kind: "botHome", resource: botSessionId };
 }
 
 /**
