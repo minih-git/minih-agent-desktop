@@ -2,6 +2,13 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const zhCNEntries: ChangelogEntry[] = [
   {
+    version: "1.14.2",
+    date: "2026-12-10",
+    highlights: [
+      "Agent 干活期间，工具与思考那一栏不再每讲一段叙述就收起、等下一次调用工具才展开：整轮运行期间它保持展开，运行结束才收起。",
+    ],
+  },
+  {
     version: "1.14.1",
     date: "2026-12-09",
     highlights: [
