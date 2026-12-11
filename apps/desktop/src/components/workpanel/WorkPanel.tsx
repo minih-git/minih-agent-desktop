@@ -113,7 +113,12 @@ function tabLabel(
   tab: WorkPanelTab,
   t: (key: string) => string,
   pluginViews: PluginViewMeta[],
+  botName?: string,
 ) {
+  // A bot's panel is that bot's, so its outer tab carries the bot's name rather
+  // than the word "Home": the inner tabs are still Home and Memory, and two bots'
+  // panels side by side must not both read "Home".
+  if (tab.kind === "botHome") return botName?.trim() || t("panel.tabs.botHome");
   if (tab.kind === "plugin") {
     if (tab.resource === "pi.browser/browser" && tab.label) return tab.label;
     const view = pluginViews.find((candidate) => candidate.ref === tab.resource);
@@ -233,6 +238,13 @@ function LocalWorkPanel({
   const replaceWorkPanelTab = useAppStore((s) => s.replaceWorkPanelTab);
   const setWidth = useAppStore((s) => s.setWorkPanelWidth);
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? null;
+  // The bot this panel belongs to, when it belongs to one: its tab shows the
+  // bot's name (slice 2's first fix from slice 1, ADR bot-home-items-waits §5).
+  const botName = useAppStore((s) =>
+    tabs.some((tab) => tab.kind === "botHome")
+      ? s.sessions.find((row) => row.id === s.activeSessionId)?.botProfile?.name
+      : undefined,
+  );
   const tools = workPanelTools(t, pluginViews);
   const tabSignature = JSON.stringify(
     tabs.map(({ id, kind, resource, location }) => [id, kind, resource, location]),
@@ -830,7 +842,7 @@ function LocalWorkPanel({
       ? pluginViews.find((view) => view.ref === activeTab.resource)
       : undefined;
   const activeLabel = activeTab
-    ? tabLabel(activeTab, t, pluginViews)
+    ? tabLabel(activeTab, t, pluginViews, botName)
     : t("panel.title");
   const exitAnimationReady = exiting && nativeSurfaceReadyForExit;
   const panelStyle = {
@@ -897,7 +909,7 @@ function LocalWorkPanel({
                   const label =
                     tab.kind === "subagent"
                       ? (subagentLabelById.get(tab.id) ?? t("panel.tabs.subagent"))
-                      : tabLabel(tab, t, pluginViews);
+                      : tabLabel(tab, t, pluginViews, botName);
                   const selected = tab.id === activeTabId;
                   const Icon =
                     tab.kind === "plugin"
@@ -1051,7 +1063,14 @@ function LocalWorkPanel({
               role="tabpanel"
               aria-labelledby={`work-panel-tab-${activeTab.id}`}
             >
-              <BotHomePanel botSessionId={activeTab.resource ?? ""} />
+              <BotHomePanel
+                botSessionId={activeTab.resource ?? ""}
+                // Opening a worker's conversation from an item is a session
+                // switch, which is what the sidebar row does too.
+                onOpenSession={(sessionId) => {
+                  void useAppStore.getState().selectSession(sessionId).catch(() => undefined);
+                }}
+              />
             </div>
           )}
           {activeTab?.kind === "plugin" &&

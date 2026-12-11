@@ -5,6 +5,7 @@ import { IconChevronDown, IconPlus } from "../../components/icons";
 import { TooltipButton } from "../../components/ui";
 import { botInitials } from "./bot-status";
 import { useBots } from "./use-bots";
+import { useBotNeedsYou } from "./use-bot-needs-you";
 
 /**
  * The sidebar's Bots group (ADR bot-home-items-waits §5).
@@ -37,6 +38,7 @@ export function BotHomeGroup({
 }) {
   const { t } = useTranslation();
   const loaded = useBots();
+  const needsYou = useBotNeedsYou();
   const bots = providedBots ?? loaded.bots;
   const [collapsed, setCollapsed] = useState(false);
 
@@ -91,6 +93,18 @@ export function BotHomeGroup({
                   {botInitials(bot.profile.name)}
                 </span>
                 <span className="sidebar-bot-home-name">{bot.profile.name}</span>
+                {/* 等你: one number per bot, and nothing at all at zero. The
+                    badge is the same read the panel's Home tab shows, so the two
+                    cannot disagree. */}
+                {needsYou.byBot[bot.sessionId] ? (
+                  <span
+                    className="sidebar-bot-home-badge"
+                    data-bot-needs-badge={bot.sessionId}
+                    aria-label={t("bots.items.badgeLabel", { count: needsYou.byBot[bot.sessionId] })}
+                  >
+                    {needsYou.byBot[bot.sessionId]}
+                  </span>
+                ) : null}
               </button>
             );
           })}

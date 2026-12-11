@@ -664,3 +664,419 @@
   line-height: var(--leading-row);
   white-space: nowrap;
 }
+
+/* ── The item ledger (ADR bot-home-items-waits §5) ───────────────────────── */
+
+.bot-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 8px;
+}
+
+.bot-items-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.bot-items-row-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bot-items-row {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ds-text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.bot-items-row:hover {
+  background: var(--ds-bg-hover);
+}
+
+.bot-items-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ds-text-faint);
+}
+
+.bot-items-dot-needs_you {
+  background: var(--ds-warning);
+}
+
+.bot-items-dot-working {
+  background: var(--ds-accent);
+}
+
+.bot-items-dot-waiting {
+  background: var(--ds-text-muted);
+}
+
+.bot-items-dot-done,
+.bot-items-dot-canceled {
+  background: var(--ds-text-faint);
+}
+
+.bot-items-dot-person-accept,
+.bot-items-dot-person-answer {
+  background: var(--ds-warning);
+}
+
+.bot-items-row-title {
+  overflow: hidden;
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bot-items-row-meta {
+  overflow: hidden;
+  max-width: 40%;
+  color: var(--ds-text-muted);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bot-items-row-time,
+.bot-items-row-number {
+  color: var(--ds-text-faint);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.bot-items-hint {
+  margin: 8px 4px 0;
+  color: var(--ds-text-faint);
+  font-size: var(--text-xs);
+}
+
+/* A question is a card, not a row: it has to be readable without a click. */
+.bot-items-question {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 2px 0 6px 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--radius-sm);
+  background: var(--ds-bg-raised);
+}
+
+.bot-items-question-answered {
+  opacity: 0.6;
+}
+
+.bot-items-question-context {
+  margin: 0;
+  color: var(--ds-text-faint);
+  font-size: var(--text-xs);
+}
+
+.bot-items-question-ask {
+  margin: 0;
+  color: var(--ds-text-primary);
+  font-size: var(--text-sm);
+  line-height: var(--leading-relaxed);
+}
+
+.bot-items-question-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bot-items-question-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--radius-sm);
+  background: var(--ds-bg-base);
+  color: var(--ds-text-primary);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.bot-items-question-option:hover {
+  border-color: var(--ds-accent);
+}
+
+.bot-items-question-suggested {
+  padding: 0 5px;
+  border-radius: var(--radius-xs);
+  background: color-mix(in oklab, var(--ds-accent) 16%, transparent);
+  color: var(--ds-accent);
+  font-size: var(--text-xs);
+}
+
+.bot-items-question-input {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--radius-sm);
+  background: var(--ds-bg-base);
+  color: var(--ds-text-primary);
+  font-size: var(--text-sm);
+}
+
+.bot-items-question-input:focus {
+  border-color: var(--ds-accent);
+  outline: none;
+}
+
+.bot-items-question-answer {
+  margin: 0;
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm);
+}
+
+/* ── One item's detail page ──────────────────────────────────────────────── */
+
+.bot-item-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 2px 2px 20px;
+}
+
+.bot-item-detail-back {
+  align-self: flex-start;
+  height: 24px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ds-text-muted);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.bot-item-detail-back:hover {
+  background: var(--ds-bg-hover);
+  color: var(--ds-text-primary);
+}
+
+.bot-item-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bot-item-detail-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--ds-text-primary);
+  font-size: var(--text-base);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bot-item-detail-number {
+  color: var(--ds-text-faint);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.bot-item-detail-sub {
+  margin: -6px 0 0;
+  color: var(--ds-text-muted);
+  font-size: var(--text-xs);
+}
+
+.bot-item-detail-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bot-item-detail-section h4 {
+  margin: 0;
+  color: var(--ds-text-muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.bot-item-detail-text {
+  margin: 0;
+  color: var(--ds-text-secondary);
+  font-size: var(--text-sm);
+  line-height: var(--leading-relaxed);
+  white-space: pre-wrap;
+}
+
+.bot-item-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--ds-bg-raised);
+}
+
+.bot-item-link-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bot-item-link-stage {
+  color: var(--ds-text-muted);
+  font-size: var(--text-xs);
+}
+
+.bot-item-link-url {
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: var(--ds-accent);
+  font-size: var(--text-sm);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.bot-item-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bot-item-timeline-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 8px;
+  font-size: var(--text-xs);
+}
+
+.bot-item-timeline-actor {
+  padding: 0 5px;
+  border-radius: var(--radius-xs);
+  background: var(--ds-bg-active);
+  color: var(--ds-text-muted);
+  font-size: var(--text-xs);
+}
+
+.bot-item-timeline-actor-person {
+  color: var(--ds-accent);
+}
+
+.bot-item-timeline-text {
+  overflow: hidden;
+  color: var(--ds-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bot-item-timeline-time {
+  color: var(--ds-text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.bot-item-detail-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.bot-item-detail-guard {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklab, var(--ds-warning) 10%, transparent);
+  color: var(--ds-text-secondary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-relaxed);
+}
+
+.bot-item-detail-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklab, var(--ds-error) 8%, transparent);
+  color: var(--ds-text-secondary);
+  font-size: var(--text-sm);
+}
+
+.bot-item-detail-confirm p {
+  margin: 0;
+}
+
+.bot-item-detail-buttons {
+  display: flex;
+  gap: 8px;
+}
+
+.bot-item-detail-button,
+.bot-item-detail-danger {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--radius-sm);
+  background: var(--ds-bg-raised);
+  color: var(--ds-text-primary);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.bot-item-detail-danger {
+  border-color: color-mix(in oklab, var(--ds-error) 40%, var(--ds-border));
+  color: var(--ds-error);
+}
+
+.bot-item-detail-danger:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* The quiet answer: one grey line, not a message (ADR bot-home-items-waits §5). */
+.transcript-quiet {
+  color: var(--ds-text-faint);
+  font-size: var(--text-sm);
+  font-style: italic;
+}
+
+/* 等你, beside the row: the panel's own count, in the sidebar. */
+.sidebar-bot-home-badge {
+  margin-left: auto;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--ds-warning);
+  color: var(--ds-bg-base);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+  text-align: center;
+}

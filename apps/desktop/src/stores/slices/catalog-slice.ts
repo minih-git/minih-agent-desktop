@@ -7,7 +7,7 @@ import {
 } from "@minih-agent/shared";
 import { api } from "../../lib/api";
 import { latestSessionOutcomes } from "../../lib/sidebar-session-status";
-import { pluginWorkPanelTab } from "../../lib/work-panel-tabs";
+import { botHomeWorkPanelTab, pluginWorkPanelTab } from "../../lib/work-panel-tabs";
 import { isRemoteSession } from "../../lib/remote-session-safety";
 import { pluginTaskNotification } from "../../lib/plugin-task-notification";
 import type { AppState } from "../app-state";
@@ -49,6 +49,13 @@ export type CatalogSliceDependencies = StoreAccess & {
   ) => SessionSummary[];
   withoutRecordKey: <T>(record: Record<string, T>, key: string) => Record<string, T>;
 };
+
+/**
+ * The `request_id` an item question's inbox row carries (ADR bot-home-items-waits
+ * §5). The notification kind stays `prompt.ask`, so this prefix is what tells an
+ * item question from a turn's own ask.
+ */
+const ITEM_QUESTION_PREFIX = "item-question:";
 
 export function createCatalogSlice({
   get,
@@ -638,6 +645,13 @@ export function createCatalogSlice({
       await get().selectSession(sessionId, {
         navigationIntent: intent,
       });
+      // An item question's row is answered in the bot's Home panel, so opening it
+      // also puts that panel in front. The tab is opened, never the dock: the
+      // panel's own visibility is the person's layout, not this click's.
+      if (notification.requestId?.startsWith(ITEM_QUESTION_PREFIX)) {
+        get().openWorkPanelTabForSession(sessionId, botHomeWorkPanelTab(sessionId));
+        get().activateWorkPanelTab(botHomeWorkPanelTab(sessionId).id);
+      }
     },
 
     acknowledgePrompt: async (requestId) => {

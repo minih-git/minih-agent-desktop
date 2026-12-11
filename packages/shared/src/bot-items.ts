@@ -220,3 +220,18 @@ export function botItemLinkSummary(
 export function answeredLabel(question: BotItemQuestion): string {
   return question.answer ?? "";
 }
+
+/**
+ * What a bot answers when an item message told it nothing it has to act on.
+ *
+ * The marker is defined in this slice and shown as one grey line; the host's use
+ * of it — suppressing the notification, collapsing the turn — belongs to the
+ * watch slice. Writing it here keeps the one spelling in one place, so the panel
+ * and the host cannot disagree about what a quiet answer looks like.
+ */
+export const BOT_QUIET_MARKER = "[[QUIET]]";
+
+/** Whether an answer is the quiet marker and nothing else. */
+export function isBotQuietReply(text: string): boolean {
+  return text.trim() === BOT_QUIET_MARKER;
+}
