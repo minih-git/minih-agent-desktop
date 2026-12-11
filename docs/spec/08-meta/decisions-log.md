@@ -8702,24 +8702,31 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   send that names no turn or answers anybody else records nothing.
 - The settlement skips the receipt for a `completed` delivery that carries such
   a reply from its own target back to its own source, whose row is not
-  `failed`/`cancelled`. `failed`, `cancelled`, and `interrupted` outcomes still
-  write their receipt, `session.collaboration.fail` and `cancel` are unchanged,
-  and the settled row keeps its `result`, so `session.collaboration.result`
-  still answers. Nothing else about settlement moves: status, result, and
-  `tasks::turn_ended` are as before.
+  `failed`/`cancelled`, **and only when that reply is the turn's last real
+  work**. Work after the newest reply means it was progress, not the answer: a
+  turn that reported progress, kept working, and then stopped must still deliver
+  its result, because a lost result is worse than the duplicate this removes.
+  The check reads the turn's own tool messages after the reply and ignores
+  `SessionSend` and `TodoWrite`, which report rather than work
+  (`tools::REPORTING_TOOL_NAMES`). The asymmetry is intentional: reading a final
+  report as progress leaves one duplicate notice, while reading progress as a
+  final answer loses the result. `failed`, `cancelled`, and `interrupted`
+  outcomes still write their receipt, `session.collaboration.fail` and `cancel`
+  are unchanged, and the settled row keeps its `result`, so
+  `session.collaboration.result` still answers. Nothing else about settlement
+  moves: status, result, and `tasks::turn_ended` are as before.
 - `reply_to_message_id` gains this third meaning (a reply to the delivery it
   answers) beside the completion receipt and the restarted delivery. No column,
   no schema version, no migration: the partial unique index stays
   `kind = 'completion'`, and the two readers that treat the column as a
   completion-notice provenance both require `kind === "completion"`.
-- The framing of a `task`/`message` delivery now states that the host sends the
-  turn's final answer back as the completion notice, so a model does not report
-  the same result a second time. The line is model context, identical for a live
-  prompt and for restored history, and `completion` / `stage` notices do not
-  carry it.
+- The delivery framing is unchanged. A line telling the model that the host
+  reports its answer was written and then withdrawn: it is false for a delivery
+  sent with `notifyOnCompletion: false`, where the host reports nothing, so a
+  model that obeyed it would leave the requester without any result. The host
+  side removes the duplicate on its own.
 - See `03-runtime/04-data-storage.md` (`reply_to_message_id`, callback),
   `03-runtime/06-host-rpc-protocol.md` (`settle`),
   `03-runtime/03-tools-and-permissions.md` (`SessionSend`),
   `03-runtime/02-agent-runtime.md` §5f.3, and the host-core
-  `session_collaboration::reply_tests` cases plus
-  `packages/shared/src/session-collaboration.test.ts`.
+  `session_collaboration::reply_tests` cases.

@@ -796,9 +796,10 @@ or general MCP operations:
   failure callback once; `settle` derives the result from the persisted turn
   and creates at most one completion callback — for the row that owns the turn
   and for every delivery the turn carried as steering input (`host_turn_id`).
-  A delivery whose turn already sent its answer back to the sender through
-  `SessionSend` writes no callback: that answer is the report, and a receipt
-  for the same settled row would wake the sender a second time. The settled
+  A delivery whose turn answered the sender through `SessionSend` as its last
+  real work writes no callback: that answer is the report, and a receipt for
+  the same settled row would wake the sender a second time. A reply the turn
+  kept working after was progress, so the callback still arrives. The settled
   row keeps its `result`, so `session.collaboration.result` still answers, and
   a `failed`, `cancelled`, or `interrupted` outcome always writes its receipt.
   `restart` discards every unsettled execution state of exact currently-bound

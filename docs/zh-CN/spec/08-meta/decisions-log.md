@@ -5954,19 +5954,23 @@ Markdown 源码，不是 `text/html` 负载；对禁用行内 HTML 的外部编�
   查找只有 repository 里的一个函数（`current_delivery`），与跳数预算共用；拥有该回合的
   行优先于它承载的 steer 行；不带回合或答给别人的发送不记录任何关联。
 - 结算对「`completed` 且携带一条从其目标回到其来源、状态不是 `failed`/`cancelled` 的
-  回复」的投递跳过回执。`failed`、`cancelled`、`interrupted` 照常写回执，
+  回复」的投递跳过回执，**但仅当那条回复是本轮最后一次实际工作**。回复之后还有工作，
+  说明它是进度而非答案：先报进度、继续干活、随后停止的回合必须照常交付结果，因为丢失
+  结果比本次要消除的重复更糟。判定读的是该回合在回复之后的工具消息，并忽略
+  `SessionSend` 与 `TodoWrite`——它们是回报而不是工作（`tools::REPORTING_TOOL_NAMES`）。
+  两侧代价不对称是有意的：把最终汇报误判为「之后还有工作」，最多多收一张重复回执；
+  把进度误判为最终答复，则丢失结果。`failed`、`cancelled`、`interrupted` 照常写回执，
   `session.collaboration.fail` 与 `cancel` 不变，已结算行保留 `result`，因此
   `session.collaboration.result` 照样能查到。结算的其他部分（状态、结果、
   `tasks::turn_ended`）完全不变。
 - `reply_to_message_id` 在完成回执与重启投递之外获得第三种含义（回复它所回答的投递）。
   不加列、不改 schema 版本、不做迁移：部分唯一索引仍是 `kind = 'completion'`，
   把它当完成通知来源标注的两个读取方都要求 `kind === "completion"`。
-- `task`/`message` 投递的框架文本现在会说明「宿主会把本轮最终回答作为完成通知送回」，
-  避免模型再用 `SessionSend` 回报同一结果。这段文字是模型上下文，实时 prompt 与恢复的
-  历史完全一致，`completion`/`stage` 通知不带它。
+- 投递框架文本保持不变。曾加过一句「宿主会把本轮最终回答作为完成通知送回」，随后撤回：
+  对 `notifyOnCompletion: false` 的投递它是假的，宿主不会回传任何东西，模型照做反而会让
+  请求方收不到结果。去重完全由宿主一侧完成。
 - 见 `03-runtime/04-data-storage.md`（`reply_to_message_id`、回调）、
   `03-runtime/06-host-rpc-protocol.md`（`settle`）、
   `03-runtime/03-tools-and-permissions.md`（`SessionSend`）、
   `03-runtime/02-agent-runtime.md` §5f.3，以及 host-core 的
-  `session_collaboration::reply_tests` 与
-  `packages/shared/src/session-collaboration.test.ts`。
+  `session_collaboration::reply_tests`。

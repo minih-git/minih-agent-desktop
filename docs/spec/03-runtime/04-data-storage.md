@@ -1059,9 +1059,11 @@ CREATE UNIQUE INDEX idx_session_collaboration_receipt
   index and the host settlement transaction make callback creation
   at-most-once. Callback bodies contain a bounded result/error projection; the
   original target transcript remains the full source of truth. A delivery whose
-  turn already answered its sender (see `reply_to_message_id`) writes no
-  callback: the answer in the sender's inbox is the report. A `failed`,
-  `cancelled`, or `interrupted` delivery always writes one.
+  turn answered its sender as its last real work (see `reply_to_message_id`)
+  writes no callback: the answer in the sender's inbox is the report. A reply
+  the turn kept working after was progress, so the callback still arrives — a
+  lost result is worse than a duplicate notice. A `failed`, `cancelled`, or
+  `interrupted` delivery always writes one.
 - The host snapshots the sender's effective permission ceiling and rejects a
   target whose current effective mode exceeds it. Autonomous chains decrement
   `remaining_hops`; completion rows cannot create another automatic callback.

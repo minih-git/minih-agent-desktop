@@ -887,13 +887,14 @@ steers it into the running turn and leaves it first in the queue when that turn
 accepts no more input. A refused promotion does not fail an accepted delivery:
 it stays queued, the tool reports no insertion, and Main logs the refusal.
 
-The turn's own final answer is the report: the host sends it back to the sending
-session as that delivery's completion notice. A send that answers the delivery
-the calling turn is executing is recorded as a reply to it
-(`reply_to_message_id`), and the ledger then writes no separate completion
-receipt — the requester already holds the result (D693). A model therefore uses
-`SessionSend` mid-turn only to ask a question or to pass material the final
-answer cannot carry; the framing of every `task`/`message` delivery says so. A
+The turn's own final answer is the report: unless the delivery is answered
+already, the host sends the settled result back to the sending session as that
+delivery's completion notice. A send that answers the delivery the calling turn
+is executing is recorded as a reply to it (`reply_to_message_id`), and the
+ledger then writes no separate completion receipt — the requester already holds
+the result (D693). Only a reply that is the turn's last real work counts: when
+the turn kept using tools after it, that reply was progress and the final
+receipt still arrives. `SessionSend` and `TodoWrite` are reports, not work. A
 delivery that ends `failed`, `cancelled`, or `interrupted` always reports its
 outcome.
 

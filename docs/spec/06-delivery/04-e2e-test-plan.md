@@ -16423,25 +16423,26 @@ are withdrawn with ADR 0165.
 
 - **Preconditions**: Two existing Agent-mode sessions. The caller session hands
   work to the target session with `SessionSend` and `notifyOnCompletion` on.
-- **Steps**: 1) Let the target turn finish work that hands a result back to the
-  caller in the same turn. 2) Read the caller's inbox. 3) Repeat with a turn
+- **Steps**: 1) Let the target turn finish work that hands its result back to
+  the caller and then stops. 2) Read the caller's inbox. 3) Repeat with a turn
+  that reports progress, keeps working, and then finishes. 4) Repeat with a turn
   that fails while it was working.
-- **Expected**: The caller receives exactly one message — the answer the target
-  sent — and no separate completion receipt for the same delivery. The delivery
-  itself still settles `completed` with its result readable through
+- **Expected**: After step 1 the caller receives exactly one message — the answer
+  the target sent — and no separate completion receipt for the same delivery.
+  The delivery itself still settles `completed` with its result readable through
   `session.collaboration.result`, and its `reply_to_message_id` names the
-  delivery it answers. A turn that ends `failed`, `cancelled`, or `interrupted`
-  still produces its completion receipt, because that is the failure signal the
-  caller needs.
+  delivery it answers. After step 2 the caller receives both the progress
+  message and the completion receipt, because the progress message was not the
+  result. A turn that ends `failed`, `cancelled`, or `interrupted` always
+  produces its completion receipt, because that is the failure signal the caller
+  needs.
 - **Specs linked**: `03-runtime/04-data-storage.md`,
   `03-runtime/06-host-rpc-protocol.md`, `03-runtime/03-tools-and-permissions.md`,
   decisions log D693
 - **Acceptance**: C (conversation & stream)
 - **Milestone**: post-M6
-- **Status**: Automated by host-core
-  `session_collaboration::reply_tests` and
-  `packages/shared/src/session-collaboration.test.ts`. The packaged Electron
-  journey is NOT RUN.
+- **Status**: Automated by host-core `session_collaboration::reply_tests`. The
+  packaged Electron journey is NOT RUN.
 
 #### E2E-SESSION-create-missing-target-session: An Agent creates the session a hand-off names
 

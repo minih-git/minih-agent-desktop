@@ -756,8 +756,10 @@ CREATE UNIQUE INDEX idx_session_collaboration_receipt
   也正是它让结算跳过回执。
 - 回调是 `kind = 'completion'` 的行，通过 `reply_to_message_id` 指向原投递。部分唯一
   索引和宿主结算事务使回调最多创建一次。回调正文只含有界的结果/错误投影；目标转录本
-  仍是完整事实来源。已用 `SessionSend` 把结果发回发送方的投递不再写回调：发送方 inbox
-  里的那条回答就是报告。`failed`、`cancelled`、`interrupted` 结局照常写回调。
+  仍是完整事实来源。回合以 `SessionSend` 把结果发回发送方、且之后没有再干实际工作的投递
+  不再写回调：发送方 inbox 里那条回答就是报告。若回复之后又继续用了工具，那条回复只是
+  进度，回调仍然送达——丢失结果比多收一次通知更糟。`failed`、`cancelled`、
+  `interrupted` 结局照常写回调。
 - 宿主保存发送者的有效权限上限，并拒绝当前有效模式超过该上限的目标。自主链路每跳递减
   `remaining_hops`；完成行不能再创建自动回调。
 - 启动时，仍有 `turn_queue` 行的排队工作会继续由 Agent Host controller 接管但保持挂起。
