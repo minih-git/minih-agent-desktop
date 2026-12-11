@@ -6,7 +6,7 @@ mod errors;
 #[cfg(test)]
 #[path = "errors_tests.rs"]
 mod errors_tests;
-mod params;
+pub(crate) mod params;
 #[cfg(test)]
 #[path = "params_tests.rs"]
 mod params_tests;

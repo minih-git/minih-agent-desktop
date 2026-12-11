@@ -26,6 +26,7 @@ mod tests;
 
 use serde_json::{json, Value};
 
+use crate::rpc::params::{optional_str, required_str};
 use crate::rpc::{conflict, host_error, invalid_argument, not_found, AppState, JsonRpcError};
 use crate::sessions;
 use rules::{Actor, Limits, LinkKind, Status};
@@ -68,17 +69,6 @@ fn number_param(params: &Value) -> Result<i64, JsonRpcError> {
         .and_then(Value::as_i64)
         .filter(|number| *number >= 1)
         .ok_or_else(|| invalid_argument("number must be a positive integer"))
-}
-
-fn text_param<'a>(params: &'a Value, name: &str) -> Result<&'a str, JsonRpcError> {
-    params
-        .get(name)
-        .and_then(Value::as_str)
-        .ok_or_else(|| invalid_argument(format!("{name} must be a string")))
-}
-
-fn optional_text<'a>(params: &'a Value, name: &str) -> Option<&'a str> {
-    params.get(name).and_then(Value::as_str)
 }
 
 /// One refusal from the rules layer, keeping the code the caller can act on.
@@ -165,26 +155,26 @@ fn get(state: &AppState, params: &Value) -> Result<Value, JsonRpcError> {
 
 fn add(state: &AppState, params: &Value) -> Result<Value, JsonRpcError> {
     let bot = require_bot(state, params)?;
-    let title = rules::require_text(text_param(params, "title")?, Limits::TITLE_CHARS, "title")
+    let title = rules::require_text(required_str(params, "title")?, Limits::TITLE_CHARS, "title")
         .map_err(refused)?;
     rules::require_no_credential(&title).map_err(refused)?;
-    let description = optional_text(params, "description")
-        .map(|text| rules::clean_text(text, Limits::DESCRIPTION_CHARS))
-        .transpose()
-        .map_err(refused)?
-        .flatten();
-    let done_means = optional_text(params, "doneMeans")
-        .map(|text| rules::clean_text(text, Limits::DONE_MEANS_CHARS))
-        .transpose()
-        .map_err(refused)?
-        .flatten();
+    // An absent description and an empty one mean the same thing here: there is
+    // nothing to store, so the field stays NULL rather than becoming "".
+    let description = match optional_str(params, "description")? {
+        Some(text) => rules::clean_text(text, Limits::DESCRIPTION_CHARS).map_err(refused)?,
+        None => None,
+    };
+    let done_means = match optional_str(params, "doneMeans")? {
+        Some(text) => rules::clean_text(text, Limits::DONE_MEANS_CHARS).map_err(refused)?,
+        None => None,
+    };
     for text in [description.as_deref(), done_means.as_deref()]
         .into_iter()
         .flatten()
     {
         rules::require_no_credential(text).map_err(refused)?;
     }
-    let origin = optional_text(params, "originSessionId")
+    let origin = optional_str(params, "originSessionId")?
         .map(str::trim)
         .filter(|id| !id.is_empty());
     let conn = state.db.conn();
@@ -203,7 +193,7 @@ fn add(state: &AppState, params: &Value) -> Result<Value, JsonRpcError> {
 fn comment(state: &AppState, params: &Value) -> Result<Value, JsonRpcError> {
     let bot = require_bot(state, params)?;
     let number = number_param(params)?;
-    let text = rules::require_text(text_param(params, "text")?, Limits::COMMENT_CHARS, "text")
+    let text = rules::require_text(required_str(params, "text")?, Limits::COMMENT_CHARS, "text")
         .map_err(refused)?;
     rules::require_no_credential(&text).map_err(refused)?;
     // The actor comes from the surface, never from the payload: the tool calls
@@ -236,7 +226,7 @@ fn comment(state: &AppState, params: &Value) -> Result<Value, JsonRpcError> {
 fn link(state: &AppState, params: &Value) -> Result<Value, JsonRpcError> {
     let bot = require_bot(state, params)?;
     let number = number_param(params)?;
-    let kind = LinkKind::parse(text_param(params, "kind")?)
+    let kind = LinkKind::parse(required_str(params, "kind")?)
         .ok_or_else(|| invalid_argument("kind must be task, pr or url"))?;
     if kind == LinkKind::Task {
         return Err(invalid_argument(
@@ -244,7 +234,7 @@ fn link(state: &AppState, params: &Value) -> Result<Value, JsonRpcError> {
         ));
     }
     let reference =
-        rules::require_text(text_param(params, "ref")?, 2_048, "ref").map_err(refused)?;
+        rules::require_text(required_str(params, "ref")?, 2_048, "ref").map_err(refused)?;
     // A link the panel opens is a URL, so a bare path would be a row that does
     // nothing when clicked.
     if !reference.starts_with("http") {

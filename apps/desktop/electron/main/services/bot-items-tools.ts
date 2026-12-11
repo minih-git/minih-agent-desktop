@@ -1,3 +1,4 @@
+import { rpcErrorCode } from "@minih-agent/shared";
 import type { LocalToolHandler, LocalToolResult } from "../agent-sidecar";
 
 /**
@@ -97,17 +98,6 @@ function messageOf(error: unknown): string {
   }
 }
 
-/** The `errorCode` a host refusal carries, when it carries one. */
-function errorCodeOf(error: unknown): string | undefined {
-  if (typeof error === "object" && error !== null) {
-    const code = (error as { errorCode?: unknown; code?: unknown }).errorCode;
-    if (typeof code === "string") return code;
-  }
-  const message = messageOf(error);
-  const match = /^([A-Z][A-Z0-9_]{3,}):/.exec(message);
-  return match?.[1];
-}
-
 function record(args: unknown): Record<string, unknown> {
   return (args ?? {}) as Record<string, unknown>;
 }
@@ -176,7 +166,10 @@ export function createItemsTool(deps: ItemsToolDeps): LocalToolHandler {
       if (action !== "list" && action !== "show") deps.announce(sessionId);
       return result;
     } catch (error) {
-      const code = errorCodeOf(error) ?? "FAILED";
+      // The host states its code on the failure (`errorCode`), and the canonical
+      // reader is what knows where each layer puts it; nothing here parses one
+      // out of the message.
+      const code = rpcErrorCode(error) ?? "FAILED";
       deps.log("items tool refused", { action, code, message: messageOf(error) });
       return failure(code, messageOf(error));
     }

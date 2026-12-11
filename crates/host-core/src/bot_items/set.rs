@@ -15,7 +15,8 @@ use super::detail;
 use super::questions;
 use super::rules::{self, Actor, Limits, Status};
 use super::store;
-use super::{internal, number_param, optional_text, refused, require_bot, text_param};
+use super::{internal, number_param, refused, require_bot};
+use crate::rpc::params::{optional_str, required_str};
 use crate::rpc::{host_error, invalid_argument, not_found, AppState, JsonRpcError};
 
 /// `botItems.set`: status, waiting note, comment and a new set of questions.
@@ -29,21 +30,25 @@ pub(crate) fn set(state: &AppState, params: &Value) -> Result<Value, JsonRpcErro
     let number = number_param(params)?;
     let expected = rules::require_version(params).map_err(refused)?;
     let asks = rules::parse_asks(params.get("asks")).map_err(refused)?;
-    let comment_text = optional_text(params, "comment")
-        .map(|text| rules::require_text(text, Limits::COMMENT_CHARS, "comment"))
-        .transpose()
-        .map_err(refused)?;
-    let requested = optional_text(params, "status")
-        .map(|status| {
+    // Called only when present: a caller that sends nothing gets no refusal from
+    // a field it did not name, and a blank value is refused by the rule itself.
+    let comment_text = match optional_str(params, "comment")? {
+        Some(text) => {
+            Some(rules::require_text(text, Limits::COMMENT_CHARS, "comment").map_err(refused)?)
+        }
+        None => None,
+    };
+    let requested = match optional_str(params, "status")? {
+        Some(status) => Some(
             Status::parse(status)
-                .ok_or_else(|| invalid_argument(format!("unknown status {status}")))
-        })
-        .transpose()?;
-    let waiting_note = optional_text(params, "waitingNote")
-        .map(|text| rules::clean_text(text, Limits::WAITING_NOTE_CHARS))
-        .transpose()
-        .map_err(refused)?
-        .flatten();
+                .ok_or_else(|| invalid_argument(format!("unknown status {status}")))?,
+        ),
+        None => None,
+    };
+    let waiting_note = match optional_str(params, "waitingNote")? {
+        Some(text) => rules::clean_text(text, Limits::WAITING_NOTE_CHARS).map_err(refused)?,
+        None => None,
+    };
     if requested == Some(Status::Waiting) && waiting_note.is_none() {
         return Err(invalid_argument(
             "waiting needs a waitingNote saying what it waits for",
@@ -135,8 +140,8 @@ pub(crate) fn set(state: &AppState, params: &Value) -> Result<Value, JsonRpcErro
 /// reaching this code means the renderer asked.
 pub(crate) fn answer(state: &AppState, params: &Value) -> Result<Value, JsonRpcError> {
     let bot = require_bot(state, params)?;
-    let question_id = text_param(params, "questionId")?;
-    let text = text_param(params, "text")?;
+    let question_id = required_str(params, "questionId")?;
+    let text = required_str(params, "text")?;
     let option_index = params
         .get("optionIndex")
         .and_then(Value::as_u64)
@@ -183,7 +188,7 @@ pub(crate) fn answer(state: &AppState, params: &Value) -> Result<Value, JsonRpcE
 pub(crate) fn close(state: &AppState, params: &Value) -> Result<Value, JsonRpcError> {
     let bot = require_bot(state, params)?;
     let number = number_param(params)?;
-    let outcome = match text_param(params, "outcome")? {
+    let outcome = match required_str(params, "outcome")? {
         "done" => Status::Done,
         "canceled" => Status::Canceled,
         other => {
@@ -192,11 +197,10 @@ pub(crate) fn close(state: &AppState, params: &Value) -> Result<Value, JsonRpcEr
             )))
         }
     };
-    let reason = optional_text(params, "reason")
-        .map(|text| rules::clean_text(text, Limits::CLOSE_NOTE_CHARS))
-        .transpose()
-        .map_err(refused)?
-        .flatten();
+    let reason = match optional_str(params, "reason")? {
+        Some(text) => rules::clean_text(text, Limits::CLOSE_NOTE_CHARS).map_err(refused)?,
+        None => None,
+    };
     if let Some(text) = reason.as_deref() {
         rules::require_no_credential(text).map_err(refused)?;
     }
@@ -259,9 +263,9 @@ pub(crate) fn close(state: &AppState, params: &Value) -> Result<Value, JsonRpcEr
 pub(crate) fn worker_started(state: &AppState, params: &Value) -> Result<Value, JsonRpcError> {
     let bot = require_bot(state, params)?;
     let number = number_param(params)?;
-    let task_id = text_param(params, "taskId")?;
-    let task_session_id = text_param(params, "taskSessionId")?;
-    let task_title = optional_text(params, "taskTitle").unwrap_or(task_id);
+    let task_id = required_str(params, "taskId")?;
+    let task_session_id = required_str(params, "taskSessionId")?;
+    let task_title = optional_str(params, "taskTitle")?.unwrap_or(task_id);
     let tx = state
         .db
         .conn()

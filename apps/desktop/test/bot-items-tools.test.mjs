@@ -29,8 +29,13 @@ function load(relative, imports = {}) {
   return module.exports;
 }
 
+// The canonical error-code reader is the one value import the module has, and a
+// second copy of it is what the architecture guard forbids: the test hands it the
+// real function from `shared` rather than a stub that could answer differently.
+const { rpcErrorCode } = await import("@minih-agent/shared");
 const { createItemsTool, matchProject, workerPermission } = load(
   "../electron/main/services/bot-items-tools.ts",
+  { "@minih-agent/shared": { rpcErrorCode } },
 );
 
 /** A host double: one call log, and one answer per method. */
