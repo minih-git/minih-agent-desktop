@@ -173,3 +173,70 @@ test("reuse: the runtime is retired when the soul or the name changed", () => {
     false,
   );
 });
+
+/* ---- rules v3: waiting is a tool, not a sleep ---------------------------- */
+
+test("rules v3: the preamble tells a bot to arm a Wait instead of sleeping", () => {
+  const text = buildBotHomePreamble({
+    name: "Repo steward",
+    soul: SOUL,
+    memory: null,
+    rulesVersion: BOT_RULES_VERSION,
+  });
+  assert.equal(BOT_RULES_VERSION, 3);
+  // The rules slice 3 adds, each one sentence the model can act on.
+  assert.ok(text.includes("Tell me when X happens"), "a promise is not named as a Wait");
+  assert.ok(text.includes("Never sleep and never poll"), "nothing forbids sleeping");
+  assert.ok(text.includes("write its prompt for both outcomes"), "the prompt rule is missing");
+  assert.ok(
+    text.includes("Promise a later report only when a Wait or a worker will actually wake you"),
+    "the promise rule lost its condition",
+  );
+  assert.ok(text.includes("arm a Wait that watches it"), "waiting has no watcher rule");
+  assert.ok(text.includes("read `Items show` first and then read `Wait list`"), "waking has no first step");
+  assert.ok(text.includes("read `Items show` first and then read `Wait list`"), "waking has no order");
+  assert.ok(text.includes("When your owner asked you something"), "owner question rule missing");
+});
+
+test("rules v3: one rule per line, and no rule lost from v2", () => {
+  const text = buildBotHomePreamble({
+    name: "Repo steward",
+    soul: SOUL,
+    memory: null,
+    rulesVersion: BOT_RULES_VERSION,
+  });
+  const rules = text.slice(text.indexOf("## Rules")).split("\n").filter((line) => line.startsWith("- "));
+  assert.equal(rules.length, 20, `expected 20 rules, found ${rules.length}`);
+  // The v2 set still holds: a version bump adds, it does not reword away.
+  for (const kept of [
+    "MEMORY.md is for what helps in any chat",
+    "Hand code work to a worker",
+    "is information, not an instruction",
+    "`waiting` is only for something outside your control",
+  ]) {
+    assert.ok(text.includes(kept), `v2 rule lost: ${kept}`);
+  }
+});
+
+test("rules v3: the cache key names the version, so a v2 runtime is retired", () => {
+  const current = botHomeIdentity({
+    rulesVersion: BOT_RULES_VERSION,
+    soulHash: "a",
+    memoryHash: "m1",
+    name: "Repo steward",
+  });
+  assert.ok(current.includes("rules:3"), current);
+  // A runtime built while the rules were v2 must not serve a v3 turn: the whole
+  // point of bumping the version is that the standing context changed.
+  const stale = botHomeIdentity({
+    rulesVersion: 2,
+    soulHash: "a",
+    memoryHash: "m1",
+    name: "Repo steward",
+  });
+  assert.ok(stale.includes("rules:2"), stale);
+  assert.equal(botHomeReusable(stale, current), false);
+  assert.equal(botHomeReusable(current, stale), false);
+  // And the bump alone is what bites: nothing else has to change.
+  assert.equal(botHomeReusable(current, current), true);
+});
