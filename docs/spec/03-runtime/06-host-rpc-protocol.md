@@ -1344,6 +1344,87 @@ method the caller names under a `botHome.` prefix; every write answers with a
 allowlist, the MCP control catalog and the RACP remote method table, because
 `byOwner` may only come from a renderer."
 
+### Bot item ledger
+
+An item is one deliverable or one decision a bot owes its owner: the promise
+behind "I will come back to you". host-core owns it (schema v47:
+`bot_items`, `bot_item_links`, `bot_item_events`, `bot_item_questions`, plus
+`tasks.item_id` and `tasks.worker_definition`), and `botSessionId` must name a
+live session whose role is `bot` or every method answers `NOT_FOUND`.
+
+Six states: `planned`, `working`, `waiting` (with the note saying what it waits
+for), `needs_you` (with a question or a comment), `done`, `canceled`. Only
+`close` reaches the last two. Every write that changes an item carries the
+`version` it read; a stale one is `CONFLICT` and changes nothing.
+
+- `botItems.list({ botSessionId, includeClosed?, cursor? }) -> { items, cursor }`
+  — `items` is `[{ ...item, links, questions }]` in the panel's order, newest
+  activity first; `questions` are the open ones so a row can draw its card
+  without a second read. `cursor` is the last number, absent on the last page.
+- `botItems.get({ botSessionId, number }) -> { item, links, timeline, questions,
+  answered, liveTasks }` — the detail page in one read. `liveTasks` are the
+  titles of the item's unarchived tasks, which is what the close guard refuses
+  over.
+- `botItems.add({ botSessionId, title, description?, doneMeans?,
+  originSessionId? }) -> { item }` — numbers are per bot, allocated once and
+  never reused.
+- `botItems.set({ botSessionId, number, expectedVersion, status?, waitingNote?,
+  comment?, asks? }) -> { item }` — one write may move the state, post a comment
+  and open questions together, and they land in one transaction. `waiting`
+  without a note, or `needs_you` with neither an ask nor a comment, is
+  `INVALID_ARGUMENT`. A new `asks` array supersedes the item's unanswered
+  questions and marks their notification rows read.
+- `botItems.comment({ botSessionId, number, text, actor? }) -> { eventId }` —
+  `actor` is `bot` for a tool call and `person` for the IPC surface; the host
+  takes it from the transport, never from a tool argument.
+- `botItems.answer({ botSessionId, questionId, text, optionIndex? }) -> { item }`
+  — the person's answer. It settles the question, writes an `answer` event with
+  `mail = 'owed'`, marks the question's notification row read, and returns the
+  item to `working` when nothing else is open. **This method is unreachable from
+  a model**: it is absent from the `Items` tool, from `HOST_PROXY_ALLOWED`, from
+  the plugin host-API allowlist, from the MCP control catalog and from the RACP
+  remote method table.
+- `botItems.link({ botSessionId, number, kind, ref }) -> { item }` — `kind` is
+  `pr` (a full pull-request URL) or `url`. A task link is written by
+  `workerStarted`, not by this method, because only a dispatch can name one.
+- `botItems.close({ botSessionId, number, outcome, reason?, force? }) ->
+  { item }` — `outcome` is `done` or `canceled`. An unarchived task under the
+  item refuses the call with `1027 ITEM_HAS_LIVE_WORK` unless `force` and a
+  reason are sent, which writes a `closed_forced` event by the person.
+- `botItems.mail.owed({ limit? }) -> { batches }` — what Main must deliver:
+  `[{ botSessionId, idempotencyKey, text, eventIds }]`, one batch per bot,
+  ordered by bot id. `idempotencyKey` is `item-mail:<newest event id>`.
+- `botItems.mail.sent({ eventIds }) -> { settled }` — marks delivered events
+  `sent` and answers how many moved. Delivery is at least once: an event left
+  `owed` is composed again with identical bytes.
+- `botItems.needsYou({ botSessionId? }) -> { count, bots }` —
+  `bots` is `[{ botSessionId, count, questions, tasks }]` for the named bot, or
+  for every bot with something waiting. The two sources are the unanswered
+  questions and the bot's tasks at `person/answer` / `person/accept` that hang
+  off no item, so a task with an item is counted once, in the item's row. The
+  sidebar badge and the panel tab both read this method.
+- `botItems.workerStarted({ botSessionId, number, taskId, taskSessionId,
+  taskTitle }) -> { item }` — Main has created the worker's task; the item gains
+  a `task` link, moves to `working`, and the timeline records the link as the
+  host's act.
+
+Item text is refused with `MEMORY_CREDENTIAL_DETECTED` when it looks like a
+credential, on every field that writes: title, description, completion
+standard, comment, waiting note and question. The renderer reaches all of this
+through `bot/items/call`, which forwards the method the caller names under a
+`botItems.` prefix and, on every write, answers with a `bot/items/event/changed`
+event so a mounted panel, the sidebar badge and the notification centre all
+re-read. `answer` additionally emits `notification/changed`.
+
+The model reaches the ledger through one tool, `Items`, whose actions are
+`list`, `show`, `add`, `set`, `comment`, `link`, `done`, `cancel` and
+`startWorker` — no `answer`, for the reason above. `startWorker` creates a task
+under an existing project (a name or path that matches nothing is refused with
+the list of what exists), links it through `workerStarted`, and runs the spec as
+the worker's first turn. The permission it asks for is the stricter of the
+request and the bot's own mode, capped at `accept-edits`; a turn the host started
+itself pins its dispatch to `ask`.
+
 ### Search, artifacts, keyboard
 - `search.query` — legacy indexed-message hits; existing response and limit remain compatible
 - `search.sessions({ query, offset? }) -> { hits, nextOffset }` — global session

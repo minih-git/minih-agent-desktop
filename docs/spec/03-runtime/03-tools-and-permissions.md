@@ -919,6 +919,47 @@ and hop bounds, provenance and completion callbacks are the ones in
 [agent runtime §5f.4](02-agent-runtime.md); the model and role rules are ADR
 [session-create-model-and-role](../../adr/session-create-model-and-role.md).
 
+## A bot's item ledger
+
+`Items` is the one tool a bot uses to talk about what it owes, and it exists only
+in a bot's Home Chat (ADR bot-home-items-waits §7): the ceiling that declares
+`BotSoul` and `BotMemory` declares `Items` in the same place, and an ordinary
+session's ceiling does not.
+
+| Action | What it does | Risk |
+|---|---|---|
+| `list`, `show` | read the ledger, or one item with its timeline | low |
+| `add` | record one item with a title, a description and a completion standard | low |
+| `set` | move the state, post a comment, open a set of questions | low |
+| `comment` | add one line to the item's timeline, as `bot` | low |
+| `link` | attach a pull request or any URL | low |
+| `done`, `cancel` | close the item; `cancel` takes a reason | medium |
+| `startWorker` | create a task in an existing project and run the spec as its first turn | high |
+
+Two facts make this boundary trustworthy, and both are checked rather than
+promised:
+
+- **`answer` is not an action.** Answering a question is the person's act. It
+  reaches the host only over IPC, and the host records the actor as `person`
+  because that handler is the only caller. A model able to answer its own
+  question would be a model that never needs the person.
+- **The bot session comes from the transport, never from an argument.** A tool
+  call cannot name another bot's ledger.
+
+`startWorker` names a project that already exists — a name or a path that
+matches nothing is refused with the list of what does, because "dispatch into the
+project that looked close enough" is how a worker ends up in the wrong
+repository. The permission it asks for is the stricter of the request and the
+bot's own mode, hard-capped at `accept-edits`: a worker opened by a bot is never
+`auto`, because the person never saw the request that produced it. A turn the
+host started itself — item mail, the greeting — pins its dispatch to `ask`,
+since the person did not type the words that produced it.
+
+Every write it makes is announced as `botItemsChanged`, so the panel that is open
+right now re-reads instead of showing a copy the bot has already replaced. Text
+that looks like a credential is refused with `MEMORY_CREDENTIAL_DETECTED`, on
+every field the tool can write.
+
 ## Learned memory and history recall
 
 `SessionHistorySearch` and `MemorySearch` are the built-in, on-demand read tools

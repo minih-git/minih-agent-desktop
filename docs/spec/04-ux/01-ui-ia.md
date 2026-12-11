@@ -321,6 +321,57 @@ destination, chat as the home surface, tools and permissions inline.
   session and never change the active session, page, project, or keyboard
   focus.
 
+### 3.2a A bot's Home Chat and its item ledger
+
+A bot lives in the sidebar's `Bots` group, above the project groups, and its row
+opens its Home Chat: the conversation where the bot talks about what it is doing
+rather than about code. The group is never hidden — with no bots it is one row
+that opens the create dialog, because an empty group with no way in is a dead end.
+
+The Home Chat's composer says "Message <name>", and its top bar shows the bot, the
+first line of its SOUL.md, and the two actions that belong there (open the
+profile, start over). A bot lives in no project, so the header never raises
+"which project".
+
+The right work panel opens on that bot with two tabs. `Home` is the **item
+ledger** (ADR bot-home-items-waits §7), and it is five groups in the order a
+person reads them:
+
+| Group | Holds | Row |
+|---|---|---|
+| 等你 (needs you) | items waiting on a decision, and the bot's workers waiting on the person | title, the worker or PR it hangs on, the last activity, `#number`; a question is a **card**, not a row |
+| 进行中 (in progress) | items with something running on them | as above |
+| 等待中 (waiting) | items waiting on something else | the note saying what it waits for, after a `·` |
+| 计划 (planned) | items recorded and not started | as above |
+| 最近完成 (recently finished) | closed items, seven days | as above |
+
+A question card carries the item it belongs to, one line of question, its options
+with the recommended one marked 建议, and a free-text field that submits on
+Enter. Answering greys the card and shows what was chosen — it does not vanish on
+the click, because a card that disappeared before the write landed would leave
+the person unsure whether they had answered. The host's re-read is what removes
+it.
+
+`等你` is one number per bot, and it is shown in exactly three places from one
+read: the sidebar row's badge, the bot's panel tab, and the notification centre's
+`prompt.ask` row. Answering in any of them clears all three without a reload,
+because every write emits `botItemsChanged` and an answer also emits
+`notificationChanged`.
+
+The item detail page replaces the list inside the same tab, with `‹ 全部事项` to
+come back: title, state, `#number` and creation time, what this is, what finishing
+means, where it came from, the work and links hanging off it (a worker shows its
+stage and opens its own conversation; a pull request opens outside), the
+the timeline with four actor marks (bot, you, system, worker), a comment field, and
+「取消这件事」behind a second confirmation. An item with a live worker says so
+**before** the click — the guard is a sentence with the worker's name, not an
+error after the attempt.
+
+A bot told something it does not have to act on answers `[[QUIET]]`, and that
+answer renders as one line of grey type, "后台检查了一次，没有新情况。", rather than as
+a message. A transcript full of "nothing to report" would bury the turns that
+matter.
+
 ### 3.3 Scheduled
 Task definitions render as soon as their own read completes; latest outcomes
 and the selected task's bounded history load independently. Pending or failed

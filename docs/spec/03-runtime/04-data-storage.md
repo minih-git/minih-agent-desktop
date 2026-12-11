@@ -1547,6 +1547,102 @@ CREATE INDEX idx_session_collaboration_host_turn
   its own transactional step that stamps `user_version = 46` last. No row is
   rewritten, so the step is idempotent and non-destructive.
 
+### 4.19h bot_items, bot_item_links, bot_item_events, bot_item_questions — the item ledger (schema v47)
+
+A bot's promise used to be a sentence in a transcript, and the transcript is
+exactly what compaction removes. An item is that promise as a row: one
+deliverable or one decision the bot owes its owner.
+
+```sql
+CREATE TABLE bot_items (
+  id                TEXT PRIMARY KEY,
+  bot_session_id    TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  number            INTEGER NOT NULL,
+  origin_session_id TEXT,
+  title             TEXT NOT NULL,
+  description       TEXT,
+  done_means        TEXT,
+  status            TEXT NOT NULL,          -- planned|working|waiting|needs_you|done|canceled
+  waiting_note      TEXT,
+  close_note        TEXT,
+  version           INTEGER NOT NULL,       -- every write sends the one it read
+  created_at        INTEGER NOT NULL,
+  updated_at        INTEGER NOT NULL,
+  last_activity_at  INTEGER NOT NULL,
+  closed_at         INTEGER,
+  UNIQUE (bot_session_id, number)
+);
+
+CREATE TABLE bot_item_links (
+  item_id     TEXT NOT NULL REFERENCES bot_items(id) ON DELETE CASCADE,
+  kind        TEXT NOT NULL,                -- task|pr|url
+  reference   TEXT NOT NULL,
+  added_at    INTEGER NOT NULL,
+  PRIMARY KEY (item_id, kind, reference)
+);
+
+CREATE TABLE bot_item_events (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  item_id    TEXT NOT NULL REFERENCES bot_items(id) ON DELETE CASCADE,
+  kind       TEXT NOT NULL,                 -- created|status|comment|answer|link|task_stage|closed|closed_forced
+  actor      TEXT NOT NULL,                 -- bot|person|host
+  data_json  TEXT NOT NULL,
+  mail       TEXT,                          -- owed|sent, or NULL: nothing to deliver
+  dedupe_key TEXT UNIQUE,                   -- a fact that may be reported twice
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE bot_item_questions (
+  id             TEXT PRIMARY KEY,
+  item_id        TEXT NOT NULL REFERENCES bot_items(id) ON DELETE CASCADE,
+  ask            TEXT NOT NULL,
+  options_json   TEXT NOT NULL,
+  recommended    INTEGER,
+  opened_at      INTEGER NOT NULL,
+  answered_at    INTEGER,
+  answer         TEXT,
+  superseded_at  INTEGER
+);
+
+ALTER TABLE tasks ADD COLUMN item_id TEXT;
+ALTER TABLE tasks ADD COLUMN worker_definition TEXT;
+CREATE INDEX idx_tasks_item ON tasks(item_id) WHERE item_id IS NOT NULL;
+```
+
+- `number` is allocated per bot at insert and never reused; `version` starts at
+  one and is bumped by every write, which is what `botItems.set` and
+  `botItems.close` compare against.
+- `mail` is the outbox: the host writes the event and marks it `owed` **in the
+  same transaction as the fact**, so nothing can be lost between "the answer was
+  stored" and "the bot was told". Main drains it, starts the turn, and then marks
+  those ids `sent`. Delivery is at least once: a crash between the turn and the
+  flag composes the same rows again, under the same `item-mail:<newest id>` key,
+  which stops the Agent Host opening a second turn for them.
+- `dedupe_key` is what makes a repeated fact one event: a worker stage is keyed
+  `task-stage:<taskId>:<stageSeq>`, so the same stage written twice — by the
+  move and by the startup recovery — is one row.
+- A question is settled, never deleted: `answered_at` and `answer` keep what the
+  person said, and `superseded_at` marks the ones a new set of asks replaced.
+  The card shows the words the person chose rather than an option index, because
+  the options may have been re-worded since.
+- `tasks.item_id` is the worker's link to the item it serves, and the close guard
+  reads it: an item with an unarchived task under it does not close. It is
+  deliberately **not** a foreign key with `ON DELETE CASCADE` — an item's history
+  outlives a deleted task row, and the link table carries the title the timeline
+  shows.
+- `tasks.worker_definition` is the role a dispatched worker plays; the session
+  launch resolves it against the role catalog, and a name that no longer exists
+  falls back to the bot's own definition rather than failing the turn.
+- **Schema v46 -> v47.** Four new tables, two additive nullable columns on
+  `tasks`, and one partial index. Nothing is rewritten and nothing is dropped, so
+  the step is idempotent and non-destructive. A database that only ever opens at
+  v47 gets the same DDL on the fresh path, so the two paths cannot drift.
+- A question also writes a `notifications` row of kind `prompt.ask` with
+  `request_id = "item-question:<questionId>"`, inside the same transaction. The
+  inbox already knows how to show and settle that kind, so the ledger adds no
+  notification kind and no CHECK-constraint rebuild; the prefix is what tells an
+  item's question apart from any other ask.
+
 ### 4.7 messages — transcript index
 
 The transcript itself is the per-session JSONL file (§2.1); this table is its

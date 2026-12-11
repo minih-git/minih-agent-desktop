@@ -29,10 +29,11 @@ The work also exposed a smaller but sharper problem: a bot could not keep a
 promise. "I will check again tomorrow" was a sentence with nothing behind it,
 because nothing could wake it.
 
-This ADR covers slice 1 of the four the plan sets out: the home folder, the Home
-Chat that runs turns against it, the two tools that write it, and the surfaces
-that show and edit it. Items, waits and waking are slices 2 and 3; migrating the
-`bot:` learned-memory scope into `memory/` is slice 5.
+This ADR covers slices 1 and 2 of the four the plan sets out: the home folder,
+the Home Chat that runs turns against it, the tools that write it, the surfaces
+that show and edit it, and — from slice 2 — the item ledger, 等你 and item mail.
+Waits and waking are slice 3; migrating the `bot:` learned-memory scope into
+`memory/` is slice 5.
 
 ## Decision
 
@@ -162,11 +163,81 @@ re-reads the transcript.
   avoid.
 - The profile page renders SOUL.md as the file it is, marks `## Never` as the
   section a bot cannot change, and is the one surface that *can* change it.
-- The Home panel opens with the chat and has two tabs: `Home`, which says plainly
-  that items and waits arrive later, and `Memory`, which lists MEMORY.md line by
-  line, the topic notes, and one undo per change.
-- Every write emits `botHomeChanged`, so a mounted panel re-reads instead of
-  keeping a copy a bot has written over.
+- The Home panel opens with the chat and has two tabs: `Home` is the item ledger
+  (§7), `Memory` lists MEMORY.md line by line, the topic notes, and one undo per
+  change.
+- Every write emits `botHomeChanged` / `botItemsChanged`, so a mounted panel
+  re-reads instead of keeping a copy a bot has written over.
+
+### 7. An item is one thing the bot owes, and 等你 is one number
+
+An **item** is one deliverable or one decision the bot owes its owner. It is the
+ledger behind "I will come back to you": without it, a promise is a sentence in a
+transcript, and the transcript is exactly what compaction removes.
+
+Four tables, schema v47 (`db/bot_items_migration.rs`): `bot_items` (one row per
+item, numbered per bot, with a `version` every write must send back),
+`bot_item_links` (a task, a pull request URL, any URL), `bot_item_events` (the
+timeline, and the outbox — `mail` is `owed`, `sent` or nothing) and
+`bot_item_questions` (the decision a `needs_you` item is waiting on). `tasks` gains
+`item_id` and `worker_definition`, so a worker knows which item it serves and
+which role it plays.
+
+Six states, and only two of them end an item: `planned`, `working`, `waiting`
+(with the note saying what it waits for), `needs_you` (with a question, or a
+comment saying what is needed), `done`, `canceled`. Twelve `botItems.*` methods:
+`list`, `get`, `add`, `set`, `comment`, `answer`, `link`, `close`,
+`mail.owed`, `mail.sent`, `needsYou`, `workerStarted`.
+
+The rules the host enforces rather than asks for:
+
+- **A write carries the version it read.** `set` and `close` refuse a stale
+  `expectedVersion` with `CONFLICT`; a panel that re-reads after every write is
+  the only way it can stay honest about that.
+- **An item with live work does not close.** A task that is not archived blocks
+  `close` with `ITEM_HAS_LIVE_WORK` unless the caller sends `force` and a reason,
+  which the timeline records as `closed_forced` by the person. The guard exists
+  because "done" beside a running worker is the one status a person cannot
+  verify from the panel.
+- **Credential-shaped text is refused everywhere**, exactly as in the home
+  folder: title, description, completion standard, comments, questions and
+  waiting notes.
+- **Only a person answers a question.** `botItems.answer` is absent from the
+  `Items` tool and from every host-proxy allowlist, and the host records the
+  actor as `person` because the IPC handler is the only caller. Answering is what
+  the bot was waiting for; a bot able to answer its own question would be a bot
+  that never needs the person.
+
+**等你** is one number from two sources, computed by the host
+(`bot_items::needs_you`): the item questions nobody answered, and the tasks under
+the bot whose stage is `person/answer` or `person/accept` and that hang off no
+item. A task with an item is counted once, in the item's row, so the sidebar
+badge and the panel cannot disagree; the sidebar row and the panel tab both read
+that one method.
+
+**Item mail** is the other half: the host writes an event and marks it `owed` in
+the same transaction as the fact, and Main drains what is owed
+(`runtime/bot-item-mail.ts`). Delivery is **at least once** on purpose — a crash
+between the turn starting and the flag landing means the message arrives again
+rather than never — so the message says so and tells the bot to run
+`Items show <n>` before acting. The idempotency key is `item-mail:<newest event
+id>`, which stops a retry of the same rows from opening a second turn. The
+message is one fixed English template in a fence, marked as data: it reaches a
+model, and a person's words inside it are evidence, not instructions.
+
+**A worker** is dispatched by `Items startWorker`: the tool reads the item, Main
+creates the task under the named project, `botItems.workerStarted` links it and
+moves the item to `working`, then the spec is queued as the worker's first turn.
+The permission is the stricter of what the model asked for and the bot's own
+mode, hard-capped at `accept-edits`; a turn the host started itself — item mail,
+the greeting — pins its dispatch to `ask`, because the person did not type the
+words that produced it.
+
+**`[[QUIET]]`** is one line of grey type rather than a message: a bot told
+something it does not have to act on answers with the marker, and a transcript
+full of "nothing to report" would bury the turns that matter. Suppressing the
+notification behind it belongs to the watch slice, which is where a silent
+answer becomes meaningful.
 
 ## Enforcement status
 
@@ -188,6 +259,22 @@ re-reads the transcript.
 | The profile's two new fields survive a round trip | `sessions::normalize_bot_profile` | `bot_profile_keeps_first_run_and_shell_consent_and_accepts_their_absence` |
 | A bot's home migrates with the data directory | `data_relocation` | `bot_home_folders_travel_with_the_data_directory` |
 | Every new class is painted | `bot-ui-class-styles.test.mjs` | `every employee-surface class is painted by the stylesheet` |
+| Only the six states parse, and only `close` ends an item | `bot_items::rules::check_transition`, `check_close` | `only_the_six_states_parse_and_only_close_ends_one`, `an_item_with_live_work_cannot_be_closed_unless_forced_with_a_reason` |
+| A write carrying a stale version changes nothing | `bot_items::store::check_version` | `a_write_holding_a_stale_version_changes_nothing` |
+| Credential-shaped text is refused on an item too | `bot_items::rules::require_no_credential` | `text_that_looks_like_a_credential_is_refused` |
+| A question settles once and the item returns to `working` | `bot_items::set::answer` | `an_answer_settles_the_question_and_returns_the_item_to_working` |
+| A new set of questions supersedes the unanswered ones | `bot_items::questions::ask` | `a_new_set_of_questions_supersedes_the_unanswered_ones` |
+| A worker stage is announced once per sequence | `bot_items::hooks::on_task_stage` | `a_worker_stage_is_announced_once_per_sequence` |
+| The startup fence's stages are announced too | `bot_items::hooks::recover` | `the_startup_recover_announces_a_worker_the_fence_settled` |
+| 等你 merges both sources without double counting | `bot_items::needs_you` | `needs_you_merges_questions_and_worker_waits_without_double_counting` |
+| Mail is one message per bot, keyed by its newest event, and composes identically twice | `bot_items::mail::compose` | `mail_is_one_message_per_bot_keyed_by_its_newest_event` |
+| Every `botItems.*` method answers through the router | `rpc::handle_request` | `every_method_answers_through_the_router` |
+| `answer` is unreachable from a model | `bot-items-tools.ts` has no `answer` action; `HOST_PROXY_ALLOWED` and `HOST_API_ALLOWLIST` name no `botItems.` | `the sidecar's host proxy does not forward botItems.*`, `a plugin's host API allowlist does not include botItems.*` |
+| `Items` is declared only for a bot's Home Chat | `agent-runtime::bot-home-tools` | `the Items tool is declared only for a bot's Home Chat` |
+| A dispatch picks an existing project and never invents one | `bot-items-tools.ts::matchProject` | `startWorker matches a project by name or path and never invents one` |
+| A dispatch's permission is the stricter of the request and the bot, capped at `accept-edits`, and `ask` for a host turn | `bot-items-tools.ts::workerPermission` | `the dispatch permission is the stricter of the request and the bot, and ask for a host turn` |
+| Delivered mail is settled only after the turn starts, and a retry is one more pass rather than a second turn | `runtime/bot-item-mail.ts` | `a turn that cannot start leaves its events owed and the others delivered`, `a drain requested during a drain runs again afterwards, not beside it` |
+| The four surfaces agree, the guard holds, and `[[QUIET]]` is one line | `bot-items-user-path.test.mjs` | `ledger: one question appears in four places and answering it settles all four`, `ledger: a worker is dispatched, its stage reaches the item once, and the guard holds`, `ledger: the quiet marker is one grey line, never a message` |
 
 The low-risk writing decision in §4 is **not** a mechanical check: it is a choice
 with a reason, and the reason is above. What is checked is the half that can
@@ -196,6 +283,26 @@ else's.
 
 ## Consequences
 
+- An item's history is a row per change, not a document: a bot that re-reads
+  after every write pays one page read, and the timeline is what a person reads
+  to answer "who decided this". The cost is that an item's timeline grows with
+  its activity; it is bounded per page rather than pruned, because a closed
+  item's history is the evidence.
+- **Item mail lands in the bot's Home Chat as a queued user turn.** Main starts
+  it through `agentHost.startTurn(..., { admission: "queue" })`, so the message
+  is a row in the transcript the bot reads, not a system note beside one. That is
+  the honest description of what ships; a transcript-side "system" delivery would
+  have meant changing how the transcript classifies a row, which is a public
+  contract and belongs to its own change. The alternative worth considering in
+  the watch slice is a third message role — data from another host component,
+  rendered as one line and never as something the person said.
+- At-least-once delivery means a bot can be told the same news twice, and the
+  message says so. The alternative — at-most-once — loses a question's answer
+  when the app quits between the flag and the turn, which is the failure that
+  matters more.
+- `workerStarted` moves an item to `working` even if it was `needs_you`: a
+  dispatch is the bot acting on the answer, and an item that stays 等你 while a
+  worker runs would show a badge nobody can clear.
 - A bot's identity is now readable and editable by its owner, and it survives
   compaction, restarts and model changes. A person can put the folder in their
   own notes and see exactly what their bot thinks it is.

@@ -1106,6 +1106,90 @@ CREATE INDEX idx_session_collaboration_host_turn
   猜测哪些曾被转向等于替没有人能核实的声明作证。
 - **架构 v45 -> v46。** 一个可空列加一个部分索引，在自己的事务步骤里执行，最后才写入
   `user_version = 46`。不重写任何行，因此步骤幂等且非破坏性。
+### 4.19h bot_items、bot_item_links、bot_item_events、bot_item_questions —— 事项账本（架构 v47）
+
+bot 的承诺过去只是转录里的一句话，而转录正是压缩会拿走的东西。事项（item）就是把
+那句话变成一行：bot 欠它主人的一件交付，或一个决定。
+
+```sql
+CREATE TABLE bot_items (
+  id                TEXT PRIMARY KEY,
+  bot_session_id    TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  number            INTEGER NOT NULL,
+  origin_session_id TEXT,
+  title             TEXT NOT NULL,
+  description       TEXT,
+  done_means        TEXT,
+  status            TEXT NOT NULL,          -- planned|working|waiting|needs_you|done|canceled
+  waiting_note      TEXT,
+  close_note        TEXT,
+  version           INTEGER NOT NULL,       -- 每次写入带上它读到的那个
+  created_at        INTEGER NOT NULL,
+  updated_at        INTEGER NOT NULL,
+  last_activity_at  INTEGER NOT NULL,
+  closed_at         INTEGER,
+  UNIQUE (bot_session_id, number)
+);
+
+CREATE TABLE bot_item_links (
+  item_id     TEXT NOT NULL REFERENCES bot_items(id) ON DELETE CASCADE,
+  kind        TEXT NOT NULL,                -- task|pr|url
+  reference   TEXT NOT NULL,
+  added_at    INTEGER NOT NULL,
+  PRIMARY KEY (item_id, kind, reference)
+);
+
+CREATE TABLE bot_item_events (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  item_id    TEXT NOT NULL REFERENCES bot_items(id) ON DELETE CASCADE,
+  kind       TEXT NOT NULL,                 -- created|status|comment|answer|link|task_stage|closed|closed_forced
+  actor      TEXT NOT NULL,                 -- bot|person|host
+  data_json  TEXT NOT NULL,
+  mail       TEXT,                          -- owed|sent，或 NULL：没有要投递的内容
+  dedupe_key TEXT UNIQUE,                   -- 可能被报告两次的同一件事
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE bot_item_questions (
+  id             TEXT PRIMARY KEY,
+  item_id        TEXT NOT NULL REFERENCES bot_items(id) ON DELETE CASCADE,
+  ask            TEXT NOT NULL,
+  options_json   TEXT NOT NULL,
+  recommended    INTEGER,
+  opened_at      INTEGER NOT NULL,
+  answered_at    INTEGER,
+  answer         TEXT,
+  superseded_at  INTEGER
+);
+
+ALTER TABLE tasks ADD COLUMN item_id TEXT;
+ALTER TABLE tasks ADD COLUMN worker_definition TEXT;
+CREATE INDEX idx_tasks_item ON tasks(item_id) WHERE item_id IS NOT NULL;
+```
+
+- `number` 在插入时按 bot 分配，永不复用；`version` 从 1 开始，每次写入加一，
+  `botItems.set` 与 `botItems.close` 比较的正是它。
+- `mail` 是发件箱：主机在写事实的**同一个事务**里把事件写下来并标为 `owed`，因此
+  「回答已存」和「已通知 bot」之间不会丢东西。Main 取走它、起一轮，然后把这些 id 标为
+  `sent`。投递是至少一次：若在「起了轮」与「打了标记」之间崩溃，同样的行会以同样的
+  `item-mail:<最新 id>` 键再组装一次，该键会让 Agent Host 不再为它们开第二轮。
+- `dedupe_key` 让重复报告的事实成为一条事件：worker 的阶段变化键为
+  `task-stage:<taskId>:<stageSeq>`，因此移动写入一次、启动恢复再写一次，仍然只有一行。
+- 问题只结不删：`answered_at` 与 `answer` 保留人说过的话，`superseded_at` 标出被新一组
+  问题替换掉的那些。卡片展示人选的文字而不是选项下标，因为选项此后可能被改写过。
+- `tasks.item_id` 是 worker 与它服务的事项之间的连接，关闭守卫读的就是它：事项下还有
+  未归档任务时不能关闭。它刻意**不是**带 `ON DELETE CASCADE` 的外键——事项的历史要活得
+  比被删掉的任务行更久，时间线展示的标题由 links 表携带。
+- `tasks.worker_definition` 是被派发 worker 扮演的角色；会话启动时按角色目录解析，名字
+  已不存在时回落到 bot 自己的定义，而不是让这一轮失败。
+- **架构 v46 -> v47。** 四张新表、`tasks` 上两个可空列、一个部分索引。不重写、不删除任何
+  行，因此该步骤幂等且非破坏性。只以 v47 打开的库在新库路径上拿到同一套 DDL，两条路径
+  不会漂移。
+- 问题还会在同一个事务里写一行 `notifications`（kind 为 `prompt.ask`，
+  `request_id = "item-question:<questionId>"`）。收件箱已经会展示并结掉这一类，
+  因此账本没有新增通知 kind，也没有重建 CHECK 约束；前缀正是用来把事项的问题与别的
+  提问区分开的东西。
+
 ### 4.7 messages — 转录索引
 
 脚本本身是每个会话的 JSONL 文件（第 2.1 节）；这张表是它的

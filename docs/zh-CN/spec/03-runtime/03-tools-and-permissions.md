@@ -741,6 +741,39 @@ host-core 通过与其他桌面自持工具相同的 `tools.execute` 闸门授�
 [Agent 运行时 §5f.4](/zh-CN/spec/03-runtime/02-agent-runtime)；模型与角色规则见 ADR
 [session-create-model-and-role](/adr/session-create-model-and-role)。
 
+## Bot 的事项账本
+
+`Items` 是 bot 谈论「它欠了什么」的唯一工具，且只存在于 bot 的 Home Chat
+（ADR bot-home-items-waits §7）：声明 `BotSoul` 与 `BotMemory` 的那张上限表在同一个
+地方声明 `Items`，普通会话的上限表里没有它。
+
+| 动作 | 做什么 | 风险 |
+|---|---|---|
+| `list`、`show` | 读账本，或读一件事项及其时间线 | 低 |
+| `add` | 记下一件事项：标题、说明、完成标准 | 低 |
+| `set` | 改状态、留一条评论、开一组问题 | 低 |
+| `comment` | 以 `bot` 身份往时间线加一行 | 低 |
+| `link` | 挂一个 PR 或任意链接 | 低 |
+| `done`、`cancel` | 关闭事项；`cancel` 需要原因 | 中 |
+| `startWorker` | 在已有项目里建任务，并把 spec 作为它的第一轮发出 | 高 |
+
+有两条事实让这条边界可信，而且都是被检查的，不是被承诺的：
+
+- **`answer` 不是一个动作。** 回答问题是人做的事：它只经 IPC 到达主机，主机因为那个
+  处理函数是唯一调用方而把身份记为 `person`。一个能回答自己问题的模型，就是一个永远
+  不需要人的模型。
+- **bot 会话来自传输层，绝不来自参数。** 一次工具调用无法指名另一个 bot 的账本。
+
+`startWorker` 指名的项目必须已经存在——名字或路径匹配不上时会拒绝并列出存在的项目，
+因为「派发到看起来差不多对的项目」正是 worker 跑进错误仓库的原因。它申请的权限取
+「请求」与「bot 自身模式」中更严的那个，硬上限是 `accept-edits`：bot 开的 worker
+永远不是 `auto`，因为人没有看到产生它的那个请求。由宿主自己发起的那一轮（事项消息、
+开场白），派发权限固定为 `ask`，因为那句话不是人打的。
+
+它做的每一次写入都会发出 `botItemsChanged`，所以此刻打开着的面板会重读，而不是显示一份
+已经被 bot 替换掉的副本。看起来像凭据的文本会以 `MEMORY_CREDENTIAL_DETECTED` 被拒绝，
+覆盖该工具能写的每一个字段。
+
 ## 学习记忆与历史召回
 
 `SessionHistorySearch` 与 `MemorySearch` 是读取过往会话所学内容的内置按需工具，

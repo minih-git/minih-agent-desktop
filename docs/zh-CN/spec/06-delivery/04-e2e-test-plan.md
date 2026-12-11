@@ -11075,3 +11075,72 @@ host-created files. The full app's file-preview viewer is covered separately.
   任务通知和权限卡截图。
 - **状态**：由 `scripts/e2e-plugin-tasks.mjs` 自动化；候选版本验收仍须明确被测
   提交和基线。
+
+## E2E-BOT-item-question-answered-once-everywhere
+
+- **前置条件**：一个还没有任何事项的 bot，它的 Home Chat 已打开，右侧面板停在
+  `Home` 页签。
+- **步骤**：1) bot 调 `Items add`，再调 `Items set` 把状态改为 `needs_you` 并提一个
+  带两个选项的问题。2) 读侧栏那行、面板页签、`等你` 卡片和通知中心。3) 点推荐的选项。
+  4) 再读这四处，然后读 bot 的会话。
+- **预期**：步骤 2 在一次读数里给出同一个数字出现在三处——侧栏角标、面板页签角标，以及
+  通知中心一行 `prompt.ask`——并在「等你」下画一张卡片，含问题、选项和推荐项上的「建议」。
+  步骤 3 立刻把卡片置灰并显示「已回答：<所选>」，不必等主机；步骤 4 中角标、页签角标和
+  收件箱行都无刷新消失，而卡片保留人选的原文。事项回到 `working`，时间线多一条
+  `person` 的 `answer` 事件，bot 收到一轮事项消息——带围栏、标明是数据——内容含所选答案。
+  再取一次不会有任何投递。
+- **自动化**：`crates/host-core/src/bot_items/tests.rs`
+  （`an_answer_settles_the_question_and_returns_the_item_to_working`、
+  `needs_you_merges_questions_and_worker_waits_without_double_counting`、
+  `mail_is_one_message_per_bot_keyed_by_its_newest_event`）与
+  `apps/desktop/test/bot-items-user-path.test.mjs`（「ledger: one question appears
+  in four places and answering it settles all four」）。
+- **关联规格**：`03-runtime/06-host-rpc-protocol.md`（Bot 事项账本）、
+  `03-runtime/04-data-storage.md` §4.19h、`04-ux/01-ui-ia.md` §3.2a、
+  ADR bot-home-items-waits §7
+- **验收**：A（数据安全）、F（持久化）、C（对话与流）
+- **里程碑**：Super Agent v2，切片 2
+- **状态**：已自动化。四处界面在 preload 接缝处以脚本化主机验证，规则与消息文本在
+  host-core 中验证；本片开发期间另外用真实二进制跑通过一次桌面路径。
+
+## E2E-BOT-worker-delivery-wakes-bot-once
+
+- **前置条件**：一个 bot，一件事项，一个已存在的项目，没有正在跑的 worker。
+- **步骤**：1) bot 调 `Items startWorker` 并指名该项目。2) 读事项与项目的对话列表。
+  3) 把 worker 的任务移到 `person/accept`。4) 读事项时间线，再把同一个任务移到
+  `person/accept`。
+- **预期**：步骤 2 在项目下有一个任务、事项上有一条指名它的 `task` 链接，事项为
+  `working`。步骤 3 在时间线上正好写一条 `task_stage` 事件，并欠 bot 一轮消息；
+  步骤 4 什么都不写，因为钩子按阶段序号去重。指名一个不存在的项目会被拒绝并列出存在的
+  项目；申请的权限永远不高于 bot 自己的模式，也不高于 `accept-edits`。
+- **自动化**：`crates/host-core/src/bot_items/tests.rs`
+  （`a_worker_stage_is_announced_once_per_sequence`、
+  `the_startup_recover_announces_a_worker_the_fence_settled`）与
+  `apps/desktop/test/bot-items-user-path.test.mjs`（「ledger: a worker is
+  dispatched, its stage reaches the item once, and the guard holds」、「ledger: the
+  dispatch never asks for more than the guard allows」）。
+- **关联规格**：`03-runtime/06-host-rpc-protocol.md`（Bot 事项账本）、
+  `03-runtime/03-tools-and-permissions.md`（Bot 的事项账本）、
+  ADR bot-home-items-waits §7
+- **验收**：C（对话与流）、F（持久化）
+- **里程碑**：Super Agent v2，切片 2
+- **状态**：两层均已自动化。worker 真正跑一轮模型不在本场景内，它走既有的任务路径。
+
+## E2E-BOT-item-cannot-close-with-live-worker
+
+- **前置条件**：一件挂着未归档任务的事项，以及一件没有在跑的活的事项。
+- **步骤**：1) 打开第一件事项的详情页。2) 点「取消这件事」并确认。3) 归档 worker 后，
+  带原因关闭该事项。
+- **预期**：步骤 1 在点击之前就把守卫写成一句带 worker 名字的话，`botItems.close`
+  返回 `1027 ITEM_HAS_LIVE_WORK`。步骤 2 关不掉：二次确认是替人再问一次，不是覆盖。
+  步骤 3 以 `done` 关闭，时间线写一条 `person` 的 `closed` 事件，事项进入「最近完成」。
+  没有在跑的活的那件事项一步就能关闭。
+- **自动化**：`crates/host-core/src/bot_items/tests.rs`
+  （`an_item_with_live_work_cannot_be_closed_unless_forced_with_a_reason`）与
+  `apps/desktop/test/bot-items-user-path.test.mjs`（「ledger: a worker is
+  dispatched, its stage reaches the item once, and the guard holds」）。
+- **关联规格**：`03-runtime/06-host-rpc-protocol.md`（错误 1027）、
+  `04-ux/01-ui-ia.md` §3.2a、ADR bot-home-items-waits §7
+- **验收**：A（数据安全）、C（对话与流）
+- **里程碑**：Super Agent v2，切片 2
+- **状态**：已自动化。面板上的确认由真实点击驱动，拒绝断言的是主机自己的错误码。
