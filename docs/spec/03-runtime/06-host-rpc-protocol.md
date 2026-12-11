@@ -848,7 +848,11 @@ or general MCP operations:
 - `task.restart` — start a task again after the startup fence interrupted it. The
   host writes one new delivery from the same sender with the same Mandate,
   re-points `tasks.delivery_id` at it and leaves it `queued`; the operation is
-  idempotent per interrupted delivery, so a double click is one restart.
+  idempotent per interrupted delivery, so a double click is one restart. It answers
+  `{ task, delivery }`, and Main starts that row: the host wrote it, so Main never
+  sends one of its own. The new delivery keeps the replaced row's
+  `notifyOnCompletion`, so work a reassignment handed over stays silent when it
+  finishes while a card-dispatched task still reports its result.
 - `task.waiting.open` — a **task session** is blocked on one structured request.
   `sessionId`, `requestId`, `kind` (`ask` | `permission`), and the request's own
   words: the AskTool `question` with its `options`, or the permission's `toolName`
@@ -941,11 +945,14 @@ or general MCP operations:
 - `task.reassign` — the same work, under somebody else: the host creates a **new**
   task under the employee the person picked, at `origin = direct`, carrying the
   original goal (the mandate's goal, else the person's words, else the title) and
-  the same repository, and Main starts its first turn. There is no card and no
-  second confirmation: the click that names the employee is the decision. The
-  original task is untouched and is not archived. The call runs git twice — resolve
-  the repository, prepare the new workspace — outside the state lock, so the row it
-  answers with is ready to run.
+  the same repository, **and writes the delivery that starts it in the same
+  transaction**. There is no card and no second confirmation: the click that names
+  the employee is the decision. The answer is `{ task, reassignedFrom, delivery }`,
+  the same `delivery` shape `task.restart` answers with, and Main only starts that
+  row (see "The delivery a click writes, and who starts it"). The original task is
+  untouched and is not archived. The call runs git twice — resolve the repository,
+  prepare the new workspace — outside the state lock, so the row it answers with is
+  ready to run.
 - Stage notices — a task that stops making progress on its own reaches the person
   through the notification inbox, not a conversation: one `task.failed` row whose
   `error_code` is `TASK_FAILED`, `TASK_BLOCKED` or `TASK_INTERRUPTED` and whose
