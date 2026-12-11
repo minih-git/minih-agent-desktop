@@ -799,7 +799,9 @@ export function createSidecarRuntime({
     "Wait",
     createWaitTool({
       call: botItems.call,
-      announce: (botSessionId) => sendToRenderer(IPC.event.botItemsChanged, { botSessionId }),
+      // The panel's 自动运行 group follows `botWaitsChanged`; arming or
+      // cancelling a wait leaves every item row where it was.
+      announce: (botSessionId) => sendToRenderer(IPC.event.botWaitsChanged, { botSessionId }),
       log: (message, data) => logger.app("session", "warn", message, { data }),
     }),
   );
