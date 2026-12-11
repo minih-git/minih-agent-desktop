@@ -1067,8 +1067,9 @@
   font-style: italic;
 }
 
-/* 等你, beside the row: the panel's own count, in the sidebar. */
-.sidebar-bot-home-badge {
+/* 等你, beside the row and on the verb: the panel's own count, in the sidebar. */
+.sidebar-bot-home-badge,
+.bot-needs-tab-badge {
   margin-left: auto;
   min-width: 16px;
   padding: 0 4px;

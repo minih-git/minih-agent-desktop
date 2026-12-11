@@ -46,6 +46,7 @@ import {
 import { ReviewTab } from "./ReviewTab";
 import { FilesTab } from "./FilesTab";
 import { BotHomePanel } from "../../features/bots/BotHomePanel";
+import { BotNeedsYouTabBadge } from "../../features/bots/BotNeedsYouTabBadge";
 import { PluginViewTab } from "./PluginViewTab";
 import { SubagentTranscriptTab } from "./SubagentTranscriptTab";
 import { SessionSubagentRoster } from "./SessionSubagentRoster";
@@ -964,6 +965,9 @@ function LocalWorkPanel({
                       >
                         <Icon size={14} />
                         <span className="work-panel-tab-label">{label}</span>
+                        {tab.kind === "botHome" ? (
+                          <BotNeedsYouTabBadge botSessionId={tab.resource ?? ""} />
+                        ) : null}
                       </button>
                       <button
                         type="button"
