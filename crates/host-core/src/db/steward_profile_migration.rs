@@ -224,8 +224,9 @@ mod tests {
         // The step stamps 42; newer steps own the head (v43 adds the plugin
         // capability columns and tables, v44 the session origin, v45 the
         // delegate role a session acts in, v46 the turn carrying a steered
-        // delivery).
-        assert_eq!(SCHEMA_VERSION, 46);
+        // delivery, v47 the bot item ledger and the two `tasks` columns that
+        // put a worker under an item).
+        assert_eq!(SCHEMA_VERSION, 47);
     }
 
     #[test]

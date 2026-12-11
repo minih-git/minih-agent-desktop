@@ -185,7 +185,15 @@ impl Database {
                 // schedules and TCP usage live in. The same DDL the v42 -> v43
                 // step applies, so a new file ends up where the chain does.
                 tx.execute_batch(&plugin_task_ddl())?;
+                // The bot's item ledger (schema v47): four tables, and the two
+                // columns that put a task under an item. The same DDL the
+                // v46 -> v47 step applies, so a new file ends up where the
+                // chain does. The item tables come first: `tasks.item_id`
+                // references them.
+                tx.execute_batch(BOT_ITEMS_DDL)?;
+                tx.execute_batch(&bot_items_task_ddl())?;
                 tx.execute_batch(TASK_PLUGIN_INDEXES)?;
+                tx.execute_batch(PLUGIN_CAPABILITY_TABLES_DDL)?;
                 tx.execute_batch(PLUGIN_CAPABILITY_TABLES_DDL)?;
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
                 tx.commit()?;
@@ -437,6 +445,13 @@ impl Database {
             // so a steered delivery stops looking queued and the next drain
             // cannot deliver it a second time. No row is rewritten.
             super::steered_delivery_migration::migrate(&conn, path)?;
+        }
+        if migrated_version <= 46 {
+            // The bot's item ledger (ADR bot-home-items-waits §5): four tables,
+            // and two nullable columns on `tasks` that put a worker under an
+            // item. Every statement is additive and `IF NOT EXISTS`, so a
+            // long-lived file keeps every row it had, and a re-run is a no-op.
+            super::bot_items_migration::migrate(&conn, path)?;
         }
         let db = Self { conn, data_dir };
         db.boot_maintenance()?;
