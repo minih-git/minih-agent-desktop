@@ -268,14 +268,18 @@ export function parsePluginViewRef(
  * Runtime state can briefly outlive a renderer update. Unknown tab kinds must
  * be ignored rather than handed to a component lookup that expects a known
  * icon and renderer.
+ *
+ * Every kind the union above declares belongs here. A kind that renders but is
+ * missing from this list is dropped before the panel sees it, which is a tab
+ * the product opens and then silently discards.
  */
 export function isKnownWorkPanelTab(tab: WorkPanelTab): boolean {
   return (
     Boolean(tab) &&
     (tab.kind === "new" || tab.kind === "review" ||
       tab.kind === "file" || tab.kind === "plugin" ||
-      tab.kind === "subagent" ||
-      tab.kind === "sideNotes")
+      tab.kind === "subagent" || tab.kind === "sideNotes" ||
+      tab.kind === "botHome")
   );
 }
 

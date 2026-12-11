@@ -37,12 +37,15 @@ import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 import { catalogs, flattenCatalog } from "@minih-agent/i18n";
 import { IPC } from "@minih-agent/shared";
-import { SidebarBotsSection } from "../../apps/desktop/src/features/bots/SidebarBotsSection";
+import { Sidebar } from "../../apps/desktop/src/components/Sidebar";
+import { Composer } from "../../apps/desktop/src/components/Composer";
+import { WorkPanel } from "../../apps/desktop/src/components/workpanel/WorkPanel";
 import { BotHomeGroup } from "../../apps/desktop/src/features/bots/BotHomeGroup";
 import { BotCreateDialog } from "../../apps/desktop/src/features/bots/BotCreateDialog";
 import { BotProfilePage } from "../../apps/desktop/src/features/bots/BotProfilePage";
-import { BotHomePanel } from "../../apps/desktop/src/features/bots/BotHomePanel";
 import { ConversationTopbar } from "../../apps/desktop/src/components/ConversationTopbar";
+import { botHomeWorkPanelTab } from "../../apps/desktop/src/lib/work-panel-tabs";
+import { EmployeeTitlebar } from "../../apps/desktop/src/features/bots/EmployeeTitlebar";
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 
 await i18n.use(initReactI18next).init({ lng: "zh-CN", keySeparator: false,
@@ -87,9 +90,18 @@ window.minihAgent = {
   on: () => () => undefined,
   async invoke(channel, input) {
     calls.push({ channel, input });
-    if (channel === IPC.invoke.botList) return { ok: true, data: { bots } };
+    if (channel === IPC.invoke.botList) {
+      return { ok: true, data: { bots: window.__emptyRoster ? [] : bots } };
+    }
     if (channel === IPC.invoke.taskList) return { ok: true, data: { tasks: [] } };
     if (channel === IPC.invoke.providersList) return { ok: true, data: { providers: [] } };
+    // The dock's own furniture reads these on mount. A bot with no delegated
+    // work and no background command is the ordinary case, and an unanswered
+    // call would paint the roster's error row in every picture.
+    if (channel === IPC.invoke.sessionDelegations) {
+      return { ok: true, data: { sessionId: input?.sessionId ?? "", messages: [] } };
+    }
+    if (channel === IPC.invoke.backgroundTasksList) return { ok: true, data: { tasks: [] } };
     if (channel === IPC.invoke.botHomeCall) {
       const which = input?.botSessionId === legacy.sessionId ? SOUL_LEGACY : SOUL_FRESH;
       switch (input?.method) {
@@ -118,7 +130,8 @@ async function until(predicate, label) {
     if (value) return value;
     await frame();
   }
-  throw new Error("timed out waiting for " + label + ": " + document.body.textContent);
+  throw new Error("timed out waiting for " + label + ": " + document.body.textContent
+    + " | lastError=" + lastError);
 }
 function finishAnimations() {
   for (const animation of document.getAnimations()) {
@@ -127,6 +140,15 @@ function finishAnimations() {
     try { animation.finish(); } catch { /* idle or infinite */ }
   }
 }
+// A surface that throws while mounting paints nothing at all, so the reason is
+// captured and repeated in the timeout message instead of a blank picture.
+let lastError = null;
+window.addEventListener("error", (event) => {
+  lastError = String((event.error && (event.error.stack || event.error.message)) || event.message);
+});
+window.addEventListener("unhandledrejection", (event) => {
+  lastError = String(event.reason && event.reason.message ? event.reason.message : event.reason);
+});
 
 let rootNode = null;
 function mount(element) {
@@ -136,87 +158,168 @@ function mount(element) {
   rootNode = createRoot(container);
   flushSync(() => rootNode.render(element));
 }
+// One dialog at a time: a previous scene may have mounted its own root outside
+// the shell, and leaving it up would paint two dialogs in one picture.
+let extraRoot = null;
+function mountExtra(element) {
+  if (extraRoot) {
+    flushSync(() => extraRoot.unmount());
+    extraRoot = null;
+  }
+  for (const node of document.querySelectorAll("[data-shot-extra]")) node.remove();
+  if (!element) return;
+  const host = document.createElement("div");
+  host.setAttribute("data-shot-extra", "");
+  document.body.appendChild(host);
+  extraRoot = createRoot(host);
+  flushSync(() => extraRoot.render(element));
+}
 
-function store(sessionId) {
+// The store the shell normally boots with, then only the fields a picture needs
+// moved: a scene must not invent a layout the product would not reach.
+const baseState = useAppStore.getState();
+
+function store(options) {
+  const { sessionId, panel } = options || {};
+  const tab = panel ? botHomeWorkPanelTab(sessionId) : null;
   useAppStore.setState({
+    ...baseState,
     sessions: bots.map((bot) => ({ id: bot.sessionId, title: bot.title, role: "bot",
       projectPath: null, createdAt: bot.createdAt, updatedAt: bot.updatedAt })),
     activeSessionId: sessionId ?? null,
     page: "chat",
     botProfileSessionId: null,
-    workspace: null,
-    providers: [],
-    providerModels: {},
+    // Two projects and a handful of sessions, so the sidebar shows the shape it
+    // has in use: Bots, then projects, then their threads.
+    workspace: { path: "/repo/Minih-Agent-Desktop", name: "Minih-Agent-Desktop" },
+    openProjects: [
+      { path: "/repo/Minih-Agent-Desktop", name: "Minih-Agent-Desktop" },
+      { path: "/repo/Minih-Router", name: "Minih-Router" },
+    ],
+    openProjectPaths: ["/repo/Minih-Agent-Desktop", "/repo/Minih-Router"],
+    activeProjectPath: "/repo/Minih-Agent-Desktop",
+    projectMeta: {},
+    sessionMeta: {},
+    providers: [{
+      id: "minih-router", name: "Minih Router", enabled: true, hasSecret: true,
+      models: [
+        { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash", thinkingLevels: [] },
+        { id: "gemini-3.8-pro", label: "Gemini 3.8 Pro", thinkingLevels: [] },
+      ],
+    }],
+    providerModels: { "minih-router": [
+      { modelId: "gemini-3.8-flash", displayName: "Gemini 3.8 Flash" },
+      { modelId: "gemini-3.8-pro", displayName: "Gemini 3.8 Pro" },
+    ] },
     loadProviderModels: async () => ({}),
-    settings: {},
+    settings: { defaultProviderId: "minih-router", defaultModelId: "gemini-3.8-flash" },
+    plugins: [],
+    isRunning: false,
+    messages: [],
+    retainedSessionIds: sessionId ? [sessionId] : [],
+    loadingSessionIds: [],
+    selectingSessionId: null,
     sendPrompt: async () => true,
     selectSession: async () => undefined,
     setBotProfile: () => undefined,
     setPage: () => undefined,
+    showToast: () => undefined,
+    renameSession: async () => undefined,
     openWorkPanelTab: () => undefined,
     closeWorkPanelTab: () => undefined,
-    activeWorkPanelTabId: null,
-    showToast: () => undefined,
+    activateWorkPanelTab: () => undefined,
+    setWorkPanelWidth: () => undefined,
+    // The dock is the person's; a picture that shows it has it open already.
+    workPanelOpen: Boolean(tab),
+    workPanelTabs: tab ? [tab] : [],
+    activeWorkPanelTabId: tab ? tab.id : null,
+    workPanelContexts: {},
+    workPanelWidth: 320,
+    workPanelMaximized: false,
   });
 }
 
-// The sidebar block as the shell mounts it: the Bots group and the one dialog
-// its `+` opens.
-const sidebar = () => React.createElement(SidebarBotsSection, {
-  activeSessionId: null,
-  onOpenSession: () => undefined,
+// The sidebar the shell mounts, with the store behind it: navigation rows, the
+// Bots group and two projects' threads, which is the column's real shape.
+const sidebar = () => React.createElement(Sidebar, {
+  sidebarWidth: 260, widthMax: 460, sidebarToggleShortcut: "⌘B",
+  onToggleSidebar: () => undefined, onWidthChange: () => undefined,
+  onWidthCommit: () => undefined, onResizeCollapse: () => undefined,
 });
 
-const homeChat = (bot) => React.createElement("div", { className: "app-shell" },
-  React.createElement("aside", { className: "sidebar sidebar-surface" },
-    React.createElement("div", { className: "shot-sidebar-body" }, sidebar())),
+// The dock as the shell mounts it: the real WorkPanel, reading the active tab
+// from the store, so a bot's Home panel appears where the product puts it.
+const panel = () => React.createElement(WorkPanel, {
+  containerWidth: 1440, sidebarWidth: 260, sidebarCollapsed: false,
+  onAutoCollapseSidebar: () => undefined,
+});
+
+// The conversation: the real header, a question and its answer, and the real
+// composer the person types into.
+const conversation = () => [
+  React.createElement(ConversationTopbar, {
+    sidebarCollapsed: false, workPanelOpen: true,
+    onToggleSidebar: () => undefined, onNewTask: () => undefined,
+    onOpenSearch: () => undefined,
+  }),
+  React.createElement("div", { className: "route-surface route-page shot-stack" },
+    React.createElement("div", { className: "shot-turn" },
+      React.createElement("p", { className: "shot-user" },
+        "1.14.2 发完了。device-relay 那个测试又偶发超时，帮我盯一下，能修就修。"),
+      React.createElement("p", { className: "shot-bot" },
+        "派了一个 worker 去查：测试里固定睡 5 秒，CI 慢机上不够，改成等 relay 事件就好。"
+        + "结果会记在这件事上，PR 的 CI 一结束我回来。")),
+    React.createElement("div", { className: "shot-spacer" })),
+  React.createElement(Composer, { variant: "docked" }),
+];
+
+const shell = () => React.createElement("div", { className: "app-shell" },
+  sidebar(),
+  React.createElement("section", { className: "main-pane" }, ...conversation()),
+  ...(useAppStore.getState().workPanelOpen ? [panel()] : []));
+
+// The shell with nothing said in it yet: the sidebar, and the pane that says
+// what a bot is. Prototype screen 1 before anything is created.
+const emptyShell = () => React.createElement("div", { className: "app-shell" },
+  sidebar(),
   React.createElement("section", { className: "main-pane" },
-    React.createElement(ConversationTopbar, {
-      sidebarCollapsed: false, workPanelOpen: Boolean(bot.panel), onToggleSidebar: () => undefined,
-      onNewTask: () => undefined, onOpenSearch: () => undefined,
-    }),
+    React.createElement("div", { className: "main-titlebar" }),
     React.createElement("div", { className: "route-surface route-page shot-stack" },
-      React.createElement("div", { className: "shot-turn" },
-        React.createElement("p", { className: "shot-user" }, "今天先带我看一下这个仓库的发布流程。"),
-        React.createElement("p", { className: "shot-bot" },
-          "记住了：Rust 是 1.95，PR 先看 Windows 那条。发布流程我写成 memory/release-train.md，下次直接用。")),
-      React.createElement("div", { className: "shot-spacer" })),
-    ...(bot.panel
-      ? [React.createElement("section", { className: "work-panel shot-panel" },
-          React.createElement(BotHomePanel, { botSessionId: bot.sessionId }))]
-      : [])));
+      React.createElement("p", { className: "shot-empty" }, i18n.t("bots.home.emptyMain")))));
 
 async function scene(kind) {
+  // Nothing from the previous picture may survive into this one: a dialog
+  // mounted outside the shell would sit on top of a scene that never opened it.
+  mountExtra(null);
+  // One flag per scene: only the empty-roster picture asks for no bots.
+  window.__emptyRoster = false;
   if (kind === "sidebar-empty") {
+    // The Bots group on a fresh install: one row, and it is the way in. The
+    // center pane says what a bot is, because no conversation exists yet.
+    window.__emptyRoster = true;
     store();
-    mount(React.createElement("div", { className: "shot-sidebar" },
-      React.createElement(BotHomeGroup, {
-        bots: [], onOpenBot: () => undefined, onNewBot: () => undefined,
-      })));
+    mount(emptyShell());
     await until(() => document.querySelector("[data-action='new-bot-first']"), "the empty row");
     return;
   }
   if (kind === "sidebar-bots") {
-    store();
-    mount(React.createElement("div", { className: "shot-sidebar" },
-      React.createElement(BotHomeGroup, {
-        bots, onOpenBot: () => undefined, onNewBot: () => undefined,
-      })));
+    // Two bots in the group, with the active one marked; the pane is still the
+    // empty one because the picture is about the column, not about a chat.
+    store({ sessionId: fresh.sessionId });
+    mount(emptyShell());
     await until(() => document.querySelectorAll("[data-bot-home-row]").length === 2, "two rows");
     return;
   }
   if (kind === "create-dialog") {
+    // Prototype screen 1: an empty roster, the center pane saying what a bot is,
+    // and the dialog over it. No conversation, because nothing has been said yet.
+    window.__emptyRoster = true;
     store();
-    mount(React.createElement("div", { className: "app-shell" },
-      React.createElement("aside", { className: "sidebar sidebar-surface" },
-        React.createElement("div", { className: "shot-sidebar-body" }, sidebar())),
-      React.createElement("section", { className: "main-pane" },
-        React.createElement("div", { className: "route-surface route-page shot-stack" },
-          React.createElement("p", { className: "shot-empty" },
-            i18n.t("bots.home.emptyMain"))),
-        React.createElement(BotCreateDialog, {
-          onCancel: () => undefined, onCreated: () => undefined,
-        }))));
+    mount(emptyShell());
+    await until(() => document.querySelector("[data-action='new-bot-first']"), "the empty row");
+    mountExtra(React.createElement(BotCreateDialog, {
+      onCancel: () => undefined, onCreated: () => undefined,
+    }));
     await until(() => document.querySelector(".bot-home-dialog"), "the dialog");
     const name = document.querySelector("#bot-home-create-name");
     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
@@ -229,30 +332,38 @@ async function scene(kind) {
   }
   if (kind === "home-chat" || kind === "legacy-chat") {
     const bot = kind === "home-chat" ? fresh : legacy;
-    store(bot.sessionId);
-    mount(homeChat(bot));
+    store({ sessionId: bot.sessionId, panel: true });
+    mount(shell());
     await until(
       () => document.querySelector("[data-bot-home-topbar='" + bot.sessionId + "']"),
       "the Home Chat header",
     );
+    await until(() => document.querySelector("[data-bot-home-panel]"), "the Home panel; tabs=" + JSON.stringify(useAppStore.getState().workPanelTabs) + "; active=" + useAppStore.getState().activeWorkPanelTabId + "; open=" + useAppStore.getState().workPanelOpen + "; dock=" + (document.querySelector(".work-panel") ? "yes" : "no"));
     return;
   }
   if (kind === "profile") {
-    store(fresh.sessionId);
+    // The profile owns the center pane under its own titlebar, and the bot's
+    // Home panel stays in the dock: that is the pair prototype screen 4 shows.
+    store({ sessionId: fresh.sessionId, panel: true });
     mount(React.createElement("div", { className: "app-shell" },
-      React.createElement("aside", { className: "sidebar sidebar-surface" },
-        React.createElement("div", { className: "shot-sidebar-body" }, sidebar())),
+      sidebar(),
       React.createElement("section", { className: "main-pane" },
-        React.createElement("div", { className: "route-surface route-page shot-profile" },
+        React.createElement(EmployeeTitlebar, {
+          employee: fresh, sidebarCollapsed: false, workPanelOpen: true,
+          sidebarToggleShortcut: "⌘B", onToggleSidebar: () => undefined,
+          onNewTask: () => undefined,
+        }),
+        React.createElement("div", { className: "route-surface route-page shot-stack" },
           React.createElement(BotProfilePage, {
             bot: fresh, onDismissed: () => undefined,
-          })))));
+          }))),
+      panel()));
     await until(() => document.querySelector("[data-bot-profile='bot-reviewer']"), "the profile page");
     return;
   }
   if (kind === "memory-hover") {
-    store(fresh.sessionId);
-    mount(homeChat({ ...fresh, panel: true }));
+    store({ sessionId: fresh.sessionId, panel: true });
+    mount(shell());
     await until(() => document.querySelector("[data-bot-home-panel='bot-reviewer']"), "the panel");
     const tab = await until(
       () => [...document.querySelectorAll(".bot-home-panel-tab")]
@@ -265,16 +376,10 @@ async function scene(kind) {
       "a memory line; panel text = " +
         ((document.querySelector("[data-bot-home-panel]") || {}).textContent || "(no panel)"),
     );
-    // The 忘掉 control is hover-only in the shipped stylesheet, so the picture
-    // needs a real pointer: the main process moves the OS-level cursor over the
-    // row before the capture, and reports where that is.
+    // The 忘掉 control is hover-only in the shipped stylesheet, and the capture
+    // window is off screen, so the harness rule stands in for the shipped
+    // :hover paint. Everything else in the picture is the product's own CSS.
     const row = document.querySelector(".bot-home-memory-line");
-    // The harness rule lives on the panel, so the picture shows the row's own
-    // hover paint without touching the component's markup.
-    // The harness rule stands in for the shipped :hover paint, because a capture
-    // window is off screen and cannot be hovered. The panel's own test owns the
-    // rule itself; this picture owns what a person sees when the pointer is on
-    // the row.
     row.parentElement.classList.add("shot-hover");
     window.__hover = "the memory row";
     await settle(2);
@@ -344,21 +449,19 @@ const harnessCss = `
   html, body, #root { height: 100%; margin: 0; }
   body { background: var(--ds-bg-primary); color: var(--ds-text-primary); }
   #root { height: 100%; }
-  .shot-sidebar { width: 300px; height: 100%; background: var(--ds-bg-secondary); padding: 8px;
-    box-sizing: border-box; }
-  .shot-sidebar-body { display: flex; flex-direction: column; gap: 6px; }
-  .shot-stack { display: flex; flex-direction: column; gap: 12px; padding: 12px 16px; }
+  /* The shipped .conversation-topbar is an absolutely positioned band over the
+     content, which is what keeps the transcript scrolling under it. The captured
+     scene has no scrolling transcript, so its content starts below the band. */
+  .shot-stack { display: flex; flex-direction: column; gap: 12px;
+    padding: calc(var(--ds-toolbar-height) + 12px) 24px 12px; }
   .shot-turn { display: flex; flex-direction: column; gap: 10px; }
   .shot-user { align-self: flex-end; max-width: 72%; margin: 0; padding: 8px 12px;
     border-radius: var(--radius-md); background: var(--ds-bg-secondary); color: var(--ds-text-primary); }
   .shot-bot { max-width: 92%; margin: 0; color: var(--ds-text-secondary); }
-  .shot-empty { margin: 0; color: var(--ds-text-muted); }
   .shot-spacer { flex: 1 1 auto; min-height: 0; }
-  .shot-panel { width: 320px; border-left: 1px solid var(--ds-border-subtle); }
-  .shot-profile { display: flex; flex-direction: column; }
   /* The window is captured off screen, so no pointer can hover it: the one
      hover-only control the pictures are about is painted by the harness the way
-     the shipped rule paints it (globals.css: .bot-home-memory-line:hover …).
+     the shipped rule paints it (bot-home.css: .bot-home-memory-line:hover …).
      Everything else in the picture is the product's own stylesheet. */
   .shot-hover .bot-home-memory-forget { opacity: 1; }
 `;
@@ -393,6 +496,9 @@ test(
         "process.env": '{"NODE_ENV":"production","DEV":false}',
         "import.meta.env": '{"DEV":false,"PROD":true,"MODE":"production"}',
       },
+      // The surfaces below pull in the brand mark and the KaTeX stylesheet the
+      // transcript renderer uses; a screenshot needs their bytes, not a URL.
+      loader: { ".png": "dataurl", ".woff": "dataurl", ".woff2": "dataurl", ".ttf": "dataurl" },
       plugins: [{
         name: "vite-url-import-stub",
         setup(build) { build.onResolve({ filter: /\?url$/ }, () => ({ path: workletStub })); },
