@@ -117,7 +117,13 @@ async fn a_quiet_request_on_an_owner_turn_is_refused_and_the_person_is_told() {
     let route = Route::new();
     let turn = route.turn(Some("owner"));
     let response = route.end(&turn, true).await;
-    assert_eq!(response["quiet"], json!(false));
+    // Absent rather than false: the response keeps the shape every caller saw
+    // before silence existed, and only a granted request adds to it.
+    assert!(
+        response.get("quiet").is_none(),
+        "an owner turn reported silence"
+    );
+    assert_eq!(response["ok"], json!(true));
     assert!(response.get("notification").is_some());
     assert_eq!(route.notifications(), 1);
 }
@@ -128,7 +134,10 @@ async fn a_quiet_request_on_a_turn_with_no_origin_is_refused() {
     let route = Route::new();
     let turn = route.turn(None);
     let response = route.end(&turn, true).await;
-    assert_eq!(response["quiet"], json!(false));
+    assert!(
+        response.get("quiet").is_none(),
+        "a turn with no origin reported silence"
+    );
     assert_eq!(route.notifications(), 1);
 }
 
@@ -138,7 +147,7 @@ async fn a_host_turn_that_did_not_ask_for_quiet_still_notifies() {
     let route = Route::new();
     let turn = route.turn(Some("host"));
     let response = route.end(&turn, false).await;
-    assert_eq!(response["quiet"], json!(false));
+    assert!(response.get("quiet").is_none());
     assert_eq!(route.notifications(), 1);
 }
 

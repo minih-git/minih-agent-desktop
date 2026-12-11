@@ -1199,6 +1199,8 @@
   font-family: var(--ds-font-mono);
   font-size: var(--text-xs);
   white-space: pre-wrap;
+}
+
 /*
  * What the host said to a bot, as its owner reads it (ADR bot-home-items-waits
  * §8). The card carries a title line, one optional section per side — the item

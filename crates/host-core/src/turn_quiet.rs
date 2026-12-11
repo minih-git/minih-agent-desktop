@@ -1,8 +1,9 @@
 //! [INPUT]: the `turns` row a settlement names — its `origin` — and whether the
 //!   caller asked for quiet. Nothing else: the reply's text is the caller's
 //!   business, because the host never reads a model's answer.
-//! [OUTPUT]: `effective_quiet` — the one decision four outlets obey, plus the
-//!   audit record of what was asked and what was granted.
+//! [OUTPUT]: `effective_quiet_in` — the one decision four outlets obey, plus a
+//!   record of what was asked and what the turn's row allowed — and `ending`,
+//!   the same verdict read back by a push after the turn has settled.
 //! [POS]: the quiet half of a turn settlement (ADR bot-home-items-waits §9). It
 //!   sits between `sessions::end_turn_settling` and the four places a finished
 //!   turn becomes visible: the notification row, the desktop's chime and native
@@ -40,27 +41,6 @@ pub struct QuietDecision {
     pub origin: Option<String>,
 }
 
-/// Whether this settlement may be quiet, and why.
-///
-/// `requested` is the caller's declaration; it is honoured only for a turn the
-/// host itself opened. Anything else — an owner turn, a turn with no recorded
-/// origin, a turn that does not exist — is not quiet, so the notification path
-/// stays exactly as it was before this rule existed.
-pub fn effective_quiet(db: &Database, turn_id: &str, requested: bool) -> Result<QuietDecision> {
-    let origin: Option<Option<String>> = db
-        .conn()
-        .prepare_cached("SELECT origin FROM turns WHERE id = ?1")?
-        .query_row(params![turn_id], |row| row.get(0))
-        .optional()?;
-    let origin = origin.flatten();
-    let quiet = requested && origin.as_deref() == Some(ORIGIN_HOST);
-    Ok(QuietDecision {
-        quiet,
-        requested,
-        origin,
-    })
-}
-
 /// How one turn ended, and whether its settlement was quiet.
 ///
 /// This is the question a *push* asks after the turn has settled. The RACP
@@ -89,13 +69,16 @@ pub fn ending(db: &Database, turn_id: &str) -> Result<Option<TurnEnding>> {
     }))
 }
 
-/// The same decision, reading a transaction's own view of the turn.
+/// Whether this settlement may be quiet, and why.
 ///
-/// `end_turn_settling` already holds an open transaction when it decides whether
-/// to write the notification row, and a second connection's read inside that
-/// window would see the row as it was before the settlement. One rule, two
-/// readers, so the outlet inside the transaction cannot disagree with the three
-/// outside it.
+/// `requested` is the caller's declaration; it is honoured only for a turn the
+/// host itself opened. Anything else — an owner turn, a turn with no recorded
+/// origin, a turn that does not exist — is not quiet, so the notification path
+/// stays exactly as it was before this rule existed.
+///
+/// It reads through the caller's transaction because `end_turn_settling`
+/// already holds one when it decides whether to write the notification row: a
+/// second connection would see the turn as it was before the settlement.
 pub(crate) fn effective_quiet_in(
     tx: &rusqlite::Transaction<'_>,
     turn_id: &str,
@@ -117,6 +100,14 @@ pub(crate) fn effective_quiet_in(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The one production reader, through a transaction like its caller's.
+    fn quiet_of(db: &Database, turn_id: &str, requested: bool) -> QuietDecision {
+        let tx = db.conn().unchecked_transaction().unwrap();
+        let decision = effective_quiet_in(&tx, turn_id, requested).unwrap();
+        tx.commit().unwrap();
+        decision
+    }
 
     /// A database holding one running turn per requested `(turn id, origin)`.
     ///
@@ -143,7 +134,7 @@ mod tests {
     #[test]
     fn a_host_turn_that_asked_for_quiet_is_quiet() {
         let (_dir, db) = db_with_turns(&[("t", Some("host"))]);
-        let decision = effective_quiet(&db, "t", true).unwrap();
+        let decision = quiet_of(&db, "t", true);
         assert!(decision.quiet);
         assert_eq!(decision.origin.as_deref(), Some("host"));
     }
@@ -152,7 +143,7 @@ mod tests {
     fn an_owner_turn_is_never_quiet() {
         // The person's own question is always answered, whatever the caller says.
         let (_dir, db) = db_with_turns(&[("t", Some("owner"))]);
-        let decision = effective_quiet(&db, "t", true).unwrap();
+        let decision = quiet_of(&db, "t", true);
         assert!(!decision.quiet);
         assert!(decision.requested);
         assert_eq!(decision.origin.as_deref(), Some("owner"));
@@ -162,7 +153,7 @@ mod tests {
     fn a_turn_with_no_origin_is_not_quiet() {
         // Fail closed: an origin this build does not know is not the host's.
         let (_dir, db) = db_with_turns(&[("t", None)]);
-        let decision = effective_quiet(&db, "t", true).unwrap();
+        let decision = quiet_of(&db, "t", true);
         assert!(!decision.quiet);
         assert_eq!(decision.origin, None);
     }
@@ -170,7 +161,7 @@ mod tests {
     #[test]
     fn a_turn_that_does_not_exist_is_not_quiet() {
         let (_dir, db) = db_with_turns(&[]);
-        let decision = effective_quiet(&db, "missing", true).unwrap();
+        let decision = quiet_of(&db, "missing", true);
         assert!(!decision.quiet);
         assert_eq!(decision.origin, None);
     }
@@ -178,7 +169,7 @@ mod tests {
     #[test]
     fn a_host_turn_that_did_not_ask_for_quiet_is_not_quiet() {
         let (_dir, db) = db_with_turns(&[("t", Some("host"))]);
-        let decision = effective_quiet(&db, "t", false).unwrap();
+        let decision = quiet_of(&db, "t", false);
         assert!(!decision.quiet);
         assert!(!decision.requested);
     }

@@ -3819,7 +3819,13 @@ async fn handle_request(
                     .unwrap_or(false),
             )
             .map_err(|e| internal(e.to_string()))?;
-            let mut response = json!({ "ok": result.updated, "quiet": result.quiet.quiet });
+            let mut response = json!({ "ok": result.updated });
+            // The silence verdict, present only when it is true: a caller that
+            // never asks and never receives it sees exactly the response it saw
+            // before silence existed, and a true here is a fact it must obey.
+            if result.quiet.quiet {
+                response["quiet"] = json!(true);
+            }
             if let Some(notification) = result.notification {
                 response["notification"] = json!(notification);
             }
