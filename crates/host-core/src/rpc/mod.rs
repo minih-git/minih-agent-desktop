@@ -6191,6 +6191,9 @@ mod bot_home_rpc_tests;
 mod bot_items_rpc_tests;
 
 #[cfg(test)]
+mod bot_items_dispatch_tests;
+
+#[cfg(test)]
 mod bot_surface_extras;
 
 #[cfg(test)]

@@ -718,9 +718,15 @@ pub fn task_status_point(tasks: &[Task]) -> Value {
 /// archive will later use.
 pub fn create(db: &Database, input: &Value) -> Result<Value> {
     let employee = string(input, "employeeSessionId", 256)?.to_owned();
-    // Read before the request is built, because the request borrows them.
-    let item_id = optional_text(input, "itemId", 256)?;
-    let worker_definition = optional_text(input, "workerDefinition", 120)?;
+    // The item a dispatch serves is written by `botItems.startWorker` only. This
+    // path is the person's own click, which names no item, and accepting an
+    // `itemId` here would let a caller attach a task without the ownership check
+    // and the permission ceiling the dispatch path exists to apply.
+    if input.get("itemId").is_some_and(|value| !value.is_null()) {
+        return Err(anyhow!(
+            "INVALID_ARGUMENT: a task that serves an item is created by botItems.startWorker"
+        ));
+    }
     let title = string(input, "title", 200)?.to_owned();
     let origin = string(input, "origin", 16)?.to_owned();
     let tx = db.conn().unchecked_transaction()?;
@@ -741,12 +747,12 @@ pub fn create(db: &Database, input: &Value) -> Result<Value> {
             permission_mode: None,
             relay_parent_task_id: None,
             relay_state: None,
-            // A dispatch from a bot's item ledger names the item and, when it
-            // asked for one, the role the worker runs under; a task the person
-            // creates in the workbench names neither (ADR bot-home-items-waits
-            // §5).
-            item_id: item_id.as_deref(),
-            worker_definition: worker_definition.as_deref(),
+            // This path never names an item (refused above) and never names a
+            // role: both belong to `botItems.startWorker`, which resolves them
+            // inside the transaction that validates the item
+            // (ADR bot-home-items-waits §7).
+            item_id: None,
+            worker_definition: None,
         },
     )?;
     tx.commit()?;

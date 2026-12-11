@@ -32,7 +32,7 @@ const BOT_ITEMS_METHODS: [&str; 12] = [
     "botItems.mail.owed",
     "botItems.mail.sent",
     "botItems.needsYou",
-    "botItems.workerStarted",
+    "botItems.startWorker",
 ];
 
 struct Route {

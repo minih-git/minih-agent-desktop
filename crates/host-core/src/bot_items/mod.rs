@@ -18,6 +18,7 @@ pub(crate) mod needs_you;
 pub(crate) mod questions;
 pub(crate) mod rules;
 pub(crate) mod set;
+pub(crate) mod start_worker;
 pub(crate) mod store;
 
 #[cfg(test)]
@@ -116,9 +117,11 @@ pub(crate) fn handle(
         "botItems.mail.owed" => mail_owed(state, params),
         "botItems.mail.sent" => mail_sent(state, params),
         "botItems.needsYou" => needs_you::view(state, params),
-        // The dispatch half: Main names the worker it just created, and the item
-        // moves because a worker is running.
-        "botItems.workerStarted" => set::worker_started(state, params),
+        // The dispatch half: one transaction that validates the item, computes the
+        // worker's permission from the bot's own mode and this turn's origin, and
+        // creates the task at that computed mode. A failure leaves neither an
+        // orphan task nor an orphan link.
+        "botItems.startWorker" => start_worker::start_worker(state, params),
         _ => Err(host_error(
             "METHOD_NOT_FOUND",
             format!("unknown method {method}"),
@@ -196,8 +199,12 @@ fn comment(state: &AppState, params: &Value) -> Result<Value, JsonRpcError> {
     let text = rules::require_text(required_str(params, "text")?, Limits::COMMENT_CHARS, "text")
         .map_err(refused)?;
     rules::require_no_credential(&text).map_err(refused)?;
-    // The actor comes from the surface, never from the payload: the tool calls
-    // this with `bot`, and only the renderer may say `person`.
+    // The host trusts the calling surface for this field, and says so rather than
+    // implying more: whatever `actor` the route forwards is what gets written.
+    // The route itself is what makes that safe — the `Items` tool never forwards
+    // an `actor`, so a model that puts `actor: "person"` in its arguments still
+    // writes `bot` (pinned by `bot-items-tools.test.mjs`), and the only caller
+    // that sends `person` is the renderer's IPC handler, which is the person.
     let actor = params
         .get("actor")
         .and_then(Value::as_str)

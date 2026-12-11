@@ -3,10 +3,12 @@
 //!   and its answer, and `super`'s argument readers and refusal mapping.
 //! [OUTPUT]: `set` (status, waiting note, comment and a new set of questions in
 //!   one transaction), `answer` (the person's reply), `close` (with its guard).
-//! [POS]: `bot_items`' three versioned writes. They are one file because they are
-//!   the only paths that change an item's state: keeping them together is what
-//!   makes it obvious that `done`/`canceled` are reachable only through `close`,
-//!   and that an answer is the only way out of `needs_you`.
+//! [POS]: `bot_items`' three versioned writes. They are one file because they
+//!   are the only paths that change an item's state: keeping them together is
+//!   what makes it obvious that `done`/`canceled` are reachable only through
+//!   `close`, and that an answer is the only way out of `needs_you`. The
+//!   dispatch is not one of them: `start_worker` changes the state *and* creates
+//!   a task, so it owns its own transaction.
 //! [PROTOCOL]: 变更时更新此头部，然后检查 AGENTS.md
 
 use serde_json::{json, Value};
@@ -238,74 +240,6 @@ pub(crate) fn close(state: &AppState, params: &Value) -> Result<Value, JsonRpcEr
         None,
     )
     .map_err(internal)?;
-    let fresh = store::get_by_id(&tx, &item.id)
-        .map_err(internal)?
-        .ok_or_else(|| not_found("no such item"))?;
-    let detail = detail::detail_of(&tx, &fresh).map_err(internal)?;
-    tx.commit()
-        .map_err(|error| host_error("INTERNAL", error.to_string()))?;
-    Ok(json!({ "detail": detail }))
-}
-
-/// `botItems.workerStarted`: the item a dispatch just opened, moved forward.
-///
-/// Main calls this after `task.create` returned and before the worker's first
-/// turn starts, so the ledger's own record of the dispatch — the link, the move
-/// from `planned` to `working`, the timeline entry — is written once and only by
-/// the path that actually started something. A model calling `Items link` cannot
-/// reach this: `task` links are refused there.
-///
-/// The status is set rather than checked: a dispatch is the fact that this item
-/// is being worked on, so `planned`, `needs_you` and `waiting` all move to
-/// `working`. A closed item is left alone — the bot closed it on purpose — and
-/// the caller is told so rather than being failed after the worker already
-/// exists.
-pub(crate) fn worker_started(state: &AppState, params: &Value) -> Result<Value, JsonRpcError> {
-    let bot = require_bot(state, params)?;
-    let number = number_param(params)?;
-    let task_id = required_str(params, "taskId")?;
-    let task_session_id = required_str(params, "taskSessionId")?;
-    let task_title = optional_str(params, "taskTitle")?.unwrap_or(task_id);
-    let tx = state
-        .db
-        .conn()
-        .unchecked_transaction()
-        .map_err(|error| host_error("INTERNAL", error.to_string()))?;
-    let item = store::get_by_number(&tx, &bot, number)
-        .map_err(internal)?
-        .ok_or_else(|| not_found(format!("no item {number} on this bot")))?;
-    let from = super::stored_status(&item)?;
-    let added = store::add_link(&tx, &item.id, "task", task_id).map_err(internal)?;
-    if added {
-        store::write_event(
-            &tx,
-            &item.id,
-            "link",
-            Actor::Host,
-            &json!({
-                "kind": "task",
-                "reference": task_id,
-                "taskTitle": task_title,
-                "taskSessionId": task_session_id,
-            }),
-            None,
-            None,
-        )
-        .map_err(internal)?;
-    }
-    if !from.is_closed() && from != Status::Working {
-        store::apply_status(&tx, &item.id, Status::Working, None).map_err(internal)?;
-        store::write_event(
-            &tx,
-            &item.id,
-            "status",
-            Actor::Host,
-            &json!({ "from": from.as_str(), "to": "working", "reason": "worker-started" }),
-            None,
-            None,
-        )
-        .map_err(internal)?;
-    }
     let fresh = store::get_by_id(&tx, &item.id)
         .map_err(internal)?
         .ok_or_else(|| not_found("no such item"))?;
