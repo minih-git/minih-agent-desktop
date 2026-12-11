@@ -55,7 +55,9 @@ pub(crate) use bot_items_migration::{
 };
 pub(crate) use bot_memory_migration::{bot_memory_ddl, TASK_EXPERIENCE_COLUMNS};
 pub(crate) use bot_session_migration::migrate_v30_to_v31;
-pub(crate) use bot_waits_migration::{migrate_v47_to_v48_tx, turn_origin_ddl, TURN_ORIGIN_TABLES};
+pub(crate) use bot_waits_migration::{
+    migrate_v47_to_v48_tx, turn_origin_ddl, BOT_WAITS_DDL, TURN_ORIGIN_TABLES,
+};
 pub(crate) use conversation_archive_migration::{migrate_v28_to_v29, CONVERSATION_ARCHIVE_DDL};
 pub(crate) use keep_warm_migration::{migrate_v27_to_v28, KEEP_WARM_DDL};
 pub(crate) use learned_memory_migration::{migrate_v25_to_v26, LEARNED_MEMORY_DDL};

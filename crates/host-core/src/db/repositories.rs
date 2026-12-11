@@ -198,6 +198,9 @@ impl Database {
                 // v47 -> v48 step applies, so a new file ends up where the
                 // chain does.
                 tx.execute_batch(&turn_origin_ddl())?;
+                // The waits a bot arms for itself (schema v48). The same DDL the
+                // v47 -> v48 step applies, so both paths end up identical.
+                tx.execute_batch(BOT_WAITS_DDL)?;
                 tx.execute_batch(TASK_PLUGIN_INDEXES)?;
                 tx.execute_batch(PLUGIN_CAPABILITY_TABLES_DDL)?;
                 tx.execute_batch(PLUGIN_CAPABILITY_TABLES_DDL)?;

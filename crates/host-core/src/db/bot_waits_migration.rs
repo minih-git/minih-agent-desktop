@@ -23,6 +23,56 @@ use rusqlite::Transaction;
 /// wherever it is written.
 pub(crate) const TURN_ORIGIN_DEFINITION: &str = "TEXT CHECK (origin IN ('owner', 'host'))";
 
+/// The waits a bot arms for itself: the table and its two partial indexes,
+/// verbatim for the fresh schema and the v47 -> v48 step so the two cannot
+/// drift.
+///
+/// A **wait** is one promise to come back: "when PR #336's CI ends", "before
+/// 15:40". `on_json` is the event filter and `by_at` the deadline; at least one
+/// is present, so `expires_at` is always meaningful (the deadline, or creation
+/// plus seven days). `status` is one-way — armed, then fired or cancelled —
+/// and `mail` is the same owed/sent ledger the item events use, so a wake-up
+/// survives a crash between firing and delivery.
+pub(crate) const BOT_WAITS_DDL: &str = r#"
+CREATE TABLE IF NOT EXISTS bot_waits (
+  id                 TEXT PRIMARY KEY,
+  bot_session_id     TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  -- The item this wait watches, when it watches one. `SET NULL` on delete so
+  -- dismissing an item never strands a wait nobody can find.
+  item_id            TEXT REFERENCES bot_items(id) ON DELETE SET NULL,
+  -- One line the person reads in the Auto-run list ("PR #336's CI ends").
+  title              TEXT NOT NULL CHECK (
+                       length(title) > 0 AND length(title) <= 120
+                       AND instr(title, char(0)) = 0
+                     ),
+  -- What to do when it fires, both outcomes written out.
+  prompt             TEXT NOT NULL CHECK (
+                       length(prompt) > 0 AND length(prompt) <= 2000
+                       AND instr(prompt, char(0)) = 0
+                     ),
+  -- The event filter; NULL means a plain timed reminder.
+  on_json            TEXT,
+  -- The deadline in milliseconds; at least one of the two is present.
+  by_at              INTEGER,
+  -- `by_at`, or creation plus seven days: every wait has a moment it is due.
+  expires_at         INTEGER NOT NULL,
+  status             TEXT NOT NULL CHECK (status IN ('armed', 'fired', 'cancelled')),
+  -- {kind:'event'|'deadline'|'expired', at, event?}
+  fired_reason_json  TEXT,
+  mail               TEXT CHECK (mail IN ('owed', 'sent')),
+  -- Audit only: who typed the words of the turn that created it.
+  created_turn_origin TEXT CHECK (created_turn_origin IN ('owner', 'host')),
+  created_at         INTEGER NOT NULL,
+  fired_at           INTEGER,
+  cancelled_at       INTEGER,
+  CHECK (on_json IS NOT NULL OR by_at IS NOT NULL)
+);
+CREATE INDEX IF NOT EXISTS idx_bot_waits_armed
+  ON bot_waits(expires_at) WHERE status = 'armed';
+CREATE INDEX IF NOT EXISTS idx_bot_waits_owed
+  ON bot_waits(bot_session_id) WHERE mail = 'owed';
+"#;
+
 /// The two tables that carry a turn's origin: the durable turn row the host
 /// reads, and the queue row that outlives a restart.
 pub(crate) const TURN_ORIGIN_TABLES: [&str; 2] = ["turns", "turn_queue"];
@@ -49,6 +99,10 @@ pub(crate) fn migrate_v47_to_v48_tx(tx: &Transaction<'_>) -> Result<()> {
             .map_err(|error| anyhow!("add {table}.origin: {error}"))?;
         }
     }
+    // The waits a bot arms for itself. Additive and `IF NOT EXISTS`, so a file
+    // that already ran this step keeps its rows.
+    tx.execute_batch(BOT_WAITS_DDL)
+        .map_err(|error| anyhow!("create the bot waits table: {error}"))?;
     tx.pragma_update(None, "user_version", 48i64)?;
     Ok(())
 }
@@ -101,6 +155,15 @@ mod tests {
         .unwrap()
     }
 
+    fn table(conn: &Connection, name: &str) -> bool {
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
+            params![name],
+            |row| row.get(0),
+        )
+        .unwrap()
+    }
+
     fn insert_session(conn: &Connection, id: &str) {
         conn.execute(
             "INSERT INTO sessions (id, title, role, created_at, updated_at)
@@ -137,7 +200,32 @@ mod tests {
                 "{table}.origin is missing"
             );
         }
+        assert!(
+            table(db.conn(), "bot_waits"),
+            "the waits a bot arms for itself need their table"
+        );
         assert_eq!(violations(db.conn()), 0);
+    }
+
+    #[test]
+    fn a_wait_needs_an_event_or_a_deadline_and_a_title_it_can_show() {
+        let (_dir, db, _path) = database();
+        insert_session(db.conn(), "bot-1");
+        let insert = |on_json: Option<&str>, by_at: Option<i64>, title: &str| {
+            db.conn().execute(
+                "INSERT INTO bot_waits (id, bot_session_id, title, prompt, on_json, by_at,
+                     expires_at, status, created_at)
+                 VALUES (?1, 'bot-1', ?2, 'come back', ?3, ?4, 99, 'armed', 1)",
+                params![format!("wait-{title}"), title, on_json, by_at],
+            )
+        };
+        // Neither an event nor a deadline: nothing could ever make it due.
+        assert!(insert(None, None, "nothing to wait for").is_err());
+        // One of the two is enough.
+        assert!(insert(Some("{}"), None, "an event").is_ok());
+        assert!(insert(None, Some(99), "a deadline").is_ok());
+        // The title is what the Auto-run list shows, so it has to be a line.
+        assert!(insert(None, Some(99), &"x".repeat(121)).is_err());
     }
 
     #[test]
@@ -148,6 +236,7 @@ mod tests {
                 "DROP INDEX IF EXISTS idx_turn_queue_idempotency;
                  ALTER TABLE turn_queue DROP COLUMN origin;
                  ALTER TABLE turns DROP COLUMN origin;
+                 DROP TABLE IF EXISTS bot_waits;
                  PRAGMA user_version = 47;",
             )
             .unwrap();
@@ -180,6 +269,7 @@ mod tests {
                 "{table}.origin is missing"
             );
         }
+        assert!(table(db.conn(), "bot_waits"), "v48 creates the waits table");
         // Nothing was rewritten: the old rows are still there with a NULL origin.
         let turns: i64 = db
             .conn()

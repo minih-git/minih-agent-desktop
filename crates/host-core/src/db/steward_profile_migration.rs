@@ -225,8 +225,8 @@ mod tests {
         // capability columns and tables, v44 the session origin, v45 the
         // delegate role a session acts in, v46 the turn carrying a steered
         // delivery, v47 the bot item ledger and the two `tasks` columns that
-        // put a worker under an item).
-        assert_eq!(SCHEMA_VERSION, 47);
+        // put a worker under an item, v48 a turn's origin and the waits table).
+        assert_eq!(SCHEMA_VERSION, 48);
     }
 
     #[test]
