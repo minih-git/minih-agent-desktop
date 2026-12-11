@@ -4,17 +4,18 @@ import test from "node:test";
 import ts from "typescript";
 
 /*
- * Who a dispatch says typed the words (ADR bot-home-items-waits §7).
+ * What Main hands the host when it dispatches a worker for an item.
  *
- * The ceiling itself is the host's, and `bot_items_dispatch_tests.rs` proves it
- * against the task session's own row. What only Main can prove is the fact the
- * host has to be told: a tool call inside a turn Main started — item mail, the
- * greeting — reports `host`, not `owner`. That value is what pins the dispatch to
- * `ask`, and before this file existed it was a constant `"owner"` in the
- * composition root, so every dispatch claimed the person had typed it.
+ * The permission ceiling is the host's, and `bot_items_dispatch_tests` proves it
+ * against the task session's own row. What only Main can prove is the shape of
+ * the request: the role names it can resolve right now, the mode the model asked
+ * for (unnarrowed, so the host's answer shows which ceiling applied), and the
+ * worker's first turn opening in the session the host created.
  *
- * The fixture drives the real wiring module: `turns` stands in for the
- * coordination record, and the assertions are on what reached `host.call`.
+ * One thing this file asserts by absence: a dispatch names no `origin`. The host
+ * reads who typed the words from its own turn row, so Main has nothing to claim
+ * and nothing to get wrong — that path, and the renderer's inability to inject
+ * it, is `bot-turn-origin.test.mjs`.
  */
 
 function load(relative, imports = {}) {
@@ -41,13 +42,14 @@ const { createBotItemsWiring } = load("../electron/main/runtime/bot-items-wiring
 });
 
 /** A wiring instance whose host records every call it receives. */
-function harness({ origins = {}, definitions = ["reviewer"], pushed = [] } = {}) {
+function harness({ definitions = ["reviewer"], pushed = [] } = {}) {
   const calls = [];
   const wiring = createBotItemsWiring({
     runtimeState: {
       agentHostBridge: {
         agentHost: {
           startTurn: async () => ({ accepted: true, turn: { id: "turn-started" } }),
+          startHostTurn: async () => ({ accepted: true, turn: { id: "turn-started" } }),
         },
         queue: { push: async (entry) => pushed.push(entry) },
       },
@@ -64,8 +66,6 @@ function harness({ origins = {}, definitions = ["reviewer"], pushed = [] } = {})
     },
     projects: async () => [{ id: 7, name: "device-relay", path: "/repo/device-relay" }],
     definitions: async () => definitions,
-    turnOrigin: (botSessionId, turnId) =>
-      origins[`${botSessionId}:${turnId ?? ""}`] ?? "owner",
     announce: () => undefined,
   });
   return { wiring, calls };
@@ -77,48 +77,6 @@ const request = {
   project: { id: 7, name: "device-relay", path: "/repo/device-relay" },
   spec: "Change the fixed sleep to wait for the relay event.",
 };
-
-test("a turn Main started dispatches with origin host", async () => {
-  const { wiring, calls } = harness({ origins: { "bot-1:turn-mail": "host" } });
-  await wiring.startWorker({ ...request, turnId: "turn-mail" });
-  const dispatch = calls.find((call) => call.method === "botItems.startWorker");
-  assert.equal(dispatch.params.origin, "host");
-});
-
-test("a turn the owner typed dispatches with origin owner", async () => {
-  const { wiring, calls } = harness({ origins: { "bot-1:turn-typed": "owner" } });
-  await wiring.startWorker({ ...request, turnId: "turn-typed" });
-  const dispatch = calls.find((call) => call.method === "botItems.startWorker");
-  assert.equal(dispatch.params.origin, "owner");
-});
-
-test("the turn is asked for by id, so an older turn cannot answer for a newer one", async () => {
-  const asked = [];
-  const wiring = createBotItemsWiring({
-    runtimeState: {
-      agentHostBridge: {
-        agentHost: { startTurn: async () => ({ accepted: true, turn: { id: "t" } }) },
-        queue: { push: async () => undefined },
-      },
-    },
-    logger: { app: () => undefined },
-    host: {
-      call: async (method) =>
-        method === "botItems.startWorker"
-          ? { task: { id: "task-1", sessionId: "s-1" } }
-          : {},
-    },
-    projects: async () => [],
-    definitions: async () => [],
-    turnOrigin: (botSessionId, turnId) => {
-      asked.push([botSessionId, turnId]);
-      return "owner";
-    },
-    announce: () => undefined,
-  });
-  await wiring.startWorker({ ...request, turnId: "turn-9" });
-  assert.deepEqual(asked, [["bot-1", "turn-9"]]);
-});
 
 test("a dispatch names the roles Main can resolve right now, and does not check them itself", async () => {
   const { wiring, calls } = harness({ definitions: ["reviewer", "backend"] });
@@ -132,13 +90,18 @@ test("a dispatch names the roles Main can resolve right now, and does not check 
   assert.equal(dispatch.params.projectPath, "/repo/device-relay");
 });
 
+test("a dispatch claims no origin, because the host reads it from its own turn row", async () => {
+  const { wiring, calls } = harness();
+  await wiring.startWorker(request);
+  const dispatch = calls.find((call) => call.method === "botItems.startWorker");
+  assert.equal("origin" in dispatch.params, false);
+});
+
 test("the worker's first turn starts in the session the host created", async () => {
   const pushed = [];
   const { wiring } = harness({ pushed });
   const started = await wiring.startWorker(request);
   // A `Task` serialises camelCase, so `sessionId` is the field a dispatch reads.
   assert.deepEqual(started, { taskId: "task-1", sessionId: "task-session-1" });
-  assert.deepEqual(pushed, [
-    { sessionId: "task-session-1", content: request.spec },
-  ]);
+  assert.deepEqual(pushed, [{ sessionId: "task-session-1", content: request.spec }]);
 });

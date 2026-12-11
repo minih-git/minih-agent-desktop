@@ -16,10 +16,12 @@
 use anyhow::Result;
 use serde_json::{json, Value};
 
+use rusqlite::OptionalExtension;
+
 use super::rules::{Actor, Status};
 use super::{internal, number_param, refused, require_bot, store};
 use crate::rpc::params::{optional_str, required_str};
-use crate::rpc::{invalid_argument, not_found, AppState, JsonRpcError};
+use crate::rpc::{not_found, AppState, JsonRpcError};
 use crate::tasks::{create_in, CreateRequest};
 
 /// The widest mode a dispatch may run at, whatever it asked for.
@@ -48,14 +50,6 @@ pub(crate) fn start_worker(state: &AppState, params: &Value) -> Result<Value, Js
     let spec = required_str(params, "spec")?;
     let definition = optional_str(params, "definition")?;
     let requested = optional_str(params, "permission")?;
-    // Who typed the words that produced this turn. A host-started turn (item
-    // mail, the greeting, a future wake-up) pins the dispatch to `ask`.
-    let origin = optional_str(params, "origin")?.unwrap_or("owner");
-    if origin != "owner" && origin != "host" {
-        return Err(invalid_argument(
-            "origin must be owner or host: it says who typed the words",
-        ));
-    }
     if let Some(name) = definition {
         let exists = params
             .get("definitions")
@@ -73,6 +67,13 @@ pub(crate) fn start_worker(state: &AppState, params: &Value) -> Result<Value, Js
         .conn()
         .unchecked_transaction()
         .map_err(|error| crate::rpc::host_error("INTERNAL", error.to_string()))?;
+
+    // Who typed the words that produced this turn, read from the host's own
+    // record. A host-started turn (item mail, the greeting, a wake-up) pins the
+    // dispatch to `ask`. A turn row with no origin, or a bot session with no
+    // running turn, is read as `host`: a missing fact must narrow the dispatch,
+    // never widen it.
+    let origin = running_turn_origin(&tx, &bot)?;
     let item = store::get_by_number(&tx, &bot, number)
         .map_err(internal)?
         .ok_or_else(|| not_found(format!("no item {number} on this bot")))?;
@@ -155,6 +156,32 @@ pub(crate) fn start_worker(state: &AppState, params: &Value) -> Result<Value, Js
                 None => Err(crate::rpc::host_error("INTERNAL", "the item vanished")),
             })?,
     }))
+}
+
+/// The origin recorded for the bot session's running turn (ADR
+/// bot-home-items-waits §7).
+///
+/// `turns.origin` is the host's own fact, written by the one route that opens a
+/// turn. Reading it here is what makes the ceiling independent of what a caller
+/// claims: a tool call carries the durable turn id, and that row is what this
+/// looks up. A bot session with no running turn, or a row written before v48
+/// (NULL), answers `host` — the narrow side.
+fn running_turn_origin(
+    tx: &rusqlite::Transaction<'_>,
+    bot_session_id: &str,
+) -> Result<&'static str, JsonRpcError> {
+    let origin: Option<Option<String>> = tx
+        .query_row(
+            "SELECT origin FROM turns WHERE session_id = ?1 AND status = 'running'",
+            rusqlite::params![bot_session_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| internal(error.into()))?;
+    Ok(match origin {
+        Some(Some(found)) if found == "owner" => "owner",
+        _ => "host",
+    })
 }
 
 /// The mode a dispatched worker runs at.

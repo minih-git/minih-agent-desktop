@@ -64,7 +64,16 @@ export type TurnStartRequest = {
   effectivePermissionMode: RacpPermissionMode;
   idempotencyKey?: string;
   principal: Principal;
+  /**
+   * Who typed the words. Absent means the person's own message; `host` means
+   * Main started it (item mail, the greeting, a wake-up). Only the Host's own
+   * `startHostTurn` sets it, so no protocol caller can.
+   */
+  origin?: TurnOrigin;
 };
+
+/** Who typed the words of a turn: the person, or Main on its own. */
+export type TurnOrigin = "owner" | "host";
 
 /**
  * One more user message for a turn that is already running (`send now` keeps
@@ -108,6 +117,8 @@ export type QueuedTurnRecord = {
   voiceOrigin?: VoiceOrigin;
   attachments?: AgentPromptAttachment[];
   effectivePermissionMode: RacpPermissionMode;
+  /** Who typed this queued input; persisted with the row so a restart keeps it. */
+  origin?: TurnOrigin;
   idempotencyKey?: string;
   /** Stable hash of the input, so a reused key with different input is a conflict. */
   inputHash: string;

@@ -15,12 +15,6 @@ import {
  */
 export type TurnEndReason = "completed" | "aborted" | "error";
 
-/**
- * Who typed the words of a turn. `host` means Main started it — item mail, the
- * greeting, a wake-up — so nothing in the turn was approved by a person.
- */
-export type TurnOrigin = "owner" | "host";
-
 /** Payload of the `session:turnEnded` host event. */
 export type TurnEndedPayload = {
   sessionId: string;
@@ -76,13 +70,6 @@ export function createSessionCoordination({
     string,
     { turnIds: Set<string>; events: AgentEventEnvelope[]; forgotten: boolean }
   >();
-  /**
-   * (sessionId, turnId) -> who typed the words of that turn, and the session's
-   * latest turn. Both are read by a tool call deciding whether it may assume the
-   * owner approved what it is doing.
-   */
-  const turnOrigins = new Map<string, TurnOrigin>();
-  const latestTurnBySession = new Map<string, string>();
 
   function recordTurnStart(sessionId: string, turnId: string): void {
     const id = sessionId.trim();
@@ -92,36 +79,6 @@ export function createSessionCoordination({
     turns.add(turn);
     startedTurnsBySession.set(id, turns);
   }
-
-  /**
-   * Who typed the words of a session's current turn.
-   *
-   * A turn Main started itself — item mail, the greeting, a wake-up — carries
-   * words nobody typed, so a dispatch from inside it must not assume the owner
-   * approved anything. Keyed by turn rather than by session so a late read of an
-   * older turn cannot answer for a newer one, and cleared when the turn is
-   * released so a stale key cannot outlive it.
-   */
-  function recordTurnOrigin(sessionId: string, turnId: string, origin: TurnOrigin): void {
-    const id = sessionId.trim();
-    const turn = turnId.trim();
-    if (!id || !turn) return;
-    turnOrigins.set(planSubmissionTurnKey(id, turn), origin);
-    // The session's latest turn is the one a tool call belongs to: a tool call
-    // names its session and (when the runtime declares it) its turn, and the
-    // dispatcher reads the session when it has only that.
-    latestTurnBySession.set(id, turn);
-  }
-
-  /** The origin of a turn, or `owner` when nothing was recorded for it. */
-  function turnOriginOf(sessionId: string, turnId?: string | null): TurnOrigin {
-    const id = sessionId.trim();
-    if (!id) return "owner";
-    const turn = turnId?.trim() || latestTurnBySession.get(id);
-    if (!turn) return "owner";
-    return turnOrigins.get(planSubmissionTurnKey(id, turn)) ?? "owner";
-  }
-
   function beginTranscriptRewrite(sessionId: string): TranscriptRewriteLease {
     const id = sessionId.trim();
     if (!id) throw new Error("sessionId is required for transcript rewrite");
@@ -307,12 +264,6 @@ export function createSessionCoordination({
   function releaseTurnClaims(sessionId: string, turnId: string): void {
     const key = planSubmissionTurnKey(sessionId.trim(), turnId.trim());
     pendingAbortReasons.delete(key);
-    // Who typed this turn ends with the turn: a later one is answered by
-    // whatever recorded it, never by this.
-    turnOrigins.delete(key);
-    if (latestTurnBySession.get(sessionId.trim()) === turnId.trim()) {
-      latestTurnBySession.delete(sessionId.trim());
-    }
     const waiters = turnSettlements.get(key);
     if (!waiters) return;
     turnSettlements.delete(key);
@@ -397,8 +348,6 @@ export function createSessionCoordination({
     pendingAbortReasons,
     acquireSessionOperation,
     recordTurnStart,
-    recordTurnOrigin,
-    turnOriginOf,
     beginTranscriptRewrite,
     deferTranscriptEvent,
     isStaleTranscriptEvent,

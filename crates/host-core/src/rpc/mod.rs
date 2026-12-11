@@ -3712,14 +3712,38 @@ async fn handle_request(
                 .get("sessionId")
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| invalid_params("sessionId required"))?;
+            // Who typed the words of this turn. Only Main can reach this route
+            // (the renderer talks to Main, never to host-core), and Main computes
+            // the value itself — a client-supplied `origin` never survives its
+            // prompt handler. Absent means the person's own message.
+            let origin = match params.get("origin").and_then(Value::as_str) {
+                None => "owner",
+                Some(known @ ("owner" | "host")) => known,
+                Some(other) => {
+                    return Err(invalid_params(format!(
+                        "origin must be owner or host, not {other}"
+                    )))
+                }
+            };
             let st = state.lock().await;
             let provider = params.get("providerId").and_then(Value::as_str);
             let model = params.get("modelId").and_then(Value::as_str);
             let turn_id = match params.get("sessionMessageId").and_then(Value::as_str) {
-                Some(message_id) => crate::session_collaboration::begin_turn(
-                    &st.db, session_id, message_id, provider, model,
+                Some(message_id) => crate::session_collaboration::begin_turn_with_origin(
+                    &st.db,
+                    session_id,
+                    message_id,
+                    provider,
+                    model,
+                    Some(origin),
                 ),
-                None => sessions::begin_turn(&st.db, session_id, provider, model),
+                None => sessions::begin_turn_with_origin(
+                    &st.db,
+                    session_id,
+                    provider,
+                    model,
+                    Some(origin),
+                ),
             }
             .map_err(session_collaboration_rpc_err)?;
             Ok(json!({ "turnId": turn_id }))

@@ -4190,24 +4190,53 @@ pub fn session_count(db: &Database) -> Result<i64> {
 
 // ---- turns ------------------------------------------------------------------
 
+/// Open a turn the person's own message produced: `origin = 'owner'`.
+///
+/// Every caller of this wrapper is a path the person took — the Composer, a
+/// delivered ledger row, a regenerate. A turn Main starts on its own goes
+/// through [`begin_turn_with_origin`] with `Some("host")`, which is what pins a
+/// dispatch inside it to `ask`.
 pub fn begin_turn(
     db: &Database,
     session_id: &str,
     provider_id: Option<&str>,
     model_id: Option<&str>,
 ) -> Result<String> {
+    begin_turn_with_origin(db, session_id, provider_id, model_id, Some("owner"))
+}
+
+/// Open a turn and record who typed its words (ADR bot-home-items-waits §7).
+///
+/// `origin` is written on the turn row rather than kept in a Main-side map: the
+/// map was keyed by the Agent Host's queue id while a tool call carries the
+/// durable turn id, so the lookup missed and every host-started turn read as
+/// `owner`. The row is the one copy both sides can reach.
+pub fn begin_turn_with_origin(
+    db: &Database,
+    session_id: &str,
+    provider_id: Option<&str>,
+    model_id: Option<&str>,
+    origin: Option<&str>,
+) -> Result<String> {
     let id = Uuid::new_v4().to_string();
     let inserted = db
         .conn()
         .prepare_cached(
-            "INSERT INTO turns (id, session_id, provider_id, model_id, started_at)
-             SELECT ?1, ?2, ?3, ?4, ?5
+            "INSERT INTO turns (id, session_id, provider_id, model_id, started_at, origin)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6
              WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ?2)
                AND NOT EXISTS (
                  SELECT 1 FROM turns WHERE session_id = ?2 AND status = 'running'
                )",
         )?
-        .execute(params![id, session_id, provider_id, model_id, now_ms()])
+        .execute(params![
+            id,
+            session_id,
+            provider_id,
+            model_id,
+            now_ms(),
+            origin
+        ])
         .map_err(|error| {
             let message = error.to_string();
             if message.contains("turns.session_id")

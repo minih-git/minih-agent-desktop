@@ -16,6 +16,7 @@ import type { PersistenceOutbox } from "../persistence-outbox";
 import { buildTaskSessionBriefing } from "../services/task-status";
 import { createBotHomeTurn } from "../runtime/bot-home-turn.js";
 import type { RuntimeState } from "../runtime/context.js";
+import { isHostTurnRequest } from "../runtime/host-turn-request.js";
 import { closeTaskWaiting, requestTaskStageReconcile } from "../runtime/task-waiting";
 import type { ComposerCommandService } from "./composer-ipc";
 import type { IpcRegistrar } from "./types";
@@ -378,6 +379,10 @@ export function registerAgentIpc({
       providerId: launch.providerId,
       modelId: launch.modelId,
       ...(sessionMessage ? { sessionMessageId: sessionMessage.origin.messageId } : {}),
+      // Who typed these words. Computed here from Main's own mark, never read
+      // from the request: a renderer that sends `origin: "host"` is ignored,
+      // and the host pins a dispatch inside the turn it opens to `ask`.
+      origin: isHostTurnRequest(req) ? "host" : "owner",
     });
     const durableTurnId = String(turn?.turnId ?? "").trim();
     if (!durableTurnId) {

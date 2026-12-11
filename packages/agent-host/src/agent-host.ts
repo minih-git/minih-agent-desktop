@@ -62,6 +62,7 @@ import {
   type RuntimePort,
   type SessionPort,
   type SessionSummary,
+  type TurnOrigin,
 } from "./ports.js";
 import { TurnQueue } from "./turn-queue.js";
 
@@ -712,6 +713,21 @@ export class AgentHost {
     return this.withAdmission(params.sessionId, () => this.startTurnAdmitted(principal, params));
   }
 
+  /**
+   * Start a turn Main is writing itself — item mail, the greeting, a wake-up.
+   *
+   * The origin is a parameter of this method and not of `StartTurnParams` on
+   * purpose: the RACP `turn/start` operation is decoded into that type, so a
+   * field there would let any protocol client claim the person typed words
+   * nobody typed. Only Main holds this class.
+   */
+  async startHostTurn(principal: Principal, params: StartTurnParams): Promise<StartTurnResult> {
+    this.requireRole(principal, "turn/start");
+    return this.withAdmission(params.sessionId, () =>
+      this.startTurnAdmitted(principal, params, false, "host"),
+    );
+  }
+
   /** Append to the shared Host queue even when no turn is currently running. */
   async enqueueTurn(principal: Principal, params: StartTurnParams): Promise<StartTurnResult> {
     this.requireRole(principal, "turn/start");
@@ -728,6 +744,7 @@ export class AgentHost {
     principal: Principal,
     params: StartTurnParams,
     forceQueue = false,
+    origin: TurnOrigin = "owner",
   ): Promise<StartTurnResult> {
     const summary = await this.requireSession(params.sessionId);
     if (
@@ -785,6 +802,7 @@ export class AgentHost {
         ...(params.input.voiceOrigin ? { voiceOrigin: params.input.voiceOrigin } : {}),
         ...(params.input.attachments ? { attachments: params.input.attachments } : {}),
         effectivePermissionMode,
+        origin,
         ...(idempotencyKey ? { idempotencyKey } : {}),
         inputHash,
         createdAt: this.clock.now(),
@@ -810,6 +828,7 @@ export class AgentHost {
         effectivePermissionMode,
         ...(idempotencyKey ? { idempotencyKey } : {}),
         principal,
+        origin,
       });
       turn = this.ensureTurn(state, started.turnId);
       if (!isTerminal(turn.status) && !isActive(turn.status)) turn.status = "running";
@@ -1309,6 +1328,7 @@ export class AgentHost {
             ...(record.attachments ? { attachments: record.attachments } : {}),
             effectivePermissionMode: record.effectivePermissionMode,
             ...(record.idempotencyKey ? { idempotencyKey: record.idempotencyKey } : {}),
+            ...(record.origin === "host" ? { origin: "host" as const } : {}),
             principal: { subject: record.principalSubject, roles: ["controller"] },
           });
           turn.runtimeTurnId = started.turnId;

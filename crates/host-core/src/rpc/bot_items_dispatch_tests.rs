@@ -82,12 +82,29 @@ impl Route {
             "projectPath": "/repo/device-relay",
             "title": "Wait for the relay event",
             "spec": "Change the fixed sleep to wait for the relay event.",
-            "origin": "owner",
         });
         for (key, value) in extra.as_object().unwrap() {
             params[key] = value.clone();
         }
         params
+    }
+
+    /// The bot's running turn, with the origin the host would have written.
+    ///
+    /// This is the row the dispatcher reads: `session.beginTurn` writes it when
+    /// Main opens a turn, and `origin: None` is what a file migrated from v47
+    /// holds for a turn that was already running.
+    async fn running_turn(&self, origin: Option<&str>) {
+        let state = self.state.lock().await;
+        state
+            .db
+            .conn()
+            .execute(
+                "INSERT INTO turns (id, session_id, status, started_at, origin)
+                 VALUES ('turn-running', ?1, 'running', 1, ?2)",
+                rusqlite::params![self.bot, origin],
+            )
+            .unwrap();
     }
 
     /// The mode the worker's own session row holds.
@@ -120,6 +137,7 @@ async fn a_bot_running_auto_dispatches_a_worker_at_the_ceiling_and_never_above_i
     // existed the worker inherited the bot's own mode, so it ran `auto` — wider
     // than the person ever approved.
     let route = Route::new("auto");
+    route.running_turn(Some("owner")).await;
     let number = route.one_item().await;
     let started = route
         .call(
@@ -140,6 +158,7 @@ async fn a_bot_running_auto_dispatches_a_worker_at_the_ceiling_and_never_above_i
 #[tokio::test]
 async fn a_bot_that_asks_for_everything_still_dispatches_at_ask() {
     let route = Route::new("ask");
+    route.running_turn(Some("owner")).await;
     let number = route.one_item().await;
     let started = route
         .call(
@@ -161,11 +180,12 @@ async fn a_bot_that_asks_for_everything_still_dispatches_at_ask() {
 #[tokio::test]
 async fn a_turn_the_host_started_is_pinned_to_ask_whatever_anybody_asked_for() {
     let route = Route::new("auto");
+    route.running_turn(Some("host")).await;
     let number = route.one_item().await;
     let started = route
         .call(
             "botItems.startWorker",
-            route.dispatch(number, json!({ "permission": "auto", "origin": "host" })),
+            route.dispatch(number, json!({ "permission": "auto" })),
         )
         .await
         .unwrap();
@@ -179,6 +199,81 @@ async fn a_turn_the_host_started_is_pinned_to_ask_whatever_anybody_asked_for() {
     );
 }
 
+#[tokio::test]
+async fn a_running_turn_with_no_origin_is_pinned_to_ask() {
+    // A file migrated from v47 has turns that were already running when the
+    // column arrived. Nobody recorded who typed them, so the dispatch narrows.
+    let route = Route::new("auto");
+    route.running_turn(None).await;
+    let number = route.one_item().await;
+    let started = route
+        .call(
+            "botItems.startWorker",
+            route.dispatch(number, json!({ "permission": "auto" })),
+        )
+        .await
+        .unwrap();
+    assert_eq!(started["permissionMode"], "ask");
+    assert_eq!(
+        route
+            .worker_mode(started["task"]["sessionId"].as_str().unwrap())
+            .await
+            .as_deref(),
+        Some("ask")
+    );
+}
+
+#[tokio::test]
+async fn a_bot_session_with_no_running_turn_is_pinned_to_ask() {
+    // No turn means no evidence anybody typed anything: fail closed rather than
+    // let a dispatch out of a stale or absent record.
+    let route = Route::new("auto");
+    let number = route.one_item().await;
+    let started = route
+        .call(
+            "botItems.startWorker",
+            route.dispatch(number, json!({ "permission": "auto" })),
+        )
+        .await
+        .unwrap();
+    assert_eq!(started["permissionMode"], "ask");
+    assert_eq!(
+        route
+            .worker_mode(started["task"]["sessionId"].as_str().unwrap())
+            .await
+            .as_deref(),
+        Some("ask")
+    );
+}
+
+#[tokio::test]
+async fn a_second_turn_does_not_change_what_the_running_one_recorded() {
+    // Only the running row answers. A finished host turn sitting beside it must
+    // not widen a dispatch made from the owner's own turn.
+    let route = Route::new("auto");
+    route.running_turn(Some("owner")).await;
+    {
+        let state = route.state.lock().await;
+        state
+            .db
+            .conn()
+            .execute(
+                "INSERT INTO turns (id, session_id, status, started_at, origin)
+                 VALUES ('turn-finished', ?1, 'completed', 0, 'host')",
+                rusqlite::params![route.bot],
+            )
+            .unwrap();
+    }
+    let number = route.one_item().await;
+    let started = route
+        .call(
+            "botItems.startWorker",
+            route.dispatch(number, json!({ "permission": "auto" })),
+        )
+        .await
+        .unwrap();
+    assert_eq!(started["permissionMode"], "accept-edits");
+}
 #[tokio::test]
 async fn an_unknown_permission_narrows_instead_of_falling_back_to_the_bot() {
     let route = Route::new("auto");

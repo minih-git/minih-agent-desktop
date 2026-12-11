@@ -28,6 +28,7 @@ import type {
   RacpPermissionMode,
 } from "@minih-agent/shared";
 import { IPC, isGlobalPermissionMode } from "@minih-agent/shared";
+import { markHostTurnRequest } from "./runtime/host-turn-request.js";
 
 type IpcInvoke = (channel: string, args: readonly unknown[]) => Promise<unknown>;
 
@@ -151,16 +152,20 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
           summary && summary.permissionMode !== request.effectivePermissionMode
             ? request.effectivePermissionMode
             : undefined;
+        const payload = {
+          sessionId: request.sessionId,
+          content: request.content,
+          ...(request.sessionMessageId ? { sessionMessageId: request.sessionMessageId } : {}),
+          ...(request.userMessageId ? { messageId: request.userMessageId } : {}),
+          ...(request.voiceOrigin ? { voiceOrigin: request.voiceOrigin } : {}),
+          ...(request.attachments ? { attachments: request.attachments } : {}),
+          ...(permissionModeOverride ? { permissionMode: permissionModeOverride } : {}),
+        };
+        // A turn Main is writing itself keeps that fact inside Main: the mark is
+        // a symbol, so it cannot arrive from the renderer's own payloads
+        // (ADR bot-home-items-waits §7).
         const result = (await options.invoke(options.channels.agentPrompt, [
-          {
-            sessionId: request.sessionId,
-            content: request.content,
-            ...(request.sessionMessageId ? { sessionMessageId: request.sessionMessageId } : {}),
-            ...(request.userMessageId ? { messageId: request.userMessageId } : {}),
-            ...(request.voiceOrigin ? { voiceOrigin: request.voiceOrigin } : {}),
-            ...(request.attachments ? { attachments: request.attachments } : {}),
-            ...(permissionModeOverride ? { permissionMode: permissionModeOverride } : {}),
-          },
+          request.origin === "host" ? markHostTurnRequest(payload) : payload,
         ])) as { accepted?: boolean; turnId: string };
         return { turnId: result.turnId };
       } catch (error) {
