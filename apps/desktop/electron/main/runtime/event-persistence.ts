@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { usageForEvent, ownsUsageTurn, applyMessageUpdate, tagMessageToolLineage, toolCallLineage, type AgentEventEnvelope, type UiMessage } from "@minih-agent/shared";
+import { usageForEvent, ownsUsageTurn, applyMessageUpdate, isBotQuietReply, tagMessageToolLineage, toolCallLineage, type AgentEventEnvelope, type UiMessage } from "@minih-agent/shared";
 import type { FinishTurn } from "./plans";
 import type { RuntimeState } from "./context";
 import type { InflightCheckpointer } from "@minih-agent/host-runtime";
@@ -47,6 +47,22 @@ export type EventPersistenceDependencies = {
    */
   botHomeWrites?: BotHomeWriteDeps;
 };
+
+/**
+ * Replies that were exactly `[[QUIET]]`, by message id.
+ *
+ * An empty completed reply is dropped as a retry nobody would miss; a quiet one
+ * is the opposite — a deliberate answer that two of the four surfaces exist to
+ * *not* announce — so it is exempt from that drop, and the row stays in the
+ * transcript where the person can scroll back to it.
+ */
+const quietReplies = new Set<string>();
+
+/**
+ * Turns whose settled reply was exactly `[[QUIET]]`, so the settlement can ask
+ * the host for silence. Keyed by turn, because that is what `endTurn` names.
+ */
+const quietReplyTurns = new Set<string>();
 
 export function createEventPersistence({
   runtimeState,
@@ -126,6 +142,20 @@ function subagentTagged(message: UiMessage, envelope: AgentEventEnvelope): UiMes
 
 function persistAgentEvent(envelope: AgentEventEnvelope): UiMessage | undefined {
   if (transcriptRewrite.deferTranscriptEvent(envelope)) return;
+  // A quiet reply keeps its first row even when there is nothing in it: the
+  // concession below is for an *empty* retry nobody would miss, and silence is a
+  // deliberate answer that must stay in the transcript (§9).
+  if (
+    envelope.event.type === "message_end" &&
+    envelope.event.message.role === "assistant" &&
+    envelope.event.message.status === "complete" &&
+    !envelope.parentToolCallId &&
+    isBotQuietReply(envelope.event.message.content || "")
+  ) {
+    quietReplies.add(envelope.event.message.id);
+    const quietTurn = envelope.turnId ?? activeTurns.get(envelope.sessionId);
+    if (quietTurn) quietReplyTurns.add(quietTurn);
+  }
   const activeTurnId = activeTurns.get(envelope.sessionId);
   if (transcriptRewrite.isStaleTranscriptEvent(envelope, activeTurnId)) {
     if (envelope.turnId) completionNoticeTurns.delete(envelope.turnId);
@@ -251,8 +281,17 @@ function persistAgentEvent(envelope: AgentEventEnvelope): UiMessage | undefined 
     // regenerate branch archive below on its behalf.
     if (isStaleTerminalEvent(envelope)) return;
     completionNoticeTurns.delete(envelope.turnId ?? turnId ?? "");
+    // Silence (ADR bot-home-items-waits §9): a bot that found nothing to report
+    // finishes a host turn whose whole answer is `[[QUIET]]`. The request travels
+    // with the settlement; the host decides whether it counts, because only a
+    // turn the host started may be quiet. A person's own turn that happens to end
+    // this way is notified as before — the host refuses it, and the renderer
+    // shows the words rather than a grey line.
+    const quietTurnId = envelope.turnId ?? turnId ?? "";
+    const quiet = quietReplyTurns.delete(quietTurnId);
     const turnFinalization = finishTurn(envelope.sessionId, "completed", undefined, {
       turnId: envelope.turnId ?? "",
+      ...(quiet ? { quiet: true } : {}),
     });
     // The finalizer's promise can reject — its body attempts the durable end and
     // its release handler no longer swallows a throwing body — so the chain is
@@ -382,7 +421,8 @@ function persistAgentEvent(envelope: AgentEventEnvelope): UiMessage | undefined 
     // completion notice may retain its first silent completed parent reply.
     const empty =
       !(event.message.content || "").trim() &&
-      !(event.message.thinking || "").trim();
+      !(event.message.thinking || "").trim() &&
+      !quietReplies.has(event.message.id);
     const carriesTool = Boolean(event.message.toolName) || Boolean(event.message.toolCallId);
     const reservedForSteering = steeringReplies.delete(event.message.id);
     const messageTurnId = envelope.turnId ?? turnId;

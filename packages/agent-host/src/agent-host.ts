@@ -110,6 +110,20 @@ export type AgentHostOptions = {
    */
   onInteractiveResolved?: (event: { sessionId: string; requestId: string }) => void;
   /**
+   * Whether a turn the Host itself started has settled in silence, asked at the
+   * moment its push would go out (ADR bot-home-items-waits §9).
+   *
+   * Silence belongs to the durable host: `session.endTurn` decides it from the
+   * turn's own `origin`, and a turn's *kind* is not its *silence*. This module
+   * therefore reports `turn.completed` only when the gate answers false. No gate
+   * means every settlement is reported, which is the behavior before silence
+   * existed.
+   *
+   * A rejected gate is read as "not quiet": a push that should have been
+   * suppressed is a smaller harm than an answer the person never hears about.
+   */
+  quietGate?: (turn: { sessionId: string; turnId: string }) => Promise<boolean>;
+  /**
    * Claim the durable ledger row of a delivery that a running turn accepted as
    * steering input (schema v46). Without it the row stays `queued` although its
    * content is already in the transcript, and the next drain delivers it again.
@@ -212,6 +226,13 @@ type TurnRecord = RacpTurn & {
   /** The runtime's own turn id when it differs from the RACP id (queued turns). */
   runtimeTurnId?: string;
   principalSubject?: string;
+  /**
+   * Who typed this turn's words: the person (`owner`) or the Host itself
+   * (`host`). Kept beside the turn so a push can say whether silence was even
+   * possible; whether a settlement *is* quiet remains the durable host's own
+   * answer (`session.endTurn`), never this flag.
+   */
+  origin?: "owner" | "host";
 };
 
 type SessionState = {
@@ -272,6 +293,8 @@ export class AgentHost {
   private readonly onQueueChange?: (sessionId: string, entries: QueueEntryView[]) => void;
   /** The §11.6 notification hook; see `AgentHostOptions.onNotifyEvent`. */
   private readonly onNotifyEvent?: (event: NotifyEvent) => void;
+  /** The silence gate; see `AgentHostOptions.quietGate`. */
+  private readonly quietGate?: (turn: { sessionId: string; turnId: string }) => Promise<boolean>;
   private readonly onInteractiveResolved?: (event: {
     sessionId: string;
     requestId: string;
@@ -316,6 +339,7 @@ export class AgentHost {
     this.idleSweepIntervalMs = options.idleSweepIntervalMs ?? DEFAULT_IDLE_SWEEP_INTERVAL_MS;
     this.onQueueChange = options.onQueueChange;
     this.onNotifyEvent = options.onNotifyEvent;
+    this.quietGate = options.quietGate;
     this.onInteractiveResolved = options.onInteractiveResolved;
     this.onDeliverySteered = options.onDeliverySteered;
     this.hub = new EventHub({ clock: this.clock, ids: this.ids, limits: this.limits });
@@ -815,6 +839,7 @@ export class AgentHost {
       turn.effectivePermissionMode = effectivePermissionMode;
       turn.idempotencyKey = idempotencyKey;
       turn.principalSubject = principal.subject;
+      turn.origin = origin;
       this.emit(state, "turn.queued", { turn: this.toRacpTurn(state, turn) }, { turnId: turn.id });
       this.notifyQueue(state.id);
     } else {
@@ -836,6 +861,7 @@ export class AgentHost {
       turn.effectivePermissionMode = effectivePermissionMode;
       turn.idempotencyKey = idempotencyKey;
       turn.principalSubject = principal.subject;
+      turn.origin = origin;
       state.activeTurnId = turn.id;
       state.status = "running";
     }
@@ -1264,8 +1290,8 @@ export class AgentHost {
     // two the operator asked for: `turn.completed` and `turn.failed`. An
     // interrupted or canceled turn is the user's own action — they are looking
     // at the client — so it is not a notification (protocol §11.6).
-    if (outcome.status === "completed") this.notifyEvent({ kind: "turn.completed", sessionId: state.id });
-    else if (outcome.status === "failed") this.notifyEvent({ kind: "turn.failed", sessionId: state.id });
+    if (outcome.status === "completed") this.reportSettledTurn(state, turn, "turn.completed");
+    else if (outcome.status === "failed") this.reportSettledTurn(state, turn, "turn.failed");
     void this.drain(state.id);
   }
 
@@ -1278,6 +1304,55 @@ export class AgentHost {
   private resolvedInteractively(sessionId: string, requestId: string): void {
     if (!this.onInteractiveResolved || !requestId) return;
     this.onInteractiveResolved({ sessionId, requestId });
+  }
+
+  /**
+   * Whether this Host may report `event` to the push hook (ADR
+   * bot-home-items-waits §9).
+   *
+   * A turn the Host started can settle in silence: the bot woke, looked, and
+   * found nothing worth interrupting the person for. The verdict is the durable
+   * host's (`session.endTurn` answers it), and this class must not re-derive it
+   * — a turn's *kind* is not its *silence*, and a session can hold several turns.
+   * So the only thing decided here is whether silence was even possible: an
+   * owner-typed turn is always reported, and a host turn asks its gate.
+   */
+  private mayNotify(sessionId: string, turnId: string | undefined): Promise<boolean> | boolean {
+    if (!turnId) return true;
+    const state = this.states.get(sessionId);
+    const turn = state?.turns.get(this.resolveTurnId(state, turnId));
+    if (turn?.origin !== "host") return true;
+    const gate = this.quietGate;
+    if (!gate) return true;
+    // The gate answers "was this turn quiet, and not reported?"; this method
+    // answers "may we report?". A gate that fails is read as "not quiet".
+    return gate({ sessionId, turnId }).then((quiet) => !quiet).catch(() => true);
+  }
+
+  /**
+   * Report one settled turn, unless its own verdict says nobody needs to hear
+   * about it.
+   *
+   * The wait is deliberate: a quiet host turn must not reach the phone, and the
+   * verdict lives in the durable host. A gate that fails is treated as "not
+   * quiet" by `mayNotify`, so a broken read costs a push rather than an answer.
+   */
+  private reportSettledTurn(
+    state: SessionState,
+    turn: TurnRecord | undefined,
+    kind: RacpNotifyKind,
+  ): void {
+    const allowed = this.mayNotify(state.id, turn?.id);
+    // The owner's own turns — and every turn when no gate is installed — report
+    // synchronously, exactly as before silence existed. A turn that has to ask
+    // is the only one that waits.
+    if (typeof allowed === "boolean") {
+      if (allowed) this.notifyEvent({ kind, sessionId: state.id });
+      return;
+    }
+    void allowed.then((report) => {
+      if (report) this.notifyEvent({ kind, sessionId: state.id });
+    });
   }
 
   private notifyEvent(event: { kind: RacpNotifyKind; sessionId: string; approvalId?: string }): void {

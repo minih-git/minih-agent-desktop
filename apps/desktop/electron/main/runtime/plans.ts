@@ -1,6 +1,7 @@
 import { ErrorCodes, IPC, rpcErrorCode, type AgentEventEnvelope, type AppNotification, type PlanExecution, type PlanExecutionFinishStatus, type UiMessage } from "@minih-agent/shared";
 import { executionFromResponse, executionListFromResponse, planExecutionFromUnknown } from "@minih-agent/host-runtime";
 import type { RuntimeState } from "./context";
+import { turnOutcomeIsQuiet } from "../turn-silence";
 import type {
   SessionCoordination,
   TurnEndedPayload,
@@ -17,6 +18,13 @@ export type FinishTurnOptions = {
   turnId: string;
   createNotification?: boolean;
   recoverInflight?: boolean;
+  /**
+   * The caller believes this turn found nothing worth interrupting the person
+   * for. It is a **request**: the host grants it only for a turn the host
+   * itself started, and the answer comes back as `quiet` in the settlement.
+   * Nothing may be suppressed on the strength of this field alone.
+   */
+  quiet?: boolean;
 };
 
 /**
@@ -199,7 +207,10 @@ function finishTurn(
     options.createNotification ??
     (!wasPlanSubmission && shouldCreateTaskNotification(id));
   const recoverInflight = options.recoverInflight === true;
-
+  // Asked here, granted by the host: `quietRequested` travels as a request and
+  // the settlement's own answer is what the outlets below obey (ADR
+  // bot-home-items-waits §9).
+  const quietRequested = options.quiet === true;
   const runFinalization = async (): Promise<void> => {
     try {
       if (runtimeState.host) {
@@ -208,6 +219,7 @@ function finishTurn(
             ok: boolean;
             notification?: AppNotification;
             recovered?: UiMessage;
+            quiet?: boolean;
           }>("session.endTurn", {
             turnId,
             status: reason,
@@ -217,9 +229,15 @@ function finishTurn(
             // The reply can no longer finish on its own: promote its last
             // checkpoint instead of waiting for a final row that never comes.
             ...(recoverInflight ? { recoverInflight: true } : {}),
+            ...(quietRequested ? { quiet: true } : {}),
           });
           settledTurnId = turnId;
-          if (result.notification) {
+          // The three desktop surfaces — the chime, the native banner, and the
+          // sidebar's unread dot — all hang off this one event, so the quiet
+          // verdict is read once here rather than three times downstream
+          // (ADR bot-home-items-waits §9). A row is not forwarded for a quiet
+          // turn even if one somehow arrives: the verdict, not the row, decides.
+          if (result.notification && !turnOutcomeIsQuiet(result)) {
             sendToRenderer(IPC.event.notificationChanged, {
               notification: result.notification,
             });

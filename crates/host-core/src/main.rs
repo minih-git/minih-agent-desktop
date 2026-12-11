@@ -66,6 +66,7 @@ mod tool_cancellation;
 mod tools;
 mod transcripts;
 mod turn_queue;
+mod turn_quiet;
 mod user_skills;
 mod user_subagents;
 mod workspace;

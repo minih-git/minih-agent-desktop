@@ -3754,6 +3754,21 @@ async fn handle_request(
             .map_err(session_collaboration_rpc_err)?;
             Ok(json!({ "turnId": turn_id }))
         }
+        // What became of one turn, and whether it was quiet (ADR
+        // bot-home-items-waits §9). The RACP push cannot carry the verdict — it
+        // is raised from the runtime's own close, which may run before the
+        // durable settlement lands — so it asks the owner of the verdict rather
+        // than re-deriving it. Read-only: nothing here decides anything.
+        "session.turnEnding" => {
+            let turn_id = params
+                .get("turnId")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| invalid_params("turnId required"))?;
+            let st = state.lock().await;
+            let ending =
+                crate::turn_quiet::ending(&st.db, turn_id).map_err(|e| internal(e.to_string()))?;
+            Ok(json!({ "ending": ending }))
+        }
         "session.recordUsage" => {
             let session_id = params
                 .get("sessionId")
@@ -3795,9 +3810,16 @@ async fn handle_request(
                     .get("recoverInflight")
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false),
+                // Silence (ADR bot-home-items-waits §9): a request, not a
+                // decision. `turns.origin` decides whether it counts, so this
+                // parameter cannot make a person's own turn quiet.
+                params
+                    .get("quiet")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
             )
             .map_err(|e| internal(e.to_string()))?;
-            let mut response = json!({ "ok": result.updated });
+            let mut response = json!({ "ok": result.updated, "quiet": result.quiet.quiet });
             if let Some(notification) = result.notification {
                 response["notification"] = json!(notification);
             }
@@ -6222,6 +6244,9 @@ mod bot_items_rpc_tests;
 
 #[cfg(test)]
 mod bot_items_dispatch_tests;
+
+#[cfg(test)]
+mod turn_quiet_rpc_tests;
 
 #[cfg(test)]
 mod bot_waits_rpc_tests;

@@ -314,6 +314,15 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
     ...(options.onInteractiveResolved
       ? { onInteractiveResolved: options.onInteractiveResolved }
       : {}),
+    // Silence (ADR bot-home-items-waits §9): the Host asks before it reports a
+    // settlement it started. The verdict is the durable host's — the same one
+    // `session.endTurn` returns — so the phone and the desktop cannot disagree.
+    quietGate: async ({ turnId }: { sessionId: string; turnId: string }) => {
+      const answer = await requireHost().call<{
+        ending?: { quiet?: boolean } | null;
+      }>("session.turnEnding", { turnId });
+      return answer?.ending?.quiet === true;
+    },
   });
 
   // Housekeeping owns its own timer: it bounds the replay window of every

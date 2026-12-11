@@ -7,6 +7,7 @@ use uuid::Uuid;
 use crate::db::{ms_to_ts, now_ms, ts_to_ms, Database};
 use crate::notifications::{self, Notification};
 use crate::session_origin::SessionOriginFields;
+use crate::turn_quiet as quiet;
 use std::collections::HashMap;
 
 use crate::transcripts::{self, CompactionRecord, MessageRecord, RevisionRecord};
@@ -3384,6 +3385,9 @@ fn abort_running_turn(db: &Database, session_id: &str) -> Result<Option<String>>
         None,
         false,
         false,
+        // A turn the person stopped is never quiet: the settlement itself is
+        // what a waiting person is told about.
+        false,
     )?;
     Ok(Some(turn_id))
 }
@@ -4272,12 +4276,14 @@ pub fn begin_turn(
     }
     Ok(id)
 }
-
 pub struct EndTurnResult {
     pub updated: bool,
     pub notification: Option<Notification>,
     /// In-flight reply promoted into the transcript by this turn end (D299).
     pub recovered: Option<UiMessage>,
+    /// The effective quiet verdict of this settlement, which the four outlets
+    /// that show a finished turn obey (`turn_quiet`).
+    pub quiet: quiet::QuietDecision,
 }
 
 /// Test-facing shorthand for `end_turn_settling` without checkpoint recovery.
@@ -4298,12 +4304,19 @@ pub fn end_turn(
         usage,
         create_notification,
         false,
+        false,
     )
 }
 
 /// `end_turn` that also settles the session's in-flight reply checkpoint
 /// (D299). `recover_inflight` promotes a checkpoint whose final row can no
 /// longer arrive; it is what a caller passes when the sidecar is gone.
+/// `quiet_requested` is the caller's declaration that this turn found nothing
+/// worth interrupting the person for. It is a *request*: `quiet` reads the
+/// turn's own `origin` and refuses it for anything that is not a host-started
+/// turn, so a person's own question can never be answered in silence. The
+/// effective answer comes back in [`EndTurnResult::quiet`] and is what the
+/// desktop, the push and the unread badge obey.
 pub fn end_turn_settling(
     db: &Database,
     turn_id: &str,
@@ -4312,6 +4325,7 @@ pub fn end_turn_settling(
     usage: Option<&Value>,
     create_notification: bool,
     recover_inflight: bool,
+    quiet_requested: bool,
 ) -> Result<EndTurnResult> {
     let status = match status {
         "completed" | "aborted" | "error" => status,
@@ -4374,7 +4388,20 @@ pub fn end_turn_settling(
             ],
         )?;
     }
-    let notification = if n > 0 && create_notification {
+    // Silence (ADR bot-home-items-waits §9): the caller may declare this
+    // settlement quiet — the bot woke, looked, and found nothing worth saying —
+    // and the turn's own row decides whether that declaration counts. A quiet
+    // turn writes no notification row, and the answer travels back so the
+    // desktop's chime, the RACP push and the unread badge obey the same one
+    // verdict instead of each re-deriving it.
+    let quiet = if n > 0 {
+        crate::turn_quiet::effective_quiet_in(&tx, turn_id, quiet_requested)?
+    } else {
+        // A replay of a turn that already settled: report what that settlement
+        // decided, not a fresh request.
+        crate::turn_quiet::effective_quiet_in(&tx, turn_id, false)?
+    };
+    let notification = if n > 0 && create_notification && !quiet.quiet {
         notifications::insert_for_terminal_turn(&tx, turn_id, status, error_code)?
     } else {
         None
@@ -4426,6 +4453,7 @@ pub fn end_turn_settling(
         updated: n > 0,
         notification,
         recovered,
+        quiet,
     })
 }
 
@@ -9159,7 +9187,8 @@ mod tests {
         )
         .unwrap());
 
-        let ended = end_turn_settling(&db, &turn, "completed", None, None, false, false).unwrap();
+        let ended =
+            end_turn_settling(&db, &turn, "completed", None, None, false, false, false).unwrap();
         assert!(ended.updated);
         assert!(ended.recovered.is_none());
         assert!(
@@ -9208,7 +9237,8 @@ mod tests {
         final_row.status = Some("complete".into());
         append_message(&db, &session.id, &final_row, Some(&turn)).unwrap();
 
-        let ended = end_turn_settling(&db, &turn, "completed", None, None, false, false).unwrap();
+        let ended =
+            end_turn_settling(&db, &turn, "completed", None, None, false, false, false).unwrap();
         assert!(ended.updated);
         assert!(ended.recovered.is_none());
         assert!(!transcripts::inflight_path(db.data_dir(), &session.id)
@@ -9241,6 +9271,7 @@ mod tests {
             None,
             false,
             true,
+            false,
         )
         .unwrap();
         assert!(ended.updated);
@@ -9287,6 +9318,7 @@ mod tests {
             "aborted",
             Some("TURN_ABORTED"),
             None,
+            false,
             false,
             false,
         )
@@ -9345,8 +9377,17 @@ mod tests {
             "reasoningTokens": 20
         });
 
-        let ended =
-            end_turn_settling(&db, &turn, "completed", None, Some(&usage), false, false).unwrap();
+        let ended = end_turn_settling(
+            &db,
+            &turn,
+            "completed",
+            None,
+            Some(&usage),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         assert!(ended.updated);
         let ended_at: i64 = db
             .conn()
@@ -9382,7 +9423,17 @@ mod tests {
         let session = create_session(&db, None, None, None, None, None).unwrap();
         let turn = begin_turn(&db, &session.id, None, None, "owner").unwrap();
         let usage = json!({ "inputTokens": 1, "outputTokens": 1 });
-        end_turn_settling(&db, &turn, "completed", None, Some(&usage), false, false).unwrap();
+        end_turn_settling(
+            &db,
+            &turn,
+            "completed",
+            None,
+            Some(&usage),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         // Monday 2025-12-29 is ISO week 1 of 2026.
         let ended_at = chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2025, 12, 29, 12, 0, 0)
             .unwrap()
