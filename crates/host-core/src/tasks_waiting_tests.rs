@@ -609,7 +609,8 @@ fn a_reassignment_writes_the_delivery_that_starts_the_new_task() {
 
     // The claim Main performs now succeeds, which is what "the work starts" means.
     let turn =
-        session_collaboration::begin_turn(&db, new_session, delivery_id, None, None).unwrap();
+        session_collaboration::begin_turn(&db, new_session, delivery_id, None, None, "owner")
+            .unwrap();
     assert!(!turn.is_empty());
     let moved = tasks::get_task(&db, reassigned["task"]["id"].as_str().unwrap())
         .unwrap()
@@ -641,6 +642,7 @@ fn a_reassigned_delivery_runs_at_the_new_employees_mode() {
         delivery["id"].as_str().unwrap(),
         None,
         None,
+        "owner",
     )
     .unwrap();
     assert!(!turn.is_empty());
@@ -664,7 +666,8 @@ fn finished_reassigned_work_wakes_nobody() {
     let delivery_id = reassigned["delivery"]["id"].as_str().unwrap().to_string();
 
     let turn =
-        session_collaboration::begin_turn(&db, &new_session, &delivery_id, None, None).unwrap();
+        session_collaboration::begin_turn(&db, &new_session, &delivery_id, None, None, "owner")
+            .unwrap();
     sessions::end_turn(&db, &turn, "completed", None, None, false).unwrap();
     let receipt = session_collaboration::settle_turn(&db, &turn).unwrap();
     assert!(
@@ -698,8 +701,15 @@ fn a_restart_keeps_the_original_notification_choice() {
         .unwrap()
         .to_string();
     let reassigned_delivery = reassigned["delivery"]["id"].as_str().unwrap().to_string();
-    session_collaboration::begin_turn(&db, &reassigned_session, &reassigned_delivery, None, None)
-        .unwrap();
+    session_collaboration::begin_turn(
+        &db,
+        &reassigned_session,
+        &reassigned_delivery,
+        None,
+        None,
+        "owner",
+    )
+    .unwrap();
     // A task a confirmed card dispatched, also interrupted: its result is the
     // requester's business, so it must keep reporting one.
     let card_task = dispatched_task(
@@ -721,6 +731,7 @@ fn a_restart_keeps_the_original_notification_choice() {
         card_task.delivery_id.as_deref().unwrap(),
         None,
         None,
+        "owner",
     )
     .unwrap();
 

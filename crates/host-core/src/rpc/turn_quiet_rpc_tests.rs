@@ -1,9 +1,10 @@
 //! [INPUT]: `super::handle_request` — the real router — and a turn row the case
 //!   writes itself, because `turns.origin` is what decides the answer.
 //! [OUTPUT]: `session.endTurn`'s silence rule at the wire: a host turn's quiet
-//!   request is granted, an owner turn's is refused, and a turn with no origin
-//!   is refused with it. Each case also reads the notification table back, so
-//!   the assertion is what the person would see rather than the parameter.
+//!   request is granted, an owner turn's is refused, a turn with no origin is
+//!   refused with it, and a host turn that asked for nothing still notifies.
+//!   Each case reads the notification table back, so the assertion is what the
+//!   person would see rather than the parameter that was passed.
 //! [POS]: the quiet route's proof (ADR bot-home-items-waits §9). It lives beside
 //!   the module and beside `bot_items_dispatch_tests` for the same reason: the
 //!   rule is enforced in Rust, and every test that stood in for the host with a
@@ -76,18 +77,6 @@ impl Route {
         .unwrap()
     }
 
-    /// `session.turnEnding`, the question a push asks after the close.
-    async fn ending(&self, turn: &str) -> Value {
-        handle_request(
-            self.state.clone(),
-            "session.turnEnding",
-            json!({ "turnId": turn }),
-            self.tx.clone(),
-        )
-        .await
-        .unwrap()
-    }
-
     /// The notification rows a settlement left behind, read from the host's own
     /// table rather than from the response.
     fn notifications(&self) -> i64 {
@@ -149,39 +138,4 @@ async fn a_host_turn_that_did_not_ask_for_quiet_still_notifies() {
     let response = route.end(&turn, false).await;
     assert!(response.get("quiet").is_none());
     assert_eq!(route.notifications(), 1);
-}
-
-#[tokio::test]
-async fn a_turn_that_has_not_ended_is_not_reported_quiet() {
-    // The push races the settlement, and a guess here would silence an answer
-    // whose verdict is still being written.
-    let route = Route::new();
-    let turn = route.turn(Some("host"));
-    let ending = route.ending(&turn).await;
-    assert_eq!(ending["ending"]["status"], json!("running"));
-    assert_eq!(ending["ending"]["quiet"], json!(false));
-}
-
-#[tokio::test]
-async fn a_settled_quiet_turn_reports_the_verdict_the_push_obeys() {
-    let route = Route::new();
-    let turn = route.turn(Some("host"));
-    route.end(&turn, true).await;
-    let ending = route.ending(&turn).await;
-    assert_eq!(ending["ending"]["quiet"], json!(true));
-    assert_eq!(ending["ending"]["status"], json!("completed"));
-}
-
-#[tokio::test]
-async fn a_settled_owner_turn_reports_not_quiet() {
-    let route = Route::new();
-    let turn = route.turn(Some("owner"));
-    route.end(&turn, true).await;
-    assert_eq!(route.ending(&turn).await["ending"]["quiet"], json!(false));
-}
-
-#[tokio::test]
-async fn an_unknown_turn_has_no_ending_to_report() {
-    let route = Route::new();
-    assert_eq!(route.ending("missing").await["ending"], json!(null));
 }

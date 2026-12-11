@@ -71,6 +71,12 @@ export type AgentHostBridgeOptions = {
    */
   onNotifyEvent?: (event: NotifyEvent) => void;
   /**
+   * The Agent Host's delay implementation, passed through unchanged. The
+   * application leaves it out (the Host defaults to real timers); a test hands
+   * over its own clock so a timeout can be driven without waiting for it.
+   */
+  delay?: (ms: number, run: () => void) => () => void;
+  /**
    * One interactive request was settled, from any surface (the desktop's card, a
    * phone over RACP, an MCP client). Main closes the host's waiting record for it
    * so the task stops saying `person/answer` everywhere at once.
@@ -314,6 +320,7 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
     ...(options.onInteractiveResolved
       ? { onInteractiveResolved: options.onInteractiveResolved }
       : {}),
+    ...(options.delay ? { delay: options.delay } : {}),
   });
 
   // Housekeeping owns its own timer: it bounds the replay window of every

@@ -330,7 +330,7 @@ export class AgentHost {
    */
   private readonly quietVerdicts = new Map<
     string,
-    { sessionId: string; cancel: () => void }
+    { sessionId: string; quiet: boolean; cancel: () => void }
   >();
   /**
    * Host-started turns that closed before their verdict, by durable turn id,
@@ -1403,7 +1403,11 @@ export class AgentHost {
     const cancel = this.delay(QUIET_VERDICT_TTL_MS, () => {
       this.quietVerdicts.delete(id);
     });
-    this.quietVerdicts.set(id, { sessionId: this.turnIndex.get(id) ?? "", cancel });
+    this.quietVerdicts.set(id, {
+      sessionId: this.turnIndex.get(id) ?? "",
+      quiet: effective,
+      cancel,
+    });
   }
 
   /**
@@ -1421,26 +1425,44 @@ export class AgentHost {
     turn: TurnRecord | undefined,
     kind: RacpNotifyKind,
   ): void {
-    // Two names for one turn: the durable id Main knows it by, and this Host's
-    // record. Either may be what the verdict arrives under.
-    const durableId = turn?.runtimeTurnId ?? turn?.id;
-    const verdictKey =
-      (durableId && this.quietVerdicts.has(durableId) ? durableId : undefined) ??
-      (turn && this.quietVerdicts.has(turn.id) ? turn.id : undefined);
+    // One turn answers to two names: the durable `turns.id` Main settles it by
+    // (`runtimeTurnId` once the runtime reported one) and this Host's own
+    // record id. The verdict may arrive under either, so both are looked up and
+    // both are registered.
+    const keys = [turn?.runtimeTurnId, turn?.id].filter(
+      (key): key is string => typeof key === "string" && key.length > 0,
+    );
 
-    if (verdictKey) {
-      // Verdict first: consume it, and push only if it was not quiet.
-      const parked = this.quietVerdicts.get(verdictKey);
-      this.quietVerdicts.delete(verdictKey);
-      parked?.cancel();
-      if (kind !== "turn.failed") return;
-    } else if (turn?.origin === "host" && kind !== "turn.failed" && durableId) {
+    if (kind === "turn.failed") {
+      // A failure is never quiet, so nothing can suppress it — and any claim
+      // parked for this turn is spent.
+      for (const key of keys) this.forgetQuietVerdict(key);
+      this.notifyEvent({ kind, sessionId: state.id });
+      return;
+    }
+
+    const answered = keys.find((key) => this.quietVerdicts.has(key));
+    if (answered) {
+      // Verdict first: consume it, and push only if it was not quiet. The
+      // verdict is read before it is dropped for exactly this reason.
+      const parked = this.quietVerdicts.get(answered);
+      this.forgetQuietVerdict(answered);
+      if (!parked?.quiet) this.notifyEvent({ kind, sessionId: state.id });
+      return;
+    }
+
+    if (turn?.origin === "host" && keys.length > 0) {
       // Close first: wait for the verdict, and push if it never arrives.
       const cancel = this.delay(QUIET_VERDICT_WAIT_MS, () => {
-        if (!this.settledWithoutVerdict.delete(durableId)) return;
-        this.notifyEvent({ kind, sessionId: state.id });
+        for (const key of keys) {
+          if (!this.settledWithoutVerdict.delete(key)) continue;
+          this.notifyEvent({ kind, sessionId: state.id });
+          return;
+        }
       });
-      this.settledWithoutVerdict.set(durableId, { sessionId: state.id, kind, cancel });
+      for (const key of keys) {
+        this.settledWithoutVerdict.set(key, { sessionId: state.id, kind, cancel });
+      }
       return;
     }
     this.notifyEvent({ kind, sessionId: state.id });

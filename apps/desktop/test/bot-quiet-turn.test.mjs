@@ -8,24 +8,30 @@ const here = dirname(fileURLToPath(import.meta.url));
 register(pathToFileURL(join(here, "helpers/ts-import-hooks.mjs")));
 
 /*
- * A quiet turn reaches nobody (ADR bot-home-items-waits §9).
+ * A turn that found nothing to say reaches nobody (ADR bot-home-items-waits §9).
  *
- * The rule itself is host-core's, and `turn_quiet_rpc_tests` proves the three
- * answers against the real router: a host turn that asked for quiet gets
- * `quiet: true`, an owner turn is refused, a turn with no origin is refused.
- * It also proves the notification table stays empty for a quiet turn.
+ * The rule is one sentence — a **host-started** turn whose settlement the host
+ * reports as quiet notifies nobody — and it has two halves that live in two
+ * processes' worth of code:
  *
- * What only this side can prove is that the other three outlets obey that one
- * answer instead of re-deciding. Each of them is a consequence of an emitted
- * event, so every case below drives the real Main runtime and then asserts what
- * came out of it:
+ *   host-core (`session.endTurn`) decides it, from the turn's own `origin`.
+ *   `turn_quiet_rpc_tests` proves those three answers against the real router.
  *
- *   - `notificationChanged` → the renderer's chime, its native banner, and the
- *     unread badge. The last of those is measured on the real store slice.
- *   - `onNotifyEvent` → the RACP push to the phone.
+ * This file is the other half: that the decision, once made, reaches the four
+ * outlets and nothing invents a different one. The outlets are:
  *
- * The stub host stands in for host-core at its own contract (`turnEnding` and
- * `endTurn` return the verdict), which is the boundary a unit test may fake.
+ *   the notification row, and with it the chime, the native banner and the
+ *   unread dot, which all hang off `notificationChanged`;
+ *   the RACP push to the phone, raised by the Agent Host from its own close.
+ *
+ * The stub host below is the boundary a unit test may fake, and it fakes
+ * exactly one thing: what `session.endTurn` returns. It computes no verdict of
+ * its own — `quiet` is supplied by each case — so a case that passes here fails
+ * if any layer decides silence for itself, invents it, or loses it.
+ *
+ * The push is the hard half, because the Agent Host closes its own record of a
+ * turn and the durable settlement lands in either order. Every ordering is a
+ * case below.
  */
 
 const { createPlanRuntime } = await import("../electron/main/runtime/plans.ts");
@@ -36,7 +42,6 @@ const { createAgentHostBridge } = await import("../electron/main/agent-host-brid
 const { IPC } = await import("@minih-agent/shared");
 
 const SESSION = "bot-1";
-const TURN = "turn-1";
 
 /**
  * The renderer's own inbox, loaded through Vite so the slice under test is the
@@ -69,22 +74,51 @@ async function rendererStore(t) {
     notifications: [],
     unreadNotificationCount: 0,
     sessionOutcomes: {},
-    notificationReadIds: new Set(),
   });
   return useAppStore;
 }
 
 /**
- * Main's runtime, wired the way the application wires it, with a host that
- * answers a settlement the way host-core does for the case under test.
+ * A clock the test drives, standing in for the Agent Host's timers.
+ *
+ * The silence timeout is real time in the application; here it is a list of
+ * callbacks the case can run, so "the verdict never came" costs nothing and the
+ * assertion is about behavior rather than about waiting.
  */
-function harness({ quiet, sessionMessage = false } = {}) {
+function fakeClock() {
+  const pending = new Map();
+  let sequence = 0;
+  return {
+    /** The `delay` the Agent Host takes; see `AgentHostOptions.delay`. */
+    delay(ms, run) {
+      sequence += 1;
+      const id = sequence;
+      pending.set(id, { ms, run });
+      return () => pending.delete(id);
+    },
+    /** Run every waiting callback, as if all of their deadlines had passed. */
+    advance() {
+      const due = [...pending.entries()];
+      pending.clear();
+      for (const [, entry] of due) entry.run();
+    },
+    get waiting() {
+      return pending.size;
+    },
+  };
+}
+
+/**
+ * Main's runtime, wired the way the application wires it.
+ *
+ * `endTurn` answers with the `quiet` this case installed — the whole of what
+ * host-core contributes here — and nothing else about the verdict is simulated.
+ */
+function harness({ quiet = false, clock = fakeClock() } = {}) {
   const activeTurns = new Map();
   const toRenderer = [];
   const pushes = [];
   const notifications = [];
-  // The durable settlement happens when the turn ends, before the Agent Host's
-  // push is raised: that ordering is what makes the verdict available to it.
   let settled = false;
 
   const coordination = createSessionCoordination({
@@ -102,32 +136,26 @@ function harness({ quiet, sessionMessage = false } = {}) {
         case "session.get":
           return { session: { id: params.id, permissionMode: "ask", role: "bot" } };
         case "session.queuePush":
-          return {};
         case "session.queueRemove":
-          return { removed: true };
-        case "session.queueList":
-          return { entries: [] };
         case "session.queuePrioritize":
           return {};
-        case "session.turnEnding":
-          // What host-core answers: the verdict of a settlement that already
-          // happened. The push asks; it never decides.
-          return { ending: settled ? { status: "completed", quiet } : null };
+        case "session.queueList":
+          return { entries: [] };
         case "session.endTurn": {
           settled = true;
-          // The host's settlement: a notification row exists only for a turn
-          // that is not quiet, and `quiet` is its own answer.
+          // What the durable host writes: a row only for a turn it did not
+          // settle in silence, and its own verdict in the answer.
           const notification = quiet
             ? undefined
             : {
-                id: "notification-1",
+                id: `notification-${notifications.length + 1}`,
                 kind: "task.completed",
-                sessionId: params.turnId === "turn-1" ? SESSION : SESSION,
+                sessionId: SESSION,
                 sessionTitle: "Super Agent",
                 createdAt: "2026-12-11T14:52:00.000Z",
               };
           if (notification) notifications.push(notification);
-          return { ok: true, quiet, ...(notification ? { notification } : {}) };
+          return { ok: true, ...(quiet ? { quiet: true } : {}), ...(notification ? { notification } : {}) };
         }
         default:
           throw new Error(`Unexpected host call: ${method}`);
@@ -143,10 +171,11 @@ function harness({ quiet, sessionMessage = false } = {}) {
     log() {},
     async invoke(channel, [request]) {
       assert.equal(channel, IPC.invoke.agentPrompt);
-      // The runtime's own turn id; Main's event fan-out resolves it to the
-      // durable turn through the Agent Host's alias map.
       return { accepted: true, turnId: `${request.sessionId}-runtime` };
     },
+    // The application passes nothing; the test hands over its own clock so the
+    // silence timeout can be driven without waiting for it.
+    delay: clock.delay,
   });
 
   const planRuntime = createPlanRuntime({
@@ -177,52 +206,80 @@ function harness({ quiet, sessionMessage = false } = {}) {
     isQuitting: () => false,
   });
 
-  return { planRuntime, coordination, bridge, toRenderer, pushes, notifications, activeTurns };
+  return {
+    planRuntime,
+    coordination,
+    bridge,
+    toRenderer,
+    pushes,
+    notifications,
+    activeTurns,
+    clock,
+    get settled() {
+      return settled;
+    },
+  };
 }
 
-/** One complete turn through the real runtime: start, end, finalize. */
-async function runTurn(route, content) {
-  // A host-started turn, the way the wake runner opens one: `startHostTurn` is
-  // the only entry that records `origin: host`, and it is what a wake-up uses.
-  const started = await route.bridge.agentHost.startHostTurn(
-    { subject: "desktop", roles: ["owner"], pairedDevice: true },
-    { sessionId: SESSION, input: { text: "go" }, context: { requestId: `wake-${content}` } },
-  );
-  const turnId = started.turn.id;
-  route.activeTurns.set(SESSION, turnId);
-  route.bridge.ingest({
-    sessionId: SESSION,
-    turnId,
-    ts: Date.now(),
-    event: { type: "agent_start" },
-  });
-  route.bridge.ingest({
-    sessionId: SESSION,
-    turnId,
-    ts: Date.now(),
-    event: {
-      type: "message_end",
-      message: {
-        id: "reply-1",
-        role: "assistant",
-        content,
-        status: "complete",
-        createdAt: "2026-12-11T14:52:00.000Z",
-      },
-    },
-  });
-  await route.planRuntime.finishTurn(SESSION, "completed", undefined, { turnId });
-  // The Agent Host settles the turn from Main's own close, after the durable
-  // settlement — the order the application uses (`plans.ts` → `bridge.endTurn`).
-  // Reporting the end to the runtime instead would close the turn in the Host
-  // *before* the host wrote its verdict, and there is nothing to ask for yet.
-  route.bridge.endTurn(SESSION, turnId, "completed");
-  // Main settles the turn, then closes it in the Agent Host from the finalizer's
-  // release handler: that close is what raises the push, and it is the same
-  // hand-off the application performs (`plans.ts` → `bridge.endTurn`).
-  for (let hop = 0; hop < 4; hop += 1) {
+/** Let the Agent Host's own promises run; no time passes. */
+async function settleMicrotasks() {
+  for (let hop = 0; hop < 6; hop += 1) {
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
+}
+
+/**
+ * One complete turn through the real runtime: start, reply, finalize.
+ *
+ * `order` says which half of the silence hand-off the Agent Host sees first.
+ * Main always settles the durable turn first — that is what the application
+ * does — so `verdictFirst` instead reports the close to the Host *after* the
+ * verdict has been forwarded, which is the other order the Host must survive.
+ */
+async function runTurn(route, { content = "[[QUIET]]", order = "settle-first", hostStarted = true, fail = false } = {}) {
+  const principal = { subject: "desktop", roles: ["owner"], pairedDevice: true };
+  const params = { sessionId: SESSION, input: { text: "go" }, context: { requestId: `wake-${Math.random()}` } };
+  const started = hostStarted
+    ? await route.bridge.agentHost.startHostTurn(principal, params)
+    : await route.bridge.agentHost.startTurn(principal, params);
+  const turnId = started.turn.id;
+  route.activeTurns.set(SESSION, turnId);
+  route.bridge.ingest({ sessionId: SESSION, turnId, ts: Date.now(), event: { type: "agent_start" } });
+  if (!fail) {
+    route.bridge.ingest({
+      sessionId: SESSION,
+      turnId,
+      ts: Date.now(),
+      event: {
+        type: "message_end",
+        message: {
+          id: `reply-${turnId}`,
+          role: "assistant",
+          content,
+          status: "complete",
+          createdAt: "2026-12-11T14:52:00.000Z",
+        },
+      },
+    });
+  }
+
+  if (order === "verdictFirst") {
+    // The Host closes its record before Main settles; the verdict then arrives
+    // for a turn the Host has already reported it is closing.
+    route.bridge.agentHost.endTurn(SESSION, turnId, fail ? "failed" : "completed");
+    await route.planRuntime.finishTurn(SESSION, fail ? "error" : "completed", undefined, { turnId });
+  } else {
+    await route.planRuntime.finishTurn(SESSION, fail ? "error" : "completed", undefined, { turnId });
+    route.bridge.endTurn(
+      SESSION,
+      turnId,
+      fail ? "failed" : "completed",
+      fail
+        ? { code: "PROVIDER_ERROR", message: "upstream refused", retriable: false, traceId: "" }
+        : undefined,
+    );
+  }
+  await settleMicrotasks();
   return turnId;
 }
 
@@ -230,67 +287,158 @@ const changed = (route) =>
   route.toRenderer.filter((event) => event.channel === IPC.event.notificationChanged);
 const pushed = (route) => route.pushes.filter((event) => event.kind.startsWith("turn."));
 
-test("a quiet host turn notifies nobody through any of the three downstream outlets", async (t) => {
+/* ---- case 1: a quiet host turn reaches nobody ---------------------------- */
+
+test("1. a quiet host turn pushes nothing and charts no notification", async (t) => {
   const store = await rendererStore(t);
   const route = harness({ quiet: true });
-  await runTurn(route, "[[QUIET]]");
+  await runTurn(route, { content: "[[QUIET]]" });
 
-  // The notification row: the host wrote none, so Main forwards none. The
-  // chime, the banner and the unread dot all hang off this one event.
-  assert.equal(route.notifications.length, 0, "a quiet turn wrote a notification row");
-  assert.deepEqual(changed(route), [], "the renderer was told to chime");
-  // The push to the phone.
   assert.deepEqual(pushed(route), [], "the phone was pushed for a quiet turn");
-  // The sidebar dot, measured on the renderer's own inbox.
-  for (const event of changed(route)) store.getState().receiveNotification(event.payload.notification);
+  assert.deepEqual(changed(route), [], "the renderer was told to chime");
+  for (const event of changed(route)) {
+    store.getState().receiveNotification(event.payload.notification);
+  }
   assert.equal(store.getState().unreadNotificationCount, 0, "the quiet turn left an unread dot");
 });
 
-test("an owner turn that answers [[QUIET]] still notifies everything", async (t) => {
-  // The person asked; a bot does not get to answer them in silence.
+/* ---- case 2: a host turn with something to say --------------------------- */
+
+test("2. a host turn with real content is pushed and charted", async (t) => {
+  // This is the case that catches a verdict inferred from the turn's origin
+  // instead of carried from the settlement: the turn *is* a host turn, and it
+  // is not quiet.
   const store = await rendererStore(t);
   const route = harness({ quiet: false });
-  await runTurn(route, "[[QUIET]]");
+  await runTurn(route, { content: "CI went green and the PR is merged." });
 
-  assert.equal(route.notifications.length, 1);
-  assert.equal(changed(route).length, 1, "the renderer was not told to chime");
-  assert.equal(pushed(route).length, 1, "the phone was not pushed");
+  assert.equal(pushed(route).length, 1, "a host turn with something to say was silent");
   assert.equal(pushed(route)[0].kind, "turn.completed");
-  store.getState().receiveNotification(changed(route)[0].payload.notification);
-  assert.equal(store.getState().unreadNotificationCount, 1, "the answer left no unread dot");
-});
-
-test("a host turn with something to say notifies everything", async (t) => {
-  const store = await rendererStore(t);
-  const route = harness({ quiet: false });
-  await runTurn(route, "CI went green and the PR is merged.");
-
-  assert.equal(changed(route).length, 1);
-  assert.equal(pushed(route).length, 1);
+  assert.equal(changed(route).length, 1, "the renderer was not told");
   store.getState().receiveNotification(changed(route)[0].payload.notification);
   assert.equal(store.getState().unreadNotificationCount, 1);
 });
 
-test("the push asks the host for the verdict instead of deciding for itself", async () => {
-  // Both directions through the same code path: only the host's answer moves.
-  const quiet = harness({ quiet: true });
-  await runTurn(quiet, "nothing to report");
-  assert.deepEqual(pushed(quiet), []);
+/* ---- case 3: a host turn that fails ------------------------------------- */
 
-  const loud = harness({ quiet: false });
-  await runTurn(loud, "nothing to report");
-  assert.equal(pushed(loud).length, 1);
+test("3. a failed host turn is pushed as turn.failed", async () => {
+  // A failure is exactly what the person must hear about; no verdict can
+  // silence it, and the host refuses a quiet request for one anyway.
+  const route = harness({ quiet: false });
+  await runTurn(route, { fail: true });
+
+  assert.equal(pushed(route).length, 1, "a failed turn was not pushed");
+  assert.equal(pushed(route)[0].kind, "turn.failed");
 });
 
-/*
- * The request itself: who asks the host for silence.
- *
- * A wake-up's reply of `[[QUIET]]` is the bot telling its owner there is nothing
- * to report. Main reads that text — it has to, the marker is all the runtime
- * gives it — and asks. The host's answer is still the only verdict, which the
- * cases above prove, so an owner turn that says the same words is settled not
- * quiet and notifies as usual.
- */
+/* ---- case 4: a queued host turn ----------------------------------------- */
+
+test("4. a queued host turn settles quiet, keyed by the durable turn id", async () => {
+  // The RACP id of a queued turn and the durable `turns.id` are different
+  // values — `runtimeTurnId` is what joins them. A mailbox keyed by the RACP id
+  // never matches the verdict, so this case is the one that proves the join.
+  const route = harness({ quiet: true });
+  // Occupy the session so the host turn is queued rather than started.
+  const busy = await route.bridge.agentHost.startTurn(
+    { subject: "desktop", roles: ["owner"], pairedDevice: true },
+    { sessionId: SESSION, input: { text: "busy" }, context: { requestId: "busy" } },
+  );
+  const queued = await route.bridge.agentHost.startHostTurn(
+    { subject: "desktop", roles: ["owner"], pairedDevice: true },
+    { sessionId: SESSION, input: { text: "go" }, admission: "queue", context: { requestId: "wake" } },
+  );
+  assert.equal(queued.turn.status, "queued", "the second turn was not queued");
+
+  // Let the queue drain into the runtime, which reports the prompt as accepted.
+  await settleMicrotasks();
+  const durable = route.bridge.agentHost.getTurn(queued.turn.id);
+  assert.ok(durable, "the queued turn disappeared");
+  const turnId = durable.runtimeTurnId ?? durable.id;
+  assert.notEqual(durable.id, busy.turn.id);
+
+  route.activeTurns.set(SESSION, turnId);
+  route.bridge.ingest({ sessionId: SESSION, turnId, ts: Date.now(), event: { type: "agent_start" } });
+  route.bridge.ingest({
+    sessionId: SESSION,
+    turnId,
+    ts: Date.now(),
+    event: {
+      type: "message_end",
+      message: {
+        id: "reply-queued",
+        role: "assistant",
+        content: "[[QUIET]]",
+        status: "complete",
+        createdAt: "2026-12-11T14:52:00.000Z",
+      },
+    },
+  });
+  await route.planRuntime.finishTurn(SESSION, "completed", undefined, { turnId });
+  route.bridge.endTurn(SESSION, turnId, "completed");
+  await settleMicrotasks();
+
+  assert.deepEqual(pushed(route), [], "a queued quiet turn was pushed");
+  assert.deepEqual(changed(route), [], "a queued quiet turn was charted");
+});
+
+/* ---- case 5: both arrival orders ---------------------------------------- */
+
+test("5. the verdict may arrive before the close, or after it", async (t) => {
+  const settleFirst = harness({ quiet: true });
+  await runTurn(settleFirst, { order: "settle-first" });
+  assert.deepEqual(pushed(settleFirst), [], "settle-first order pushed a quiet turn");
+
+  const verdictFirst = harness({ quiet: true });
+  await runTurn(verdictFirst, { order: "verdictFirst" });
+  assert.deepEqual(pushed(verdictFirst), [], "verdict-first order pushed a quiet turn");
+
+  // And the same two orders with a loud turn, so an order cannot silence one
+  // that should have been reported.
+  for (const order of ["settle-first", "verdictFirst"]) {
+    const loud = harness({ quiet: false });
+    await runTurn(loud, { order, content: "the build is green" });
+    assert.equal(pushed(loud).length, 1, `${order} lost a loud turn's push`);
+  }
+});
+
+/* ---- case 6: no verdict at all ------------------------------------------ */
+
+test("6. a host turn whose verdict never comes is pushed after the timeout", async () => {
+  const clock = fakeClock();
+  const route = harness({ clock });
+  // The Host closes and reports the turn; Main never forwards a verdict, which
+  // is what a crashed or restarted durable host looks like from here.
+  const started = await route.bridge.agentHost.startHostTurn(
+    { subject: "desktop", roles: ["owner"], pairedDevice: true },
+    { sessionId: SESSION, input: { text: "go" }, context: { requestId: "wake" } },
+  );
+  const turnId = started.turn.id;
+  route.bridge.ingest({ sessionId: SESSION, turnId, ts: Date.now(), event: { type: "agent_start" } });
+  route.bridge.endTurn(SESSION, turnId, "completed");
+  await settleMicrotasks();
+  assert.deepEqual(pushed(route), [], "the push went out before the verdict could have arrived");
+  assert.equal(clock.waiting, 1, "the turn is not waiting for a verdict at all");
+
+  clock.advance();
+  await settleMicrotasks();
+  assert.equal(pushed(route).length, 1, "the timeout did not push");
+  assert.equal(pushed(route)[0].kind, "turn.completed");
+});
+
+/* ---- case 7: an owner turn ---------------------------------------------- */
+
+test("7. an owner turn stays loud, whatever the bot answered", async (t) => {
+  const store = await rendererStore(t);
+  const route = harness({ quiet: false });
+  await runTurn(route, { content: "[[QUIET]]", hostStarted: false });
+
+  assert.equal(pushed(route).length, 1, "the owner's turn was silenced");
+  assert.equal(changed(route).length, 1);
+  store.getState().receiveNotification(changed(route)[0].payload.notification);
+  assert.equal(store.getState().unreadNotificationCount, 1);
+});
+
+/* ---- the request itself, and what it leaves behind ---------------------- */
 
 const { createEventPersistence } = await import("../electron/main/runtime/event-persistence.ts");
 
@@ -299,7 +447,11 @@ function persistenceHarness(requests) {
   const activeTurns = new Map([[SESSION, "turn-1"]]);
   return {
     runtimeState: {
-      host: { async call() { return {}; } },
+      host: {
+        async call() {
+          return {};
+        },
+      },
       agentHostBridge: null,
     },
     steeringReplies: new Set(),
@@ -312,11 +464,7 @@ function persistenceHarness(requests) {
     pendingExecutionFinishes: new Map(),
     planSubmissionTurnIds: new Set(),
     planSubmissionTurnKey: (sessionId, turnId) => `${sessionId}:${turnId}`,
-    inflightCheckpointer: {
-      observe() {},
-      flush: async () => {},
-      settleIf() {},
-    },
+    inflightCheckpointer: { observe() {}, flush: async () => {}, settleIf() {} },
     persistenceOutbox: {
       enqueue(entry) {
         requests.push({ kind: "append", entry });
@@ -327,36 +475,25 @@ function persistenceHarness(requests) {
     },
     addActiveTurnUsage() {},
     logger: { app() {} },
-    // The settlement is the value under test: its options say whether Main
-    // asked for silence, and the host's answer is the cases above.
     finishTurn: async (sessionId, status, errorCode, options) => {
       requests.push({ kind: "endTurn", sessionId, status, errorCode, options });
     },
     isStaleTerminalEvent: () => false,
-    transcriptRewrite: {
-      deferTranscriptEvent: () => false,
-      isStaleTranscriptEvent: () => false,
-    },
+    transcriptRewrite: { deferTranscriptEvent: () => false, isStaleTranscriptEvent: () => false },
     finishApprovedExecution: async () => {},
     emitAgentEvent() {},
-    botHomeWrites: {
-      state: {},
-      read: async () => null,
-      announce() {},
-      log() {},
-    },
+    botHomeWrites: { state: {}, read: async () => null, announce() {}, log() {} },
   };
 }
 
-/** One complete `[[QUIET]]` reply for the session's running turn. */
-const quietReplyEnvelope = () => ({
-  sessionId: SESSION,
-  turnId: "turn-1",
+const quietReply = (turnId = "turn-1", sessionId = SESSION) => ({
+  sessionId,
+  turnId,
   ts: Date.now(),
   event: {
     type: "message_end",
     message: {
-      id: "reply-quiet",
+      id: `reply-${turnId}`,
       role: "assistant",
       content: "[[QUIET]]",
       status: "complete",
@@ -365,54 +502,56 @@ const quietReplyEnvelope = () => ({
   },
 });
 
-test("a bot's [[QUIET]] reply asks the host to settle the turn in silence", () => {
+const endOf = (turnId = "turn-1") => ({
+  sessionId: SESSION,
+  turnId,
+  ts: Date.now(),
+  event: { type: "agent_end", messageIds: [] },
+});
+
+test("8. a bot's [[QUIET]] reply asks the host to settle the turn in silence", () => {
   const requests = [];
   const persistence = createEventPersistence(persistenceHarness(requests));
-  persistence.persistAgentEvent(quietReplyEnvelope());
-  persistence.persistAgentEvent({
-    sessionId: SESSION,
-    turnId: "turn-1",
-    ts: Date.now(),
-    event: { type: "agent_end", messageIds: ["reply-quiet"] },
-  });
+  persistence.persistAgentEvent(quietReply());
+  persistence.persistAgentEvent(endOf());
 
   const settled = requests.filter((request) => request.kind === "endTurn");
   assert.equal(settled.length, 1, "the turn was never settled");
   assert.equal(settled[0].options.quiet, true, "Main did not ask for silence");
-  // Silence is an answer, not an empty retry: its row still reaches the host.
   const appended = requests.filter((request) => request.kind === "append");
   assert.equal(
-    appended.some((request) => request.entry.message.id === "reply-quiet"),
+    appended.some((request) => request.entry.message.id === "reply-turn-1"),
     true,
     "the quiet reply was dropped from the transcript",
   );
 });
 
-test("a host turn with an ordinary reply asks for nothing", () => {
+test("9. an aborted turn leaves nothing behind to silence the next one", () => {
+  // The stale claim is the bug: a turn that ends without settling must not have
+  // its `[[QUIET]]` inherited by the turn this session runs next.
   const requests = [];
   const persistence = createEventPersistence(persistenceHarness(requests));
+  persistence.persistAgentEvent(quietReply("turn-1"));
   persistence.persistAgentEvent({
     sessionId: SESSION,
     turnId: "turn-1",
     ts: Date.now(),
     event: {
-      type: "message_end",
-      message: {
-        id: "reply-1",
-        role: "assistant",
-        content: "CI went green.",
-        status: "complete",
-        createdAt: "2026-12-11T14:52:00.000Z",
-      },
+      type: "error",
+      error: { code: "PROVIDER_ERROR", message: "upstream refused", retriable: false },
     },
   });
-  persistence.persistAgentEvent({
-    sessionId: SESSION,
-    turnId: "turn-1",
-    ts: Date.now(),
-    event: { type: "agent_end", messageIds: ["reply-1"] },
-  });
+
+  // The session moves on to a second turn that says nothing at all. It must
+  // settle loudly: the aborted turn's claim belongs to a turn that is over.
+  persistence.persistAgentEvent(endOf("turn-2"));
   const settled = requests.filter((request) => request.kind === "endTurn");
-  assert.equal(settled.length, 1);
-  assert.equal(settled[0].options.quiet, undefined, "a normal turn asked for silence");
+  assert.ok(settled.length >= 1, "the second turn never settled");
+  for (const request of settled) {
+    assert.notEqual(
+      request.options.quiet,
+      true,
+      "an aborted turn's quiet claim leaked into a later settlement",
+    );
+  }
 });
