@@ -170,6 +170,15 @@ pub struct Task {
     /// "step k of n" rule a single expression rather than a special case.
     pub relay_step: usize,
     pub relay_total: usize,
+    /// The item this task was dispatched for, when a bot opened it from its own
+    /// ledger. Absent for a task the person started in the workbench, and for
+    /// every task written before schema v47.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item_id: Option<String>,
+    /// The role this worker runs under, when the dispatch named one. Absent
+    /// means the employee's own definition.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worker_definition: Option<String>,
 }
 
 const SELECT: &str = "SELECT t.id, t.employee_session_id, t.session_id, t.title, t.origin,
@@ -185,7 +194,8 @@ const SELECT: &str = "SELECT t.id, t.employee_session_id, t.session_id, t.title,
     t.waiting_json, t.blocker_json, t.stage_seq,
     t.accepted_at, t.result_json, t.delivery_json,
     (SELECT d.batch_id FROM task_card_drafts d WHERE d.delivery_id = t.delivery_id),
-    t.relay_parent_task_id, t.relay_state, t.relay_handoff_at
+    t.relay_parent_task_id, t.relay_state, t.relay_handoff_at,
+    t.item_id, t.worker_definition
  FROM tasks t LEFT JOIN projects p ON p.id = t.project_id";
 
 fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
@@ -241,6 +251,8 @@ fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
         relay_parent_task_id: row.get(28)?,
         relay_state: row.get(29)?,
         relay_handoff_at: row.get::<_, Option<i64>>(30)?.map(ms_to_ts),
+        item_id: row.get(31)?,
+        worker_definition: row.get(32)?,
         // Filled by `with_relay_positions`, which needs the other rows of the
         // list: a task read on its own cannot know where its chain ends.
         relay_step: 1,
@@ -525,6 +537,13 @@ pub struct CreateRequest<'a> {
     pub relay_parent_task_id: Option<&'a str>,
     /// `waiting`, `ready` or `orphaned` for a relay step; absent otherwise.
     pub relay_state: Option<&'a str>,
+    /// The item this task was dispatched for, when a bot opened it from its own
+    /// ledger (ADR bot-home-items-waits §5). NULL for a task the person started
+    /// straight in the workbench, and for every task from before v47.
+    pub item_id: Option<&'a str>,
+    /// The role the worker runs under, when the dispatch named one. Resolved
+    /// before the turn starts, so a name that does not exist refuses then.
+    pub worker_definition: Option<&'a str>,
 }
 
 /// Create a task and its session, atomically.
@@ -615,8 +634,8 @@ pub fn create_in(
         "INSERT INTO tasks
          (id, employee_session_id, session_id, title, origin, project_id, branch,
           stage, delivery_id, source_utterance, created_at,
-          relay_parent_task_id, relay_state)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+          relay_parent_task_id, relay_state, item_id, worker_definition)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
         params![
             id,
             request.employee_session_id,
@@ -630,7 +649,9 @@ pub fn create_in(
             request.source_utterance,
             now_ms(),
             request.relay_parent_task_id,
-            request.relay_state
+            request.relay_state,
+            request.item_id,
+            request.worker_definition
         ],
     )?;
     get_task(db, &id)?
@@ -697,6 +718,9 @@ pub fn task_status_point(tasks: &[Task]) -> Value {
 /// archive will later use.
 pub fn create(db: &Database, input: &Value) -> Result<Value> {
     let employee = string(input, "employeeSessionId", 256)?.to_owned();
+    // Read before the request is built, because the request borrows them.
+    let item_id = optional_text(input, "itemId", 256)?;
+    let worker_definition = optional_text(input, "workerDefinition", 120)?;
     let title = string(input, "title", 200)?.to_owned();
     let origin = string(input, "origin", 16)?.to_owned();
     let tx = db.conn().unchecked_transaction()?;
@@ -717,6 +741,12 @@ pub fn create(db: &Database, input: &Value) -> Result<Value> {
             permission_mode: None,
             relay_parent_task_id: None,
             relay_state: None,
+            // A dispatch from a bot's item ledger names the item and, when it
+            // asked for one, the role the worker runs under; a task the person
+            // creates in the workbench names neither (ADR bot-home-items-waits
+            // §5).
+            item_id: item_id.as_deref(),
+            worker_definition: worker_definition.as_deref(),
         },
     )?;
     tx.commit()?;

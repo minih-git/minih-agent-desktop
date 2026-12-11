@@ -20,7 +20,7 @@ use crate::sessions;
 /// Every `botItems.*` method the desktop and the `Items` tool send, spelled
 /// exactly as they send it. One list, so a method nothing routes is a failing
 /// test rather than a `method not found` in the app.
-const BOT_ITEMS_METHODS: [&str; 11] = [
+const BOT_ITEMS_METHODS: [&str; 12] = [
     "botItems.list",
     "botItems.get",
     "botItems.add",
@@ -32,6 +32,7 @@ const BOT_ITEMS_METHODS: [&str; 11] = [
     "botItems.mail.owed",
     "botItems.mail.sent",
     "botItems.needsYou",
+    "botItems.workerStarted",
 ];
 
 struct Route {

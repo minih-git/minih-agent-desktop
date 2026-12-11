@@ -387,6 +387,10 @@ pub fn create(db: &Database, grant: &Grant, request: CreateRequest<'_>) -> Resul
             permission_mode: Some(&permission_mode),
             relay_parent_task_id: None,
             relay_state: None,
+            // A plugin's task belongs to the plugin, not to an item, and runs
+            // under the role the plugin declared.
+            item_id: None,
+            worker_definition: None,
         },
     )?;
     // Provenance beside the origin, in the transaction that created the row.

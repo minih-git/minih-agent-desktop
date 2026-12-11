@@ -126,6 +126,9 @@ pub(crate) fn handle(
         "botItems.mail.owed" => mail_owed(state, params),
         "botItems.mail.sent" => mail_sent(state, params),
         "botItems.needsYou" => needs_you::view(state, params),
+        // The dispatch half: Main names the worker it just created, and the item
+        // moves because a worker is running.
+        "botItems.workerStarted" => set::worker_started(state, params),
         _ => Err(host_error(
             "METHOD_NOT_FOUND",
             format!("unknown method {method}"),

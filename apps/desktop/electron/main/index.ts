@@ -87,6 +87,7 @@ import { createSessionLaunchRuntime } from "./runtime/session-launch";
 import { createSessionKeepWarm } from "./runtime/keep-warm";
 import { createBotHomeState } from "./runtime/bot-home-state";
 import { createBotHomeWiring } from "./runtime/bot-home-wiring";
+import { createBotItemsWiring } from "./runtime/bot-items-wiring";
 import { botHomeHost } from "./runtime/bot-home-host";
 import { createSessionCoordination } from "./runtime/session-coordination";
 import { createScheduledRuntime } from "./runtime/scheduled";
@@ -807,6 +808,63 @@ const botHome = createBotHomeWiring({
   settleCollaboration: (sessionId, turnId) => sessionCollaboration.settle(sessionId, turnId),
 });
 
+/**
+ * The item ledger's Main side (ADR bot-home-items-waits §5): the mail drain, the
+ * worker dispatch, and the permission that dispatch may run at.
+ *
+ * Two of these answers are deliberately the conservative ones for this slice.
+ * The bot's own permission mode reaches its launch through the session row, and
+ * `workerPermission` then caps whatever the model asked for at `accept-edits`; the
+ * turn's origin is the owner's unless the tool call arrived in a turn Main
+ * started, which slice 3's wake-up will mark (`host` → `ask`).
+ */
+/** The role names the last launch resolved; the dispatch accepts only these. */
+let pendingItemRoles: string[] = [];
+/** Each bot's profile mode, as the roster last read it. */
+const botProfiles = new Map<string, { permissionMode?: string }>();
+
+const botItems = createBotItemsWiring({
+  runtimeState,
+  logger,
+  host: {
+    // `getHost` throws when the host is gone, which is the right answer here: a
+    // drain or a dispatch with no host is a failure the caller must see, not a
+    // silent zero.
+    call: (method, params) => {
+      const host = getHost();
+      if (!host) return Promise.reject(new Error("host unavailable"));
+      return host.call(method, params as never) as Promise<never>;
+    },
+  },
+  projects: async () => {
+    const current = getHost();
+    if (!current) throw new Error("host unavailable");
+    const listed = (await current.call("projects.list")) as {
+      projects?: Array<{ id: number; name: string; path: string }>;
+    };
+    return (listed.projects ?? []).map((project) => ({
+      id: project.id,
+      name: project.name,
+      path: project.path,
+    }));
+  },
+  // The roles the launch catalog offers, remembered on every resolve: a name a
+  // dispatch invented is refused before a task exists.
+  definitions: () => pendingItemRoles,
+  // Both answers come from the bot's own row: the profile mode is the ceiling a
+  // dispatch is capped by, and the profile is how a role name is checked.
+  botMode: (botSessionId) => botProfiles.get(botSessionId)?.permissionMode ?? "ask",
+  roleExists: (role) => pendingItemRoles.includes(role),
+  turnOrigin: () => "owner",
+  announce: (event) => {
+    sendToRenderer(IPC.event.botItemsChanged, event);
+    // A write may have marked an event owed, so the same moment is when the mail
+    // is drained: one function, and a no-op when nothing is owed.
+    botItems.drainMail();
+  },
+  notifyChanged: () => sendToRenderer(IPC.event.notificationChanged, { reason: "items" }),
+});
+
 const planRuntime = createPlanRuntime({
   runtimeState,
   planState: planRuntimeState,
@@ -987,6 +1045,9 @@ const sidecarRuntime = createSidecarRuntime({
   steeringReplies,
   logger,
   sendToRenderer,
+  // The `Items` tool: Main-local because a dispatch starts a turn, and every rule
+  // behind it is the host's.
+  botItems,
   persistAgentEvent,
   activeTurns,
   approvedExecutionIdsBySession,
@@ -1302,6 +1363,10 @@ void app.whenReady().then(() => {
   // a minute after that.
   taskExperienceService.start();
   taskInspectionService.start();
+  // Whatever the last process left owed to a bot's ledger is delivered now, so a
+  // question answered while the app was closed still reaches the bot. Every later
+  // write queues another pass.
+  botItems.drainMail();
 });
 
 // The widget is chrome for a call this window owns; it must never outlive the app.

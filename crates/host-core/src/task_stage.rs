@@ -711,6 +711,11 @@ pub fn reassign(db: &Database, input: &Value) -> Result<Value> {
             permission_mode: None,
             relay_parent_task_id: None,
             relay_state: None,
+            // The successor of a relayed task belongs to whatever item its
+            // predecessor did, and runs under the same role, so a hand-off keeps
+            // the ledger row and the definition it was dispatched with.
+            item_id: task.item_id.as_deref(),
+            worker_definition: None,
         },
     )?;
     tx.commit()?;

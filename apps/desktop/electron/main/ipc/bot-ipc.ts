@@ -1,6 +1,7 @@
 import {
   IPC,
   type BotHomeChangedEvent,
+  type BotItemsChangedEvent,
   type BotsChangedEvent,
   type SessionCollaborationMessage,
   type TaskArchiveResult,
@@ -124,6 +125,41 @@ export function registerBotIpc({
       // prompt, so the roster is refreshed too; a memory write does not.
       if (method.startsWith("botHome.soul") || method.startsWith("botHome.history")) {
         sendToRenderer(IPC.event.botsChanged, { reason: "updated" } satisfies BotsChangedEvent);
+      }
+    }
+    return result;
+  });
+
+  /**
+   * One item-ledger call (`botItems.*`), forwarded to the host method it names.
+   *
+   * The same shape as the home call next to it, and for the same reason: the
+   * host's dispatcher is the only list of what exists. Two facts are this
+   * module's own:
+   *
+   * - `botItems.answer` is reachable *only* here. The `Items` tool has no
+   *   `answer` action, and this handler is what the host trusts when it decides a
+   *   question may be settled;
+   * - every write announces `botItemsChanged`, so a mounted panel, the sidebar
+   *   badge and the notification centre all drop the question that was just
+   *   answered without a reload.
+   */
+  handle(IPC.invoke.botItemsCall, async (request: { botSessionId?: string; method?: string; params?: Record<string, unknown> }) => {
+    const method = String(request?.method ?? "").trim();
+    const botSessionId = String(request?.botSessionId ?? "").trim();
+    if (!method.startsWith("botItems.") || !botSessionId) {
+      throw Object.assign(new Error("an item call needs botSessionId and a botItems. method"), {
+        errorCode: "INVALID_ARGUMENT",
+      });
+    }
+    const params = { ...(request.params ?? {}), botSessionId };
+    const result = await host().call(method, params);
+    if (!method.endsWith(".list") && !method.endsWith(".get") && !method.endsWith(".needsYou")) {
+      sendToRenderer(IPC.event.botItemsChanged, { botSessionId } satisfies BotItemsChangedEvent);
+      // An answer ends the inbox line the notification centre drew, so the badge
+      // beside the bell has to re-read as well as the panel.
+      if (method === "botItems.answer") {
+        sendToRenderer(IPC.event.notificationChanged, { reason: "items.answered" });
       }
     }
     return result;

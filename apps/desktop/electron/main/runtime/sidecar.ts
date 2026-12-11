@@ -20,6 +20,7 @@ import {
   loadBuiltinSkillBody,
 } from "../builtin-skills";
 import { createImageGenerationTool } from "../services/image-generation-service";
+import { createItemsTool } from "../services/bot-items-tools";
 import type { SessionCollaborationService } from "../services/session-collaboration";
 import {
   createSessionCreateTool,
@@ -88,6 +89,28 @@ export type SidecarRuntimeDependencies = {
    */
   sessionCollaboration: SessionCollaborationService;
   /**
+   * The item ledger's Main side (ADR bot-home-items-waits §5).
+   *
+   * The `Items` tool is Main-local, so it needs the four things only Main has: the
+   * host RPC, the project list, the role catalog and the dispatch itself. It is
+   * injected rather than imported so this file stays a wire.
+   */
+  botItems: {
+    call: <T>(method: string, params?: Record<string, unknown>) => Promise<T>;
+    projects: () => Promise<readonly { id: number; name: string; path: string }[]>;
+    roleExists: (role: string) => boolean;
+    workerPermissionFor: (botSessionId: string, requested: string | undefined) => string;
+    startWorker: (request: {
+      botSessionId: string;
+      itemNumber: number;
+      itemId: string;
+      project: { id: number; name: string; path: string };
+      spec: string;
+      definition?: string;
+      permission: string;
+    }) => Promise<{ taskId: string; sessionId: string }>;
+  };
+  /**
    * The optional extractor's triggers (ADR agent-long-term-memory §4). Both
    * fire after the event has been persisted and rendered: a compaction is the
    * strongest digest signal, and a settled turn starts the idle window. Neither
@@ -130,6 +153,7 @@ export function createSidecarRuntime({
   sessionProjects,
   loadUserSkillBody,
   sessionCollaboration,
+  botItems,
   onAgentCompactionEnd,
   onAgentTurnSettled,
   cancelMemoryExtraction,
@@ -758,6 +782,21 @@ export function createSidecarRuntime({
   // through SessionSend. The model names only the title; the sender, project,
   // model and permission mode come from the host and the user's settings.
   s.setLocalTool("SessionCreate", createSessionCreateTool(sessionCollaboration));
+  // A bot's own promise ledger (ADR bot-home-items-waits §5). Every rule is the
+  // host's; this binds the calling session id and the four things only Main has.
+  s.setLocalTool(
+    "Items",
+    createItemsTool({
+      call: botItems.call,
+      projects: botItems.projects,
+      startWorker: botItems.startWorker,
+      workerPermission: (botSessionId, requested) =>
+        botItems.workerPermissionFor(botSessionId, requested),
+      definitionExists: botItems.roleExists,
+      announce: (botSessionId) => sendToRenderer(IPC.event.botItemsChanged, { botSessionId }),
+      log: (message, data) => logger.app("session", "warn", message, { data }),
+    }),
+  );
   // Agent-driven work panel preview (D100): open a workspace HTML file in
   // the embedded browser; live reload keeps it current through later edits.
   s.setLocalTool("GenerateImages", createImageGenerationTool({

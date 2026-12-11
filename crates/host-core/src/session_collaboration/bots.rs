@@ -268,16 +268,25 @@ pub fn dismiss(db: &Database, input: &Value) -> Result<Value> {
 /// answer, not an empty employee.
 pub fn for_task_session(db: &Database, input: &Value) -> Result<Value> {
     let session_id = string(input, "sessionId", 256)?;
-    let employee_id: Option<String> = db
+    let found: Option<(String, Option<String>)> = db
         .conn()
-        .prepare_cached("SELECT employee_session_id FROM tasks WHERE session_id=?1")?
-        .query_row(params![session_id], |row| row.get(0))
+        .prepare_cached(
+            "SELECT employee_session_id, worker_definition FROM tasks WHERE session_id=?1",
+        )?
+        .query_row(params![session_id], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?;
-    let Some(employee_id) = employee_id else {
+    let Some((employee_id, worker_definition)) = found else {
         return Ok(json!({ "employee": Value::Null }));
     };
     let profile = sessions::session_bot_profile(db, &employee_id)?;
     Ok(json!({
-        "employee": { "sessionId": employee_id, "profile": profile }
+        "employee": {
+            "sessionId": employee_id,
+            "profile": profile,
+            // The role a dispatch named, if it named one: the launch prefers it
+            // over the employee's own, so an item's worker runs what the bot
+            // asked for (ADR bot-home-items-waits §5).
+            "workerDefinition": worker_definition,
+        }
     }))
 }

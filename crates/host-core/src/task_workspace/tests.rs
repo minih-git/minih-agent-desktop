@@ -84,6 +84,8 @@ async fn task(env: &Env, project: Option<&Path>) -> (String, String) {
             permission_mode: None,
             relay_parent_task_id: None,
             relay_state: None,
+            item_id: None,
+            worker_definition: None,
         },
     )
     .unwrap();
