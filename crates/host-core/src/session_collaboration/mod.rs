@@ -17,6 +17,9 @@ pub mod progress;
 mod projections;
 mod provenance;
 pub(crate) mod repository;
+/// The delivery `task.reassign` writes in the transaction that creates the new
+/// task, beside the one `task.restart` writes.
+pub(crate) mod reassign;
 mod restart;
 mod settlement;
 pub mod task_api;
@@ -24,6 +27,20 @@ pub use provenance::{prepare_append, validate_replacement};
 pub use repository::{get, Message};
 pub use settlement::{begin_turn, recover, settle_turn};
 pub const SCHEMA: &str = include_str!("schema.sql");
+
+/// The reserved ledger owner of every built-in delivery.
+///
+/// `session.collaboration.send` refuses a plugin that presents it, and Main's
+/// dispatcher admits only a delivery carrying it, so it is one value with two
+/// guards and must be spelled once.
+pub(crate) const BUILTIN_OWNER: &str = "builtin:session-messaging";
+
+/// The budget a delivery written by the host itself starts with.
+///
+/// A chain nobody extends stops here: a send that finds no predecessor row to
+/// spend from gets this many hops (see `repository::remaining_hops`), and the
+/// host's own writes (`task.restart`, `task.reassign`) start from it.
+pub(crate) const DEFAULT_HOPS: i64 = 32;
 
 pub(super) fn string<'a>(input: &'a Value, key: &str, limit: usize) -> Result<&'a str> {
     let value = input
@@ -52,6 +69,18 @@ pub(crate) fn dispatch_send_for_test(
     kind: &str,
 ) -> Result<Message> {
     send_record(db, input, target, kind)
+}
+
+/// The reassignment's delivery write, reachable from a sibling module's test so
+/// idempotency can be observed without running a whole second reassignment.
+#[cfg(test)]
+pub(crate) fn reassign_delivery_for_test(
+    db: &Database,
+    previous: &crate::tasks::Task,
+    created: &crate::tasks::Task,
+    goal: &str,
+) -> Result<Message> {
+    reassign::write_for_test(db, previous, created, goal)
 }
 
 /// The one delivery path, usable inside a caller's transaction.
