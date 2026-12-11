@@ -1106,6 +1106,8 @@ export const tr = {
       restartFailed: "Baştan başlatılamadı: {{reason}}",
       profileTitle: "Profil",
       profileRuns: "{{machine}}, {{model}}, {{permission}}",
+
+      "profileRunsFailed": "Değiştirilemedi: {{reason}}",
       profileThisComputer: "Bu bilgisayar",
       profileSoul: "SOUL.md",
       profileSoulNeverLocked: "bot bu bölümü değiştiremez",

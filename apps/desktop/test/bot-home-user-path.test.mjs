@@ -94,8 +94,19 @@ window.minihAgent = {
     calls.push({ channel, input });
     if (channel === IPC.invoke.botList) return { ok: true, data: { bots } };
     if (channel === IPC.invoke.taskList) return { ok: true, data: { tasks: [] } };
-    if (channel === IPC.invoke.providersList) return { ok: true, data: { providers: [] } };
-    if (channel === IPC.invoke.providersListModels) return { ok: true, data: { models: [] } };
+    if (channel === IPC.invoke.providersList) {
+      return { ok: true, data: { providers: [{
+        id: "minih-router", name: "Minih Router", enabled: true, hasSecret: true,
+        models: [{ id: "gemini-3.8-flash", displayName: "Gemini 3.8 Flash" },
+          { id: "gemini-3.8-pro", displayName: "Gemini 3.8 Pro" }],
+      }] } };
+    }
+    if (channel === IPC.invoke.providersListModels) {
+      return { ok: true, data: { models: [
+        { modelId: "gemini-3.8-flash", displayName: "Gemini 3.8 Flash" },
+        { modelId: "gemini-3.8-pro", displayName: "Gemini 3.8 Pro" },
+      ] } };
+    }
     if (channel === IPC.invoke.botCreate) {
       creates += 1;
       const id = "bot-" + creates;
@@ -112,8 +123,12 @@ window.minihAgent = {
     if (channel === IPC.invoke.botUpdate) {
       bots = bots.map((bot) => bot.sessionId === input.sessionId
         ? { ...bot, profile: { ...bot.profile, ...(input.profile ?? {}) },
+            ...(input.modelKey ? { modelKey: input.modelKey } : {}),
             ...(input.firstRunAt ? { firstRunAt: input.firstRunAt } : {}) }
         : bot);
+      // Main republishes the roster on every update, which is what makes a
+      // mounted profile page show the value it just wrote.
+      emit(IPC.event.botsChanged, { reason: "updated" });
       return { ok: true, data: { session: { id: input.sessionId } } };
     }
     if (channel === IPC.invoke.botHomeCall) {
@@ -195,8 +210,15 @@ function store() {
     page: "chat",
     botProfileSessionId: null,
     workspace: null,
-    providers: [],
-    providerModels: {},
+    providers: [{
+      id: "minih-router", name: "Minih Router", enabled: true, hasSecret: true,
+      models: [{ id: "gemini-3.8-flash", displayName: "Gemini 3.8 Flash" },
+        { id: "gemini-3.8-pro", displayName: "Gemini 3.8 Pro" }],
+    }],
+    providerModels: { "minih-router": [
+      { modelId: "gemini-3.8-flash", displayName: "Gemini 3.8 Flash" },
+      { modelId: "gemini-3.8-pro", displayName: "Gemini 3.8 Pro" },
+    ] },
     loadProviderModels: async () => ({}),
     settings: {},
     selectSession: async (sessionId) => useAppStore.setState({ activeSessionId: sessionId }),
@@ -377,6 +399,91 @@ window.homeProbe = async () => {
     "the forgotten line to come back");
   report.undone = true;
 
+  // ---- 3b. the profile page changes the model ---------------------------
+  // The page reads the roster through useBots, so it is mounted the way the
+  // shell mounts it, and the person picks from the provider catalog rather
+  // than typing a key.
+  mount(React.createElement(BotProfilePage, {
+    bot: bots[0], onDismissed: () => undefined,
+  }));
+  const runPage = await until(
+    () => document.querySelector("[data-bot-profile='" + createdId + "']"),
+    "the profile page",
+  );
+  const modelTrigger = await until(
+    () => [...runPage.querySelectorAll("button[aria-haspopup='listbox']")]
+      .find((node) => node.getAttribute("aria-label") === i18n.t("bots.home.profileModel")),
+    "the model menu",
+  );
+  flushSync(() => modelTrigger.click());
+  const option = await until(
+    () => [...document.querySelectorAll("[role='option']")]
+      .find((node) => textOf(node).includes("Gemini 3.8 Pro")),
+    "the pro model option",
+  );
+  flushSync(() => option.click());
+  await until(
+    () => callsTo(IPC.invoke.botUpdate).some((call) => call.input.modelKey === "minih-router/gemini-3.8-pro"),
+    "bot.update with the new model",
+  );
+  report.modelWrite = callsTo(IPC.invoke.botUpdate)
+    .find((call) => call.input.modelKey)?.input.modelKey;
+  // Leaving and coming back: the page reads the stored value, not its own state.
+  mount(React.createElement(BotProfilePage, {
+    bot: bots.find((bot) => bot.sessionId === createdId), onDismissed: () => undefined,
+  }));
+  const reopened = await until(
+    () => document.querySelector("[data-bot-profile='" + createdId + "']"),
+    "the profile page again",
+  );
+  const shownModel = await until(
+    () => [...reopened.querySelectorAll("button[aria-haspopup='listbox']")]
+      .find((node) => node.getAttribute("aria-label") === i18n.t("bots.home.profileModel")),
+    "the model menu again",
+  );
+  check(textOf(shownModel).includes("Gemini 3.8 Pro"),
+    "the profile page does not show the model it stored: " + textOf(shownModel));
+  report.modelShown = textOf(shownModel);
+
+  // The permission select is the same control, and it writes the mode the
+  // dispatcher resolves, so it is driven once here rather than only asserted.
+  const permissionTrigger = await until(
+    () => [...reopened.querySelectorAll("button[aria-haspopup='listbox']")]
+      .find((node) => node.getAttribute("aria-label") === i18n.t("bots.home.profilePermission")),
+    "the permission menu",
+  );
+  flushSync(() => permissionTrigger.click());
+  const autoOption = await until(
+    () => [...document.querySelectorAll("[role='option']")]
+      .find((node) => textOf(node) === i18n.t("bots.settings.permissionAuto")),
+    "the auto option",
+  );
+  flushSync(() => autoOption.click());
+  await until(
+    () => callsTo(IPC.invoke.botUpdate).some((call) => call.input.profile?.permissionMode === "auto"),
+    "bot.update with the new permission",
+  );
+  report.permissionWrite = callsTo(IPC.invoke.botUpdate)
+    .find((call) => call.input.profile?.permissionMode)?.input.profile.permissionMode;
+  // Both writes are one call each, and each carries only what it changes: a
+  // permission change must not also pin a model, or a later model change would
+  // be reverted by the next permission edit.
+  const writes = callsTo(IPC.invoke.botUpdate).filter((call) => call.input.sessionId === createdId);
+  check(writes.length === 2, "the profile page wrote " + writes.length + " times for two changes");
+  check(!writes[1].input.modelKey, "the permission change also wrote a model");
+  mount(React.createElement(BotProfilePage, {
+    bot: bots.find((bot) => bot.sessionId === createdId), onDismissed: () => undefined,
+  }));
+  const afterPermission = await until(
+    () => document.querySelector("[data-bot-profile='" + createdId + "']"),
+    "the profile page after the permission change",
+  );
+  const shownPermission = [...afterPermission.querySelectorAll("button[aria-haspopup='listbox']")]
+    .find((node) => node.getAttribute("aria-label") === i18n.t("bots.home.profilePermission"));
+  check(textOf(shownPermission) === i18n.t("bots.settings.permissionAuto"),
+    "the profile page does not show the permission it stored: " + textOf(shownPermission));
+  report.permissionShown = textOf(shownPermission);
+
   // ---- 4. an older bot: a folder from its duty, and no greeting ----------
   bots = [...bots, {
     sessionId: "bot-legacy", title: "Router 后端",
@@ -516,6 +623,13 @@ test("home: creating a bot opens its chat, greets once, and records the SOUL.md 
   assert.ok(report.firstRunAt, "firstRunAt was not written");
 });
 
+test("home: the profile page changes the model and the permission, and reads both back", options, async () => {
+  const report = await runProbe();
+  assert.equal(report.modelWrite, "minih-router/gemini-3.8-pro");
+  assert.match(report.modelShown, /Gemini 3\.8 Pro/);
+  assert.equal(report.permissionWrite, "auto");
+  assert.ok(report.permissionShown.length > 0, "the permission is blank after saving it");
+});
 test("home: the memory tab shows the bot's own write, forgets a line, and undoes it", options, async () => {
   const report = await runProbe();
   assert.equal(report.botLineAppeared, true);

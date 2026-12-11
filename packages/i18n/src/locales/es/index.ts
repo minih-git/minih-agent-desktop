@@ -1097,6 +1097,8 @@ export const es = {
       "restartFailed": "No se pudo empezar de nuevo: {{reason}}",
       "profileTitle": "Perfil",
       "profileRuns": "{{machine}}, {{model}}, {{permission}}",
+
+      "profileRunsFailed": "No se pudo cambiar: {{reason}}",
       "profileThisComputer": "Este equipo",
       "profileSoul": "SOUL.md",
       "profileSoulNeverLocked": "el bot no puede cambiar esta sección",

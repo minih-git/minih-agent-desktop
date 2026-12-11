@@ -1139,6 +1139,8 @@ export const en = {
       restartFailed: "Could not start over: {{reason}}",
       profileTitle: "Profile",
       profileRuns: "{{machine}}, {{model}}, {{permission}}",
+
+      "profileRunsFailed": "Could not change it: {{reason}}",
       profileThisComputer: "This computer",
       profileSoul: "SOUL.md",
       profileSoulNeverLocked: "this bot cannot change this section",

@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { BotListItem } from "@minih-agent/shared";
+import type { BotListItem, GlobalPermissionMode } from "@minih-agent/shared";
 import { Button, SettingsToggle, Textarea } from "../../components/ui";
 import { api } from "../../lib/api";
 import { botInitials } from "./bot-status";
+import { BotModelSelect, BotPermissionSelect, useBotModelOptions } from "./BotRunControls";
 import { useBotHome } from "./use-bot-home";
 
 /**
@@ -28,17 +29,22 @@ export function BotProfilePage({
 }) {
   const { t } = useTranslation();
   const home = useBotHome(bot.sessionId);
+  const models = useBotModelOptions();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [confirmDismiss, setConfirmDismiss] = useState(false);
   const [shellBusy, setShellBusy] = useState(false);
+  const [runBusy, setRunBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // The model may be inherited: the roster carries the resolved key when the
-  // employee has one, and the profile says so instead of inventing a name.
-  const modelName = bot.modelKey?.split("/").pop() ?? "—";
   const soul = home.snapshot?.soul ?? "";
   const sections = useMemo(() => soulSections(soul), [soul]);
+  // The model may be inherited: the roster carries the resolved key when the bot
+  // has one, and the header says so instead of inventing a name.
+  const modelName =
+    models.options.find((option) => option.id === (bot.modelKey ?? ""))?.label ??
+    bot.modelKey?.split("/").pop() ??
+    t("bots.home.createModelInherited");
   const runs = t("bots.home.profileRuns", {
     machine: t("bots.home.profileThisComputer"),
     model: modelName,
@@ -66,6 +72,33 @@ export function BotProfilePage({
       });
     } finally {
       setShellBusy(false);
+    }
+  };
+
+  /**
+   * One write for the two choices that change how the next turn runs: the model
+   * it answers with, and the permission a new chat starts in.
+   *
+   * The write goes through `bot.update`, which stores the model on the session —
+   * so the next turn's launch resolves the new provider and model instead of the
+   * hired one, and the runtime is retired by the provider/model match in
+   * `Runtime.firstMismatch`. Main republishes the roster on the same call, and
+   * `useBots` reloads on `botsChanged`, which is what makes this page and the
+   * sidebar show the same value without either of them re-reading by hand.
+   */
+  const updateRun = async (patch: { modelKey?: string; permissionMode?: GlobalPermissionMode }) => {
+    setRunBusy(true);
+    setNotice(null);
+    try {
+      await api.updateBot({
+        sessionId: bot.sessionId,
+        profile: patch.permissionMode ? { permissionMode: patch.permissionMode } : {},
+        ...(patch.modelKey ? { modelKey: patch.modelKey } : {}),
+      });
+    } catch (cause) {
+      setNotice(t("bots.home.profileRunsFailed", { reason: messageOf(cause) }));
+    } finally {
+      setRunBusy(false);
     }
   };
 
@@ -182,15 +215,20 @@ export function BotProfilePage({
       <div className="bot-home-fields">
         <div className="bot-home-field">
           <span>{t("bots.home.profileModel")}</span>
-          <span className="bot-home-field-value">
-            {modelName}
-          </span>
+          <BotModelSelect
+            value={bot.modelKey ?? ""}
+            options={models.options}
+            fallback={models.inherited}
+            onChange={(key) => void updateRun({ modelKey: key })}
+          />
         </div>
         <div className="bot-home-field">
           <span>{t("bots.home.profilePermission")}</span>
-          <span className="bot-home-field-value">
-            {t(permissionLabelKey(bot.profile.permissionMode))}
-          </span>
+          <BotPermissionSelect
+            value={bot.profile.permissionMode === "inherit" ? "ask" : bot.profile.permissionMode}
+            busy={runBusy}
+            onChange={(mode) => void updateRun({ permissionMode: mode })}
+          />
         </div>
         <div className="bot-home-field">
           <span>

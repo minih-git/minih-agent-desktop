@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ALWAYS_MUST_ASK,
@@ -7,7 +7,7 @@ import {
 } from "@minih-agent/shared";
 import { Button, Input, Textarea } from "../../components/ui";
 import { OverlayBackdrop } from "../../components/OverlayBackdrop";
-import { SettingsMenuSelect } from "../../components/settings/SettingsMenuSelect";
+import { BotModelSelect, BotPermissionSelect, useBotModelOptions } from "./BotRunControls";
 import { api } from "../../lib/api";
 import { useAppStore } from "../../stores/app-store";
 
@@ -36,9 +36,7 @@ export function BotCreateDialog({
   onCreated: (sessionId: string) => void;
 }) {
   const { t } = useTranslation();
-  const providers = useAppStore((s) => s.providers);
-  const providerModels = useAppStore((s) => s.providerModels);
-  const loadProviderModels = useAppStore((s) => s.loadProviderModels);
+  const models = useBotModelOptions();
   const defaultProviderId = useAppStore((s) => s.settings?.defaultProviderId);
   const defaultModelId = useAppStore((s) => s.settings?.defaultModelId);
 
@@ -50,40 +48,15 @@ export function BotCreateDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const enabledProviders = useMemo(
-    () => providers.filter((provider) => provider.enabled && provider.hasSecret),
-    [providers],
-  );
-  // The catalog loads per provider, and this dialog may be the first surface to
-  // ask for it: one call per enabled provider, and the store deduplicates.
-  useEffect(() => {
-    for (const provider of enabledProviders) {
-      if (!providerModels[provider.id]) void loadProviderModels(provider.id);
-    }
-  }, [enabledProviders, providerModels, loadProviderModels]);
-
-  const modelOptions = useMemo(() => {
-    const options: Array<{ id: string; label: string }> = [];
-    for (const provider of enabledProviders) {
-      for (const model of providerModels[provider.id] ?? []) {
-        options.push({
-          id: `${provider.id}/${model.modelId}`,
-          label: `${provider.name} · ${model.displayName}`,
-        });
-      }
-    }
-    return options;
-  }, [enabledProviders, providerModels]);
-
   // The line shows what the session will actually use: the person's choice, or
   // the app's default model when they have not made one.
   const resolvedModelKey =
     modelKey ||
     (defaultProviderId && defaultModelId
       ? `${defaultProviderId}/${defaultModelId}`
-      : modelOptions[0]?.id ?? "");
+      : models.inherited);
   const modelLabel =
-    modelOptions.find((option) => option.id === resolvedModelKey)?.label ??
+    models.options.find((option) => option.id === resolvedModelKey)?.label ??
     (resolvedModelKey || t("bots.home.createModelInherited"));
 
   const trimmed = name.trim();
@@ -191,29 +164,16 @@ export function BotCreateDialog({
           <div className="bot-home-dialog-choices">
             <div className="bot-home-dialog-field">
               <span className="bot-home-dialog-label">{t("bots.home.profileModel")}</span>
-              <SettingsMenuSelect
-                label={t("bots.home.profileModel")}
+              <BotModelSelect
                 value={resolvedModelKey}
-                options={
-                  modelOptions.length > 0
-                    ? modelOptions
-                    : [{ id: "", label: t("bots.home.createModelInherited") }]
-                }
+                options={models.options}
+                fallback={models.inherited}
                 onChange={setModelKey}
               />
             </div>
             <div className="bot-home-dialog-field">
               <span className="bot-home-dialog-label">{t("bots.home.profilePermission")}</span>
-              <SettingsMenuSelect
-                label={t("bots.home.profilePermission")}
-                value={permissionMode}
-                options={[
-                  { id: "ask", label: t("bots.settings.permissionAsk") },
-                  { id: "accept-edits", label: t("bots.settings.permissionAcceptEdits") },
-                  { id: "auto", label: t("bots.settings.permissionAuto") },
-                ]}
-                onChange={(next) => setPermissionMode(next as GlobalPermissionMode)}
-              />
+              <BotPermissionSelect value={permissionMode} onChange={setPermissionMode} />
             </div>
           </div>
         ) : null}

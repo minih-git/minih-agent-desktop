@@ -212,6 +212,35 @@ pub fn update(db: &Database, input: &Value) -> Result<Value> {
             params![session_id, project_id, now_ms()],
         )?;
     }
+    // The model an employee runs on is part of editing it, not only of hiring
+    // it: the profile page offers the same two menus the hire form does, and a
+    // bot whose model cannot be changed is a bot the person has to delete to
+    // fix. `session-launch` reads `provider_id`/`model_id` off the session, so
+    // writing them here is what makes the next turn run on the new model. An
+    // absent key keeps the row's value, like every other patchable field.
+    if input.get("modelKey").is_some() {
+        let (provider_id, model_id) = model_of(input)?;
+        tx.execute(
+            "UPDATE sessions SET provider_id=?2, model_id=?3, updated_at=?4
+             WHERE id=?1 AND role='bot'",
+            params![session_id, provider_id, model_id, now_ms()],
+        )?;
+    }
+    // The permission a new chat starts in is the same story one layer down: the
+    // profile carries it for the surfaces, but the tool dispatcher resolves
+    // `session_permission_mode`, so a profile-only write would show the new mode
+    // and keep enforcing the old one. Both columns move together here.
+    if patch.get("permissionMode").is_some() {
+        let mode = normalized
+            .get("permissionMode")
+            .and_then(Value::as_str)
+            .ok_or_else(|| anyhow!("INVALID_ARGUMENT: botProfile.permissionMode required"))?;
+        tx.execute(
+            "UPDATE sessions SET permission_mode=?2, updated_at=?3
+             WHERE id=?1 AND role='bot'",
+            params![session_id, mode, now_ms()],
+        )?;
+    }
     tx.commit()?;
     Ok(json!({ "session": sessions::session_summary(db, &session_id)? }))
 }

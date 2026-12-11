@@ -1102,6 +1102,8 @@ export const zhTW = {
       restartFailed: "沒能重新開始：{{reason}}",
       profileTitle: "檔案",
       profileRuns: "{{machine}}，{{model}}，{{permission}}",
+
+      "profileRunsFailed": "沒能改掉：{{reason}}",
       profileThisComputer: "這台電腦",
       profileSoul: "SOUL.md",
       profileSoulNeverLocked: "這一節 bot 不能改",

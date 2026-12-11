@@ -1125,6 +1125,7 @@ export const zhCN = {
       restartFailed: "没能重新开始：{{reason}}",
       profileTitle: "档案",
       profileRuns: "{{machine}}，{{model}}，{{permission}}",
+      profileRunsFailed: "没能改掉：{{reason}}",
       profileThisComputer: "这台电脑",
       profileSoul: "SOUL.md",
       profileSoulNeverLocked: "这一节 bot 不能改",

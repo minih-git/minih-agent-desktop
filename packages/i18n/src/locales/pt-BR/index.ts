@@ -1096,6 +1096,8 @@ export const ptBR = {
       restartFailed: "Não foi possível recomeçar: {{reason}}",
       profileTitle: "Perfil",
       profileRuns: "{{machine}}, {{model}}, {{permission}}",
+
+      "profileRunsFailed": "Não foi possível alterar: {{reason}}",
       profileThisComputer: "Este computador",
       profileSoul: "SOUL.md",
       profileSoulNeverLocked: "o bot não pode mudar esta seção",

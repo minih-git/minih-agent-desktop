@@ -1106,6 +1106,8 @@ export const ko = {
       restartFailed: "다시 시작하지 못했습니다: {{reason}}",
       profileTitle: "프로필",
       profileRuns: "{{machine}}, {{model}}, {{permission}}",
+
+      "profileRunsFailed": "변경하지 못했습니다: {{reason}}",
       profileThisComputer: "이 컴퓨터",
       profileSoul: "SOUL.md",
       profileSoulNeverLocked: "이 부분은 봇이 바꿀 수 없습니다",
