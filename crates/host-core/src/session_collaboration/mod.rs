@@ -16,10 +16,10 @@ pub(crate) mod permissions;
 pub mod progress;
 mod projections;
 mod provenance;
-pub(crate) mod repository;
 /// The delivery `task.reassign` writes in the transaction that creates the new
 /// task, beside the one `task.restart` writes.
 pub(crate) mod reassign;
+pub(crate) mod repository;
 mod restart;
 mod settlement;
 pub mod task_api;

@@ -656,14 +656,20 @@ fn finished_reassigned_work_wakes_nobody() {
     let task = dispatched_task(&db, &sender, &owner, "Fix the login timeout");
     stuck(&db, &task);
     let reassigned = reassign(&db, &task, &other);
-    let new_session = reassigned["task"]["sessionId"].as_str().unwrap().to_string();
+    let new_session = reassigned["task"]["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let delivery_id = reassigned["delivery"]["id"].as_str().unwrap().to_string();
 
     let turn =
         session_collaboration::begin_turn(&db, &new_session, &delivery_id, None, None).unwrap();
     sessions::end_turn(&db, &turn, "completed", None, None, false).unwrap();
     let receipt = session_collaboration::settle_turn(&db, &turn).unwrap();
-    assert!(receipt.is_none(), "a receipt would wake the departing employee");
+    assert!(
+        receipt.is_none(),
+        "a receipt would wake the departing employee"
+    );
     assert_eq!(queued_to(&db, &owner), 0);
     assert_eq!(queued_to(&db, &task.employee_session_id), 0);
     let moved = tasks::get_task(&db, reassigned["task"]["id"].as_str().unwrap())
@@ -686,7 +692,10 @@ fn a_restart_keeps_the_original_notification_choice() {
     stuck(&db, &task);
     let reassigned = reassign(&db, &task, &other);
     let reassigned_task = reassigned["task"]["id"].as_str().unwrap().to_string();
-    let reassigned_session = reassigned["task"]["sessionId"].as_str().unwrap().to_string();
+    let reassigned_session = reassigned["task"]["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let reassigned_delivery = reassigned["delivery"]["id"].as_str().unwrap().to_string();
     session_collaboration::begin_turn(&db, &reassigned_session, &reassigned_delivery, None, None)
         .unwrap();
@@ -729,12 +738,9 @@ fn a_restart_keeps_the_original_notification_choice() {
         "the departing employee is still not the requester"
     );
 
-    let again = session_collaboration::handle_task(
-        &db,
-        "task.restart",
-        &json!({ "taskId": card_task.id }),
-    )
-    .unwrap();
+    let again =
+        session_collaboration::handle_task(&db, "task.restart", &json!({ "taskId": card_task.id }))
+            .unwrap();
     assert_eq!(again["delivery"]["notifyOnCompletion"], json!(true));
 }
 
