@@ -1,11 +1,27 @@
-//! Registered tool risk and the contract-mode allowlist.
+//! Registered tool classification: risk, the contract-mode allowlist, and which
+//! names report rather than work.
 //!
-//! Both are flat classification tables: which risk a tool name carries by
-//! default, and which names a Plan or Goal turn may reach. They live apart from
-//! the permission manager that consumes them so the manager keeps owning
-//! pending requests and decisions rather than tool catalogs.
+//! All three are flat tables over tool names: which risk a name carries by
+//! default, which names a Plan or Goal turn may reach, and which names a turn
+//! uses only to say something. They live apart from the permission manager that
+//! consumes them so the manager keeps owning pending requests and decisions
+//! rather than tool catalogs.
 
 use super::Risk;
+
+/// The tool names a turn uses to *report*, not to work.
+///
+/// `SessionSend` hands work or an answer to another session and `TodoWrite`
+/// rewrites the turn's own task list; neither touches the person's files,
+/// processes, or accounts. A reader asking "did this turn do anything after it
+/// spoke" needs both: a report followed only by these is still the last thing
+/// that happened (`session_collaboration::settlement`).
+pub const REPORTING_TOOL_NAMES: [&str; 2] = ["SessionSend", "TodoWrite"];
+
+/// Whether a tool name belongs to `REPORTING_TOOL_NAMES`.
+pub fn is_reporting_tool(tool_name: Option<&str>) -> bool {
+    tool_name.is_some_and(|name| REPORTING_TOOL_NAMES.contains(&name))
+}
 
 impl super::PermissionManager {
     pub fn tool_risk_with_declared(tool_name: &str, declared: Option<&str>) -> Risk {

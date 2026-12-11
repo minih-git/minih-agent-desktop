@@ -101,10 +101,17 @@ fn stored_communication_budgets_are_not_refilled() {
         .unwrap();
     assert_eq!(next.remaining_hops, 7);
     assert_eq!(get(&db, &original.id).unwrap().unwrap().remaining_hops, 8);
+    // This send answers the delivery the turn is executing, so it is that
+    // delivery's report: the requester is not woken a second time.
+    assert_eq!(
+        next.reply_to_message_id.as_deref(),
+        Some(original.id.as_str())
+    );
 
     sessions::end_turn(&db, &turn, "completed", None, None, false).unwrap();
-    let receipt = settle_turn(&db, &turn).unwrap().unwrap();
-    assert_eq!(receipt.remaining_hops, 7);
+    assert!(settle_turn(&db, &turn).unwrap().is_none());
+    // The budget of the answered chain is still what the next step spends.
+    assert_eq!(get(&db, &next.id).unwrap().unwrap().remaining_hops, 7);
 }
 
 #[test]

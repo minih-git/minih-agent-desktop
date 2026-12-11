@@ -13,6 +13,7 @@
 
 | 身份证号 | 主题 | 决定 | 基本原理 |
 |---|---|---|---|
+| D693 | 主动回复取代完成回执 | **当投递开启的回合把结果发回请求方，且这条回复是本轮最后一次实际工作时，结算不再写 `completion` 回执：回答已经在请求方 inbox 里，回执只会把它再唤醒一次。回复之后还在干活的，那条回复只是进度，回执照常送达——丢失结果比本次消除的重复更糟。`SessionSend` 与 `TodoWrite` 属于回报而非工作（`permissions::registry::REPORTING_TOOL_NAMES`）；`failed`、`cancelled`、`interrupted` 结局照常回报。`reply_to_message_id` 在完成回执与重启投递之外获得第三种含义，不加列、不改 schema 版本、不做迁移。曾加过一句「宿主会把本轮最终回答作为完成通知送回」的框架文本，随后撤回：对 `notifyOnCompletion: false` 的投递它是假的，宿主不会回传任何东西。见 ADR 0239 与 `03-runtime/04-data-storage.md`。** | 在回合内自己回结果的请求方会为一个结果被唤醒两次——近 14 天 351 张成功回执中有 12 张正是这种成对消息——但数量大得多的进度消息（作者本机 61 例，其中一条之后又跑了 442 次工具调用、持续十五小时）在「任何回复都算答复」的规则下会丢掉最终结果。以最晚一条回复及其之后发生了什么来判断，既去掉重复，又绝不拿「结果丢失」去换。 |
 | D692 | 移除员工设置分区 | **删除设置目的地 `employees`（显示名「Super Agent」）以及只被它使用的一切：团队规范编辑器、招聘区（六个岗位模板加一句话起草）连同 `packages/shared/src/bot-hiring.ts`、员工列表及其新建/修改/辞退与二次确认、每个员工的经验区、`BotFormCard` 只服务于新建的模型选择器、`useBotDefinitions`，以及只画这些界面的样式。随页面一起删掉的还有只服务于它的渲染层通道——`bot.draftHire` 与 Main 的起草服务、`team.norms.get` / `team.norms.set`、`task.experience.list`——以及对应的渲染层 `api` 包装。任务轮次不再带团队规范：`buildTaskSessionBriefing` 只返回任务规则与接力步骤规则，规范文本的格式化模块删除。已存数据全部保留，不改 schema、不迁移：`bot_profile_json`、`tasks.*`、`bot` 记忆作用域里的员工经验、`kv` 里的 `team`/`norms` 行，以及读写它们的宿主 RPC（`bot.*`、`team.norms.*`、`task.experience.*`）。侧栏员工分组、工作台、任务卡片、等待通道、接力、插件任务接口 `pi.tasks.*` 与员工档案页签均不变。持久化的设置页签、最近打开位置或深链若写着 `employees`，经 `normalizeSettingsTabId` 回退到 `general`，不重定向到任何后继页面。i18n 在所有已发布语言里删掉只被该页面读取的 `bots.settings.*` 键，以及 `bots.norms.*`、`bots.hiring.*`、`bots.experience.*` 和 `settings.nav.employees`。员工管理随 Super Agent 插件（阶段 E）回归。见 ADR 0341。** | 内置 Super Agent 层删除后（D689），页面第一张卡片预填的表单已无人等待，剩下的词汇——规范、招聘、员工列表——在员工模式的日常界面里从不出现，所以这个页面白占一个信息架构位置和一条搜索命中。删编辑器、留数据与 RPC，既保住用户记录，也让插件将来决定员工、岗位与轮次规则该长什么样；反过来只留注入不留编辑器被否掉了，因为一段既不能编辑也看不见的提示词不是功能。 |
 | D691 | 摘要模型成为一个设置项 | **新增 `settings.compactionModel`，三种模式：`follow_current`（缺省即此，行为与之前完全一致）、`previous_on_switch`、`specific`。`specific` 对每种压缩原因都用选定的 `providerId`/`modelId` 生成摘要；`previous_on_switch` 只用于 `model_switch` 触发的 checkpoint，并用转录记录的产生被替换上下文的那个模型，其他原因仍用对话模型。选择结果等于对话模型时走原有路径。运行时用纯函数（`compaction-model.ts`）决定绑定，再通过反向 RPC（`provider.resolveCompactionModel`）向嵌入宿主解析传输与凭据，宿主只接受用户配置的绑定或本会话真实运行过的模型；凭据不进入事件、提示词、日志或 checkpoint。对话模型与 checkpoint 的 `providerId`/`modelId` 保持不变，因此 `previousModelSince` 不会把摘要模型误认为塑造上下文的模型；摘要模型记录在 `details.summaryModel` 中并通过压缩标记暴露。摘要模型不可用（提供商行已删除、凭据缺失、回复没有摘要文本）时回退到对话模型，并把原因写入 checkpoint 与 `compaction_summary_model` 诊断——绝不静默。摘要输入上限、输出预算、请求预留与分块规划都按摘要模型的窗口计算。`previous_on_switch` 复用上一个模型的缓存：摘要请求逐字节重放该模型收到的转录（系统提示词与工具声明在其首条 system 消息里），只追加摘要指令，沿用该模型的缓存身份与提供商默认保留策略，并禁止使用工具（`tool_choice: none`，并对回复做工具调用检查）；历史超出该模型窗口时退回序列化分块路径。host-core 校验设置形状并清理不再使用的绑定；不改 schema、迁移或 IPC 形状。** | 切换模型时，即将离开的模型恰好对摘要要读的历史保有热缓存，用它写摘要能把切换中最贵的一次请求变成最便宜的一次；其他压缩则用一个便宜的模型更划算。把对话模型保留为记录身份以维持 `previousModelSince`，把回退原因暴露出来则让被删账户或失效凭据可见，而不是看起来像缺省设置。 |
 
@@ -5943,3 +5944,34 @@ Markdown 源码，不是 `text/html` 负载；对禁用行内 HTML 的外部编�
   `packages/agent-runtime/src/compaction-model.test.ts`、
   `runtime-compaction-model.test.ts`、`packages/shared/src/context-compaction.test.ts`
   与 host-core 的 `compaction_model_setting_roundtrips_and_validates_shape` 测试。
+
+## 2026-12-11 — 主动回复取代完成回执（D693）
+
+- 一个回合自己回答了投递时会被回报两次：该回合把结果用 `SessionSend` 发回请求方，
+  结算又为同一行写一张 `completion` 回执。请求方为一个结果醒来两轮；近 14 天 351 张
+  成功回执中有 12 张正是这样的成对消息。
+- `session.collaboration.send` 现在记录这次回复：当发送回合正在执行的 `task`/`message`
+  投递，其发送方正是新消息的目标会话时，新行的 `reply_to_message_id` 就是那条投递的 id。
+  查找只有 repository 里的一个函数（`current_delivery`），与跳数预算共用；拥有该回合的
+  行优先于它承载的 steer 行；不带回合或答给别人的发送不记录任何关联。
+- 结算对「`completed` 且携带一条从其目标回到其来源、状态不是 `failed`/`cancelled` 的
+  回复」的投递跳过回执，**但仅当那条回复是本轮最后一次实际工作**。回复之后还有工作，
+  说明它是进度而非答案：先报进度、继续干活、随后停止的回合必须照常交付结果，因为丢失
+  结果比本次要消除的重复更糟。判定读的是该回合在回复之后的工具消息，并忽略
+  `SessionSend` 与 `TodoWrite`——它们是回报而不是工作（`tools::REPORTING_TOOL_NAMES`）。
+  两侧代价不对称是有意的：把最终汇报误判为「之后还有工作」，最多多收一张重复回执；
+  把进度误判为最终答复，则丢失结果。`failed`、`cancelled`、`interrupted` 照常写回执，
+  `session.collaboration.fail` 与 `cancel` 不变，已结算行保留 `result`，因此
+  `session.collaboration.result` 照样能查到。结算的其他部分（状态、结果、
+  `tasks::turn_ended`）完全不变。
+- `reply_to_message_id` 在完成回执与重启投递之外获得第三种含义（回复它所回答的投递）。
+  不加列、不改 schema 版本、不做迁移：部分唯一索引仍是 `kind = 'completion'`，
+  把它当完成通知来源标注的两个读取方都要求 `kind === "completion"`。
+- 投递框架文本保持不变。曾加过一句「宿主会把本轮最终回答作为完成通知送回」，随后撤回：
+  对 `notifyOnCompletion: false` 的投递它是假的，宿主不会回传任何东西，模型照做反而会让
+  请求方收不到结果。去重完全由宿主一侧完成。
+- 见 `03-runtime/04-data-storage.md`（`reply_to_message_id`、回调）、
+  `03-runtime/06-host-rpc-protocol.md`（`settle`）、
+  `03-runtime/03-tools-and-permissions.md`（`SessionSend`）、
+  `03-runtime/02-agent-runtime.md` §5f.3，以及 host-core 的
+  `session_collaboration::reply_tests`。

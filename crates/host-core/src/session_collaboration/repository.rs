@@ -293,6 +293,13 @@ pub fn origin(message: &Message) -> Value {
     value
 }
 
+/// The budget of the delivery this session's turn is executing.
+///
+/// It reads the row that *owns* the turn (`turn_id`) and never a row the turn
+/// merely carried as steering input: a carried delivery brings its own chain's
+/// budget with it, and spending it here would make a long relay able to exhaust
+/// a turn that never joined it. `current_delivery` below answers the wider
+/// question of what the turn is working on.
 pub(super) fn remaining_hops(db: &Database, source: &str, turn: Option<&str>) -> Result<i64> {
     if let Some(turn) = turn {
         let current: bool = db.conn().query_row(
@@ -317,4 +324,24 @@ pub(super) fn remaining_hops(db: &Database, source: &str, turn: Option<&str>) ->
         ));
     }
     Ok(budget)
+}
+
+/// Answers "what is this turn working on", including a delivery the turn
+/// accepted as steering input. The row that owns the turn (`turn_id`) wins over
+/// a carried one (`host_turn_id`, schema v46), and carried rows are read oldest
+/// first, which is the order the turn received them.
+///
+/// Only `task` and `message` rows qualify: a `completion` receipt reports a
+/// result back to its sender already, and a `stage` notice is an audit line.
+pub(super) fn current_delivery(db: &Database, source: &str, turn: &str) -> Result<Option<Message>> {
+    Ok(db
+        .conn()
+        .prepare_cached(&format!(
+            "{SELECT}
+        WHERE target_session_id=?1 AND kind IN ('task','message')
+          AND (turn_id=?2 OR (host_turn_id=?2 AND status='running'))
+        ORDER BY (turn_id IS NOT NULL) DESC, created_at, rowid LIMIT 1"
+        ))?
+        .query_row(params![source, turn], row)
+        .optional()?)
 }

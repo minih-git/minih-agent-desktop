@@ -182,6 +182,12 @@ fn send_record_on(
             },
         }
     }
+    // A delivery written from inside a turn may be the answer to the delivery
+    // that turn is executing. Recording that link is what lets the settlement
+    // skip a second report: the requester already has this answer in its inbox,
+    // so a `completion` receipt for the same result would wake it twice.
+    let source_turn = input.get("sourceTurnId").and_then(Value::as_str);
+    let reply_to_message_id = reply_target(db, source, target, source_turn)?;
     let pending: i64 = conn.query_row(
         "SELECT COUNT(*) FROM session_collaboration_messages
         WHERE target_session_id=?1 AND status='queued'",
@@ -205,16 +211,12 @@ fn send_record_on(
         notify_on_completion: notify,
         turn_id: None,
         host_turn_id: None,
-        reply_to_message_id: None,
+        reply_to_message_id,
         result: None,
         error: None,
         created_at: at.clone(),
         updated_at: at,
-        remaining_hops: repository::remaining_hops(
-            db,
-            source,
-            input.get("sourceTurnId").and_then(Value::as_str),
-        )?,
+        remaining_hops: repository::remaining_hops(db, source, source_turn)?,
         permission_ceiling,
         mandate_json,
         stage: None,
@@ -222,6 +224,27 @@ fn send_record_on(
     };
     repository::insert_on(conn, &message, key)?;
     Ok(message)
+}
+
+/// The delivery this new message replies to, when it replies to one at all.
+///
+/// Only the requester of the turn's own delivery is answered by a reply: a
+/// message to anyone else, a send from outside a turn, and a turn working on
+/// nothing all stay ordinary deliveries with no `reply_to_message_id`. Anything
+/// wider would let a model claim provenance the ledger does not support.
+fn reply_target(
+    db: &Database,
+    source: &str,
+    target: &str,
+    source_turn: Option<&str>,
+) -> Result<Option<String>> {
+    let Some(turn) = source_turn else {
+        return Ok(None);
+    };
+    let Some(current) = repository::current_delivery(db, source, turn)? else {
+        return Ok(None);
+    };
+    Ok((current.source_session_id == target).then_some(current.id))
 }
 
 /// What a derived session takes from the session that creates it.
@@ -502,3 +525,7 @@ mod slice6_tests;
 /// provenance that follows the carrying turn.
 #[cfg(test)]
 mod steered_tests;
+
+/// A delivery answered inside its own turn: the reply replaces the receipt.
+#[cfg(test)]
+mod reply_tests;
