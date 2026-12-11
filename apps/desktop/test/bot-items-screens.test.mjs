@@ -33,6 +33,8 @@ import { repositoryRoot, resolveElectronBinary } from "../../../scripts/e2e/boot
 const root = repositoryRoot();
 const { build: bundle } = createRequire(join(root, "packages/agent-runtime/package.json"))("esbuild");
 const artifactRoot = join(root, ".artifacts", "bot-items");
+// The wait surfaces are slice 3's own pictures, so they land in their own folder.
+const waitArtifactRoot = join(root, ".artifacts", "bot-waits");
 // The wake-up the picture shows, recorded from its two producers
 // (`crates/host-core/fixtures/bot-wake.fixture.json`): the host writes the item
 // lines and the fired wait, Main's `composeWake` writes the message. Re-record
@@ -126,6 +128,21 @@ const tasks = [{ id: "task-1", employeeSessionId: BOT, sessionId: "task-session-
   title: "把偶发超时的测试改成等事件", origin: "direct", stage: "person/accept",
   createdAt: EARLIER, shortId: "task-1" }];
 
+// The waits the 自动运行 group draws: two armed promises and two that ended, so
+// the picture shows both what is coming and what came of the last ones.
+const WAITS = [
+  { id: "w-ci", botSessionId: BOT, itemNumber: 2, title: "PR #412 的 CI 结束",
+    prompt: "绿的合并，红的把失败贴回来", byAt: Date.parse("2026-12-12T16:30:00.000Z"),
+    expiresAt: Date.parse("2026-12-12T16:30:00.000Z"), status: "armed", createdAt: NOW },
+  { id: "w-stage", botSessionId: BOT, itemNumber: 1, title: "worker 进入待验收",
+    prompt: "看一眼验收结论再关", onJson: JSON.stringify({ taskStage: { taskId: "task-relay", stages: ["person/accept"] } }),
+    expiresAt: NOW + 7 * 86400000, status: "armed", createdAt: NOW },
+  { id: "w-done", botSessionId: BOT, title: "等 registry 同步", prompt: "确认镜像已推",
+    firedReasonJson: JSON.stringify({ kind: "deadline", at: NOW - 3600000 }),
+    expiresAt: NOW, status: "fired", createdAt: NOW - 86400000, firedAt: NOW - 3600000 },
+  { id: "w-dropped", botSessionId: BOT, title: "等评审回话", prompt: "评审不回就别等",
+    expiresAt: NOW + 86400000, status: "cancelled", createdAt: NOW - 86400000, cancelledAt: NOW - 7200000 },
+];
 const STATE = { asked: true, answered: null };
 function emit(channel, payload) {
   for (const listener of listeners.get(channel) ?? []) listener(payload);
@@ -183,6 +200,10 @@ window.minihAgent = {
     }
     if (channel === IPC.invoke.botHomeHistoryList) return { ok: true, data: { snapshots: [] } };
     if (channel === IPC.invoke.botItemsCall) {
+      if (input?.method === "botWaits.list") {
+        return { ok: true, data: { waits: WAITS.map((wait) => ({ ...wait })) } };
+      }
+
       const params = input?.params ?? {};
       switch (input?.method) {
         case "botItems.list":
@@ -476,6 +497,43 @@ async function scene(kind) {
     await until(() => document.querySelector("[data-transcript-quiet='true']"), "the quiet line");
     return;
   }
+  if (kind === "auto-run") {
+    // The 自动运行 group is the last thing in the Home tab, and a picture of it is
+    // the whole shell scrolled to where the promises are: two armed waits, and the
+    // ones that ended with the result the host gave them.
+    ledger[0].status = "working";
+    transcript = [];
+    mount(shell());
+    const group = await until(() => document.querySelector("[data-bot-autorun]"),
+      "the automatic-run group");
+    check(group.getAttribute("data-bot-autorun") === "2",
+      "the group drew " + group.getAttribute("data-bot-autorun") + " armed waits, the host holds 2");
+    // Armed rows name their trigger in the app's words, never the host's shape.
+    const trigger = document.querySelector("[data-bot-autorun-wait='w-stage'] .bot-autorun-trigger");
+    check(trigger && trigger.textContent.includes("待验收"),
+      "the event wait's trigger is not the app's words: " + (trigger && trigger.textContent));
+    for (const leak of ["taskStage", "person/accept", "byAt"]) {
+      check(!group.textContent.includes(leak), "the group shows the host's shape: " + leak);
+    }
+    // The ended rows are folded away; the picture opens them, because a result
+    // nobody can see is the one thing this group exists to show.
+    const toggle = await until(() => document.querySelector(".bot-autorun-ended-toggle"),
+      "the ended toggle");
+    flushSync(() => toggle.click());
+    await until(() => document.querySelector("[data-bot-autorun-result='fired']"),
+      "an ended row with its result");
+    check(document.querySelector("[data-bot-autorun-result='cancelled']"),
+      "the cancelled wait is missing from the ended rows");
+    group.scrollIntoView({ block: "end" });
+    await settle(2);
+    // And the group has to be inside the picture: a scrolled-away section is the
+    // one way a screenshot can assert everything and show nothing.
+    const box = group.getBoundingClientRect();
+    check(box.top >= 0 && box.bottom <= window.innerHeight + 1,
+      "the automatic-run group is outside the picture: " + Math.round(box.top)
+      + "–" + Math.round(box.bottom) + " of " + window.innerHeight);
+    return;
+  }
   throw new Error("unknown scene " + kind);
 }
 
@@ -568,10 +626,11 @@ const harnessCss = `
 const scenes = ["home-groups", "question-card", "answered", "item-detail", "item-message", "quiet"];
 
 test(
-  "the item ledger's six screens, dark and light, at 1440 and 1024",
+  "the ledger's six screens and slice 3's two wait surfaces, dark and light",
   { skip: process.platform === "linux" && !process.env.DISPLAY ? "Electron requires a display" : false, timeout: 300_000 },
   async () => {
     await mkdir(artifactRoot, { recursive: true });
+    await mkdir(waitArtifactRoot, { recursive: true });
     const workDir = await mkdtemp(join(tmpdir(), "pi-bot-items-shot-"));
     const workletStub = join(workDir, "pcm-worklet-stub.js");
     await writeFile(workletStub, 'export default "";\n');
@@ -621,8 +680,18 @@ test(
     const plan = [];
     for (const theme of ["dark", "light"]) {
       for (const width of [1440, 1024]) {
-        for (const scene of scenes) plan.push({ theme, width, scene });
+        for (const scene of scenes) {
+          plan.push({ theme, width, scene, name: scene, dir: artifactRoot });
+        }
       }
+    }
+    // The two wait surfaces (brief slice 3 §7) write to their own folder. The
+    // 自动运行 group needs the wide shell to show the panel beside the
+    // conversation; the wake card is a transcript surface, so the narrow pane is
+    // the case worth checking. Both palettes, one width each: four pictures.
+    for (const theme of ["dark", "light"]) {
+      plan.push({ theme, width: 1440, scene: "auto-run", name: "auto-run", dir: waitArtifactRoot });
+      plan.push({ theme, width: 1024, scene: "item-message", name: "wake-card", dir: waitArtifactRoot });
     }
 
     const mainSource = [
@@ -630,7 +699,6 @@ test(
       'const path = require("node:path");',
       'app.setPath("userData", path.join(__dirname, "profile"));',
       "const plan = " + JSON.stringify(plan) + ";",
-      "const outDir = " + JSON.stringify(artifactRoot) + ";",
       "app.whenReady().then(async () => {",
       "  const win = new BrowserWindow({ show: false, width: 1440, height: 900, useContentSize: true,",
       "    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });",
@@ -646,7 +714,7 @@ test(
       '      if (!rendered || rendered.ok !== true) throw new Error("scene " + entry.scene + " did not render: " + JSON.stringify(rendered));',
       "      await new Promise((resolve) => setTimeout(resolve, 150));",
       "      const image = await win.webContents.capturePage();",
-      '      require("node:fs").writeFileSync(path.join(outDir, entry.scene + "-" + entry.theme + "-" + entry.width + ".png"), image.toPNG());',
+      '      require("node:fs").writeFileSync(path.join(entry.dir, entry.name + "-" + entry.theme + "-" + entry.width + ".png"), image.toPNG());',
       "    }",
       "  } catch (error) {",
       "    failure = error;",
@@ -667,7 +735,7 @@ test(
     const code = await new Promise((resolve) => child.on("exit", (value) => resolve(value ?? 1)));
     assert.equal(code, 0, "the item ledger screenshot run failed; see stderr above");
     for (const entry of plan) {
-      const file = join(artifactRoot, `${entry.scene}-${entry.theme}-${entry.width}.png`);
+      const file = join(entry.dir, `${entry.name}-${entry.theme}-${entry.width}.png`);
       assert.ok(readFileSync(file).length > 1000, `${entry.scene} ${entry.theme} ${entry.width} was not captured`);
     }
     await rm(workDir, { recursive: true, force: true });
