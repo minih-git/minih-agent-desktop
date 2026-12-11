@@ -794,10 +794,15 @@ or general MCP operations:
 - `session.collaboration.pending` — list queued completion callbacks for the
   Electron drain; `fail` records a dispatch failure and creates the requested
   failure callback once; `settle` derives the result from the persisted turn
-  failure callback once; `settle` derives the result from the persisted turn
   and creates at most one completion callback — for the row that owns the turn
   and for every delivery the turn carried as steering input (`host_turn_id`).
-  exact currently-bound turns while retaining the target session and history.
+  A delivery whose turn already sent its answer back to the sender through
+  `SessionSend` writes no callback: that answer is the report, and a receipt
+  for the same settled row would wake the sender a second time. The settled
+  row keeps its `result`, so `session.collaboration.result` still answers, and
+  a `failed`, `cancelled`, or `interrupted` outcome always writes its receipt.
+  `restart` discards every unsettled execution state of exact currently-bound
+  turns while retaining the target session and history.
 - `session.collaboration.steered` — claim a queued delivery that a turn which is
   **already running** accepted as steering input (schema v46, ADR 0265). The
   carrying turn must be the session's own running turn; a row that is already

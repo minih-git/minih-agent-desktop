@@ -8686,3 +8686,40 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   and `packages/agent-runtime/src/compaction-model.test.ts`,
   `runtime-compaction-model.test.ts`, `packages/shared/src/context-compaction.test.ts`
   and the host-core `compaction_model_setting_roundtrips_and_validates_shape` test.
+
+## 2026-11-18 — An answer replaces the completion receipt (D693)
+
+- A delivery that a turn answers itself used to be reported twice: the turn's
+  own `SessionSend` back to the requester delivered the result, and the
+  settlement then wrote a `completion` receipt for the same row. The requester
+  woke twice for one result, and over fourteen days 12 of 351 successful
+  receipts were exactly this pair.
+- `session.collaboration.send` now records the reply: when the sending turn is
+  executing a `task`/`message` delivery whose sender is the new message's
+  target, the new row's `reply_to_message_id` is that delivery's id. The lookup
+  is one repository function (`current_delivery`) shared with the hop budget,
+  the row that owns the turn wins over one it carries as steering input, and a
+  send that names no turn or answers anybody else records nothing.
+- The settlement skips the receipt for a `completed` delivery that carries such
+  a reply from its own target back to its own source, whose row is not
+  `failed`/`cancelled`. `failed`, `cancelled`, and `interrupted` outcomes still
+  write their receipt, `session.collaboration.fail` and `cancel` are unchanged,
+  and the settled row keeps its `result`, so `session.collaboration.result`
+  still answers. Nothing else about settlement moves: status, result, and
+  `tasks::turn_ended` are as before.
+- `reply_to_message_id` gains this third meaning (a reply to the delivery it
+  answers) beside the completion receipt and the restarted delivery. No column,
+  no schema version, no migration: the partial unique index stays
+  `kind = 'completion'`, and the two readers that treat the column as a
+  completion-notice provenance both require `kind === "completion"`.
+- The framing of a `task`/`message` delivery now states that the host sends the
+  turn's final answer back as the completion notice, so a model does not report
+  the same result a second time. The line is model context, identical for a live
+  prompt and for restored history, and `completion` / `stage` notices do not
+  carry it.
+- See `03-runtime/04-data-storage.md` (`reply_to_message_id`, callback),
+  `03-runtime/06-host-rpc-protocol.md` (`settle`),
+  `03-runtime/03-tools-and-permissions.md` (`SessionSend`),
+  `03-runtime/02-agent-runtime.md` §5f.3, and the host-core
+  `session_collaboration::reply_tests` cases plus
+  `packages/shared/src/session-collaboration.test.ts`.

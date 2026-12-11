@@ -1047,15 +1047,21 @@ CREATE UNIQUE INDEX idx_session_collaboration_receipt
   `target_session_id`, which cascades, so a delivery record and its completion
   receipt outlive a deleted sender. Read projections therefore report such
   references with `available: false` instead of dropping the row.
-- `turn_queue.session_message_id` binds a queued Agent Host admission to its
-  ledger row. A retry with the same `(plugin_id, source_session_id,
-  idempotency_key)` returns the original delivery; changing its target, body,
-  kind, or callback flag fails with `IDEMPOTENCY_CONFLICT`.
+- `reply_to_message_id` records what a row answers. It is set on a `completion`
+  receipt (pointing at the delivery it reports), on a restart delivery
+  (pointing at the delivery the fence interrupted), and on a `task`/`message`
+  a turn sends back to the sender of the delivery that turn is executing. Only
+  a `completion` row reads it as provenance for the completion-notice path; the
+  third case is the reply itself, and it is what makes the settlement below
+  skip the receipt.
 - A callback is a `kind = 'completion'` row with
   `reply_to_message_id` pointing at the original delivery. The partial unique
   index and the host settlement transaction make callback creation
   at-most-once. Callback bodies contain a bounded result/error projection; the
-  original target transcript remains the full source of truth.
+  original target transcript remains the full source of truth. A delivery whose
+  turn already answered its sender (see `reply_to_message_id`) writes no
+  callback: the answer in the sender's inbox is the report. A `failed`,
+  `cancelled`, or `interrupted` delivery always writes one.
 - The host snapshots the sender's effective permission ceiling and rejects a
   target whose current effective mode exceeds it. Autonomous chains decrement
   `remaining_hops`; completion rows cannot create another automatic callback.

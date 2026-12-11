@@ -750,9 +750,14 @@ CREATE UNIQUE INDEX idx_session_collaboration_receipt
 - `turn_queue.session_message_id` 将排队的 Agent Host 准入绑定到 ledger 行。使用相同
   `(plugin_id, source_session_id, idempotency_key)` 重试会返回原投递；改变目标、正文、
   类型或回调标志则以 `IDEMPOTENCY_CONFLICT` 失败。
+- `reply_to_message_id` 记录一行回复的是谁：`completion` 回执指向它所报告的投递，
+  重启投递指向被栅栏打断的投递，回合发回发送方的 `task`/`message` 指向该回合正在执行的
+  那条投递。只有 `completion` 行把它读作完成通知路径的来源标注；第三种情况就是回复本身，
+  也正是它让结算跳过回执。
 - 回调是 `kind = 'completion'` 的行，通过 `reply_to_message_id` 指向原投递。部分唯一
   索引和宿主结算事务使回调最多创建一次。回调正文只含有界的结果/错误投影；目标转录本
-  仍是完整事实来源。
+  仍是完整事实来源。已用 `SessionSend` 把结果发回发送方的投递不再写回调：发送方 inbox
+  里的那条回答就是报告。`failed`、`cancelled`、`interrupted` 结局照常写回调。
 - 宿主保存发送者的有效权限上限，并拒绝当前有效模式超过该上限的目标。自主链路每跳递减
   `remaining_hops`；完成行不能再创建自动回调。
 - 启动时，仍有 `turn_queue` 行的排队工作会继续由 Agent Host controller 接管但保持挂起。

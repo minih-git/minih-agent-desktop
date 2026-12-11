@@ -1564,10 +1564,14 @@ spawned worker inherits the initiating session's project and permission
 ceiling.
 
 Session messages are framed as agent-provided task data and never become new
+Session messages are framed as agent-provided task data and never become new
 human authorization. A completion callback is durable and at-most-once, and
-does not automatically trigger another callback. This path does not restore
-the withdrawn `A2A` or `Peer` tools and does not change `Task`, `TaskWait`,
-`TaskList`, or `TaskStop` semantics.
+does not automatically trigger another callback. A delivery that its own turn
+answers by sending the result back to the requester writes no callback at all:
+that answer is the report, and the settlement would otherwise wake the requester
+twice for one result (D693). A `failed`, `cancelled`, or `interrupted` delivery
+always reports. This path does not restore the withdrawn `A2A` or `Peer` tools
+and does not change `Task`, `TaskWait`, `TaskList`, or `TaskStop` semantics.
 
 New autonomous communication chains start with a budget of 32 on the first
 outgoing delivery. Each turn-bound forward and each completion callback reduces
