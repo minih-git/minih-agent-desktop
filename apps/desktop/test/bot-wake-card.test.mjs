@@ -136,7 +136,7 @@ function loadMessageRow() {
   const rowImports = {
     react: React,
     "react/jsx-runtime": jsxRuntime,
-    "react-i18next": { useTranslation: () => ({ t }) },
+    "react-i18next": { useTranslation: () => ({ t, i18n: { language: "en" } }) },
     "@minih-agent/shared": shared,
     "../../../stores/app-store": {
       useAppStore: (selector) => selector({ sessions: [], showToast: () => {} }),
@@ -181,7 +181,7 @@ function rowImportsShared() {
   return {
     react: React,
     "react/jsx-runtime": jsxRuntime,
-    "react-i18next": { useTranslation: () => ({ t }) },
+    "react-i18next": { useTranslation: () => ({ t, i18n: { language: "en" } }) },
     "@minih-agent/shared": shared,
     "./bot-task-stage": {
       taskStageLabelKey: (stage) => `bots.taskStage.${stage}`,
