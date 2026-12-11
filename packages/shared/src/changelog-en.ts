@@ -2,6 +2,19 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const enEntries: ChangelogEntry[] = [
   {
+    version: "1.15.0",
+    date: "2026-12-11",
+    highlights: [
+      "An employee now has a home of its own: a folder holding its SOUL.md (how it works and what it will not do), its memory, and a history of every change. Read and edit SOUL.md on the employee's profile page; the Memory tab of its Home panel lists the topics it keeps, with one undo per change.",
+      "The employee's Home panel is now also its ledger: waiting on you, in progress, waiting on someone, planned, and recently finished. Something that needs your decision shows up as one card with options and a suggestion; once you answer, the card greys out and keeps the words you chose.",
+      "The sidebar and the panel tab now carry one Needs-you number: the questions an employee asked you and has not had answered, plus the tasks sitting on your side. Answer or clear them and every place that shows the number drops it without a reload.",
+      "An employee can write down what it owes you while it works: something it promised to come back to, something it cannot continue until a decision arrives, and work it handed to someone else. Those no longer disappear when a long conversation is compacted.",
+      "When work an employee handed out finishes, or needs your decision, the news reaches the employee's own conversation instead of drifting to where you have to hunt for it.",
+      "When a session you handed work to reports its result back to you, you no longer get a second completion notice for the same delivery: one result, one notice. A session that only sent a progress update and kept working still reports its final result.",
+      "Reassigning a stuck task to another employee now actually starts it. It used to be created and left queued, with nothing running.",
+    ],
+  },
+  {
     version: "1.14.2",
     date: "2026-12-10",
     highlights: [
