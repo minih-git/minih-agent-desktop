@@ -951,7 +951,7 @@ mod session_messaging_tests {
 
 pub mod plugin_task_policy;
 
-mod registry;
+pub(crate) mod registry;
 
 #[cfg(test)]
 mod recall_tool_tests;

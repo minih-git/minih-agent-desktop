@@ -104,30 +104,84 @@ pub(super) fn callback(db: &Database, message: &Message) -> Result<Option<Messag
 /// Whether the requester already has this delivery's outcome in its inbox.
 ///
 /// A turn may answer the delivery it is executing by sending its result back to
-/// the requester itself (`SessionSend` from inside that turn). That message is
-/// the report; a `completion` receipt for the same settled row would deliver
-/// nearly the same text a second time and wake the requester's session twice.
+/// the requester itself (`SessionSend` from inside that turn) and then stop. That
+/// message is the report; a `completion` receipt for the same settled row would
+/// deliver nearly the same text a second time and wake the requester twice.
 ///
-/// Only a delivery that *finished* is superseded. A `failed`, `cancelled`, or
-/// `interrupted` outcome always writes its receipt: the answer a turn managed to
-/// send while failing is not the failure signal the requester must receive.
-pub(super) fn reply_supersedes_receipt(db: &Database, message: &Message) -> Result<bool> {
+/// A reply is only an answer while nothing happened after it. A turn that
+/// reported progress, kept working, and then ran out of budget or was stopped
+/// would otherwise look answered: the requester would lose the final result — a
+/// worse failure than the duplicate this rule removes. So the newest reply only
+/// counts when the turn performed no real work after it, judged by the newest
+/// tool message that is not a report (`permissions::registry::is_reporting_tool`).
+///
+/// The two directions are not symmetric, and that is deliberate: reading a final
+/// report as "work followed, keep the receipt" merely leaves one duplicate
+/// notice, while reading progress as a final answer loses the result. Only a
+/// delivery that *finished* is eligible at all — a `failed`, `cancelled`, or
+/// `interrupted` outcome always writes its receipt, because the answer a failing
+/// turn managed to send is not the failure signal the requester must receive.
+pub(super) fn reply_supersedes_receipt(
+    db: &Database,
+    message: &Message,
+    turn_id: &str,
+) -> Result<bool> {
     if message.status != "completed" {
         return Ok(false);
     }
-    let answered: bool = db.conn().query_row(
-        "SELECT EXISTS(SELECT 1 FROM session_collaboration_messages
-        WHERE reply_to_message_id=?1 AND kind IN ('task','message')
-          AND source_session_id=?2 AND target_session_id=?3
-          AND status NOT IN ('failed','cancelled'))",
-        params![
-            message.id,
-            message.target_session_id,
-            message.source_session_id
-        ],
-        |row| row.get(0),
+    let Some(newest) = newest_reply(db, message)? else {
+        return Ok(false);
+    };
+    Ok(!worked_after(db, turn_id, newest)?)
+}
+
+/// The reply the settled delivery was answered with, newest first, as the
+/// millisecond instant the ledger stores.
+///
+/// One row is enough: the newest reply is the one that can be the answer, and a
+/// settled row can never hold two reports for the same moment.
+fn newest_reply(db: &Database, message: &Message) -> Result<Option<i64>> {
+    Ok(db
+        .conn()
+        .prepare_cached(
+            "SELECT created_at FROM session_collaboration_messages
+             WHERE reply_to_message_id=?1 AND kind IN ('task','message')
+               AND source_session_id=?2 AND target_session_id=?3
+               AND status NOT IN ('failed','cancelled')
+             ORDER BY created_at DESC, rowid DESC LIMIT 1",
+        )?
+        .query_row(
+            params![
+                message.id,
+                message.target_session_id,
+                message.source_session_id
+            ],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+/// Whether the turn did real work after `since`, a ledger instant in
+/// milliseconds.
+///
+/// A tool message is work unless it is a report: `SessionSend` carries the reply
+/// itself or another delivery, and `TodoWrite` only rewrites the turn's own task
+/// list. Assistant text, thinking, and user input are not work either — the
+/// question is whether anything outside the conversation changed.
+fn worked_after(db: &Database, turn_id: &str, since: i64) -> Result<bool> {
+    let mut statement = db.conn().prepare_cached(
+        "SELECT tool_name FROM messages
+         WHERE turn_id=?1 AND role='tool' AND created_at > ?2
+         ORDER BY created_at DESC, seq DESC",
     )?;
-    Ok(answered)
+    let mut rows = statement.query(params![turn_id, since])?;
+    while let Some(row) = rows.next()? {
+        let tool_name: Option<String> = row.get(0)?;
+        if !crate::permissions::registry::is_reporting_tool(tool_name.as_deref()) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Claim a queued delivery that a turn which is already running accepted as
@@ -276,10 +330,11 @@ pub fn settle_turn(db: &Database, turn_id: &str) -> Result<Option<Message>> {
     for id in &settled {
         let updated =
             repository::get(db, id)?.ok_or_else(|| anyhow!("NOT_FOUND: settled message"))?;
-        // A turn that already sent its result to the requester has been heard:
-        // the receipt would repeat it. The settled row keeps its own result, so
-        // `session.collaboration.result` still answers.
-        if reply_supersedes_receipt(db, &updated)? {
+        // A turn that already sent its final answer to the requester has been
+        // heard: the receipt would repeat it. Work after that answer means it
+        // was progress, not the result. The settled row keeps its own result,
+        // so `session.collaboration.result` still answers either way.
+        if reply_supersedes_receipt(db, &updated, turn_id)? {
             continue;
         }
         receipt = receipt.or(callback(db, &updated)?);
