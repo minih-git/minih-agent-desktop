@@ -248,9 +248,9 @@ pub(crate) fn snapshot_of(home: &HomePaths, file: &HomeFile) -> Result<Option<St
     Ok(Some(id))
 }
 
-/// `<timestamp>-<flattened relative path>`; a `-n` suffix keeps two writes inside
-/// one millisecond from overwriting each other.
-fn next_snapshot_id(home: &HomePaths, file: &HomeFile) -> String {
+/// `<timestamp>_<flattened relative path>`; a trailing `-n` keeps two writes
+/// inside one millisecond from overwriting each other.
+pub(crate) fn next_snapshot_id(home: &HomePaths, file: &HomeFile) -> String {
     let stamp: String = crate::db::ms_to_ts(crate::db::now_ms())
         .chars()
         .map(|character| match character {
@@ -259,7 +259,11 @@ fn next_snapshot_id(home: &HomePaths, file: &HomeFile) -> String {
             other => other,
         })
         .collect();
-    let base = format!("{stamp}-{}", file.snapshot_suffix());
+    // `<stamp>_<file>`, and `<stamp>_<file>-<n>` when a second write lands in the
+    // same millisecond. The counter trails the whole name so `<file>` stays the
+    // readable part of the id in a directory listing; `snapshot_file_of` strips
+    // it back off. Anything else would make one of the two readers guess.
+    let base = format!("{stamp}_{}", file.snapshot_suffix());
     let dir = home.history_dir();
     if !dir.join(&base).exists() {
         return base;
@@ -286,32 +290,35 @@ fn prune_history(home: &HomePaths, file: &HomeFile) -> Result<()> {
 
 /// The file a snapshot id restores, as the id spells it.
 ///
-/// An id is `<stamp>_<file>`: the stamp ends with `_` (the ISO `Z` is flattened
-/// to it) and `<file>` is `SOUL.md`, `MEMORY.md` or `memory-<topic>.md`.
+/// An id is `<stamp>_<file>`: the stamp ends with `_` (the ISO `Z` flattened to
+/// it) and `<file>` is `SOUL.md`, `MEMORY.md` or `memory-<topic>.md`.
 /// `next_snapshot_id` appends `-<n>` when two writes land inside one
 /// millisecond, so a trailing `-<digits>` is that collision counter and is not
 /// part of the name — an id carrying it still names the file it snapshots.
-fn snapshot_file_of(file_name: &str) -> Option<&str> {
+pub(crate) fn snapshot_file_of(file_name: &str) -> Option<&str> {
     let after_stamp = &file_name[file_name.rfind('_')? + 1..];
-    // `next_snapshot_id` puts its collision counter before the file name, so the
-    // id reads `<stamp>-<n>-<file>` when a second write lands in the same
-    // millisecond. Both forms are `<file>` once the counter is dropped.
-    let tail = after_stamp.strip_prefix('-').unwrap_or(after_stamp);
-    let suffix = match tail.split_once('-') {
-        Some((counter, rest))
-            if !counter.is_empty() && counter.chars().all(|c| c.is_ascii_digit()) =>
-        {
-            rest
-        }
-        _ => tail,
-    };
-    let known = suffix == "SOUL.md"
-        || suffix == "MEMORY.md"
-        || suffix
+    if let Some(suffix) = known_snapshot_file(after_stamp) {
+        return Some(suffix);
+    }
+    // The counter trails the name, so it is stripped from the end: the file is
+    // whatever remains once the `-<digits>` is gone. A name that only becomes
+    // known after that strip is a collided snapshot, not a different file.
+    let (name, counter) = after_stamp.rsplit_once('-')?;
+    if counter.is_empty() || !counter.chars().all(|character| character.is_ascii_digit()) {
+        return None;
+    }
+    known_snapshot_file(name)
+}
+
+/// The snapshot name itself, without any collision counter.
+fn known_snapshot_file(name: &str) -> Option<&str> {
+    let known = name == "SOUL.md"
+        || name == "MEMORY.md"
+        || name
             .strip_prefix("memory-")
             .and_then(|rest| rest.strip_suffix(".md"))
             .is_some_and(is_valid_topic_name);
-    known.then_some(suffix)
+    known.then_some(name)
 }
 
 /// The snapshots of one file, oldest first.

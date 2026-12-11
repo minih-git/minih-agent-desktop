@@ -631,6 +631,55 @@ fn two_writes_inside_one_millisecond_are_two_snapshots() {
     }
 }
 
+/// The id format is a contract between the writer and the reader, and the two
+/// once disagreed: the writer appended its collision counter to the whole name
+/// (`…_-MEMORY.md-1`) while the reader looked for the counter in front of the
+/// file, so a collided snapshot was written and then filtered out of the list.
+/// This pins the spelling rather than the count, because the count is what a
+/// filter can silently get wrong without failing anything else.
+#[test]
+fn a_collided_snapshot_keeps_the_file_name_and_puts_its_counter_last() {
+    let fixture = Fixture::new();
+    fixture.ok("botHome.ensure", json!({}));
+    let home = fixture.home();
+    let file = HomeFile::Memory;
+
+    // The real collided name, written the way the writer spells one. Taking it
+    // from the clock instead would make the test depend on two calls landing in
+    // the same millisecond, which is exactly the race it is pinning.
+    let stamp = crate::db::ms_to_ts(crate::db::now_ms())
+        .chars()
+        .map(|character| match character {
+            ':' | '.' => '-',
+            'Z' => '_',
+            other => other,
+        })
+        .collect::<String>();
+    let collided = format!("{stamp}_MEMORY.md-1");
+    std::fs::write(home.history_dir().join(&collided), b"old\n").unwrap();
+
+    // The writer looks for a free name of its own, so the name it picks must not
+    // be the collided one; what matters is that the reader recognises both.
+    let plain = files::next_snapshot_id(&home, &file);
+    assert!(plain.ends_with("_MEMORY.md"), "plain id: {plain}");
+    assert_ne!(plain, collided, "the writer reused a collided id");
+    assert_eq!(
+        files::snapshot_file_of(&plain),
+        Some("MEMORY.md"),
+        "{plain}"
+    );
+    assert_eq!(
+        files::snapshot_file_of(&collided),
+        Some("MEMORY.md"),
+        "a collided id must still name its file: {collided}"
+    );
+    // And a name that is not a snapshot is not read as one.
+    assert_eq!(
+        files::snapshot_file_of(&format!("{stamp}_NOTES.md-1")),
+        None
+    );
+}
+
 /// §6: an existing employee's home is created lazily from its `duty`.
 #[test]
 fn an_existing_employee_gets_a_home_from_its_duty() {

@@ -960,7 +960,7 @@ fn a_bot_s_permission_mode_can_be_changed_after_it_is_hired() {
     // the tool that reads the column without that rule is the one that shows the
     // change actually reached the dispatcher.
     assert_eq!(
-        crate::rpc::effective_mode_for(&db, &bot, "Edit", "ask").unwrap(),
+        crate::rpc::bot_home_tools::effective_mode_for(&db, &bot, "Edit", "ask").unwrap(),
         "ask",
     );
 

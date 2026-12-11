@@ -17,10 +17,9 @@ pub(crate) use errors::{
 // Read through `crate::rpc::…` by the sub-dispatchers; the parameter readers a
 // sub-module needs are imported from `params` where it uses them.
 pub(crate) use params::{optional_i64, optional_str, required_str};
-// The one bot-home rule a sibling module reads instead of restating: the
-// dispatcher and the tests that prove a mode change reached it.
-pub(crate) use bot_home_tools::effective_mode_for;
-mod bot_home_tools;
+// Visible in the crate so the tests that prove a permission change reached the
+// dispatcher can call the same function the dispatcher does.
+pub(crate) mod bot_home_tools;
 mod memory_rpc;
 mod memory_tools;
 mod notification_ack_rpc;
