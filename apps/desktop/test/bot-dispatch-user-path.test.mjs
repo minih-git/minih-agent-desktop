@@ -85,7 +85,7 @@ function ledgerRow(overrides = {}) {
 }
 
 /** A host that holds one ledger row, like host-core does for a dispatched task. */
-function harness({ startTurnError } = {}) {
+function harness({ startTurnError, reassignDelivery = true } = {}) {
   let row = ledgerRow();
   // What `task.list` reports for the task bound to this delivery. It moves when
   // the delivery settles or fails, exactly as the host's own row would.
@@ -129,7 +129,7 @@ function harness({ startTurnError } = {}) {
         reassignCalls.push(params);
         // The host writes the row that starts the new task in the same
         // transaction, exactly as `task.restart` does. Main never sends one.
-        return {
+        const answer = {
           task: {
             id: "task-2",
             employeeSessionId: "ui-coder",
@@ -160,6 +160,10 @@ function harness({ startTurnError } = {}) {
             notifyOnCompletion: false,
           },
         };
+        // A host that answers without the row it wrote, to prove Main says so
+        // instead of quietly starting nothing.
+        if (!reassignDelivery) delete answer.delivery;
+        return answer;
       }
       // A reassignment that reaches this is the defect coming back: the host
       // refuses it with `PERMISSION_DENIED` and the new task never starts.
@@ -385,6 +389,28 @@ test("reassigning a blocked task starts the work under the new employee", async 
     (event) => event.channel === shared.IPC.event.tasksChanged && event.payload.reason === "created",
   );
   assert.equal(created.length, 1, "the new task is announced once");
+});
+
+/**
+ * A task the host created without the row that starts it is a task nobody runs.
+ *
+ * That is a contract violation, not a transient failure, so it must reach the
+ * person as `startError` — a silent no-op would look exactly like work that
+ * started and hung.
+ */
+test("a reassignment with no delivery to start reports it instead of going quiet", async () => {
+  const h = harness({ reassignDelivery: false });
+
+  const result = await h.reassign({
+    taskId: "task-1",
+    employeeSessionId: "ui-coder",
+    reason: "the router changed hands",
+  });
+
+  assert.match(result.startError ?? "", /no delivery for the reassigned task/);
+  assert.equal(h.turnStarts(), 0, "nothing was started");
+  assert.deepEqual(h.sendCalls, [], "and Main did not invent a delivery");
+  assert.equal(h.reassignCalls.length, 1, "the reassignment itself still happened");
 });
 
 /**

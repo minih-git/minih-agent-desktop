@@ -299,6 +299,10 @@ export function registerBotIpc({
       } catch (error) {
         startError = error instanceof Error ? error.message : String(error);
       }
+    } else {
+      // A task without its delivery is a task nobody starts. Saying so is the
+      // whole difference between a person who can retry and a silent no-op.
+      startError = "the host returned no delivery for the reassigned task";
     }
     announceTask(result.task, "created");
     await reconcileTaskStages();
