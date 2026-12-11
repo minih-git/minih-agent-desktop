@@ -55,26 +55,25 @@ export type ItemsToolDeps = {
   /** The existing projects, by name or path. Never creates one. */
   projects: () => Promise<readonly ItemsProject[]>;
   /**
-   * Start a worker: create the task under the project, attach it to the item,
-   * then run the spec as the task's first message.
+   * Start a worker: the host's single transaction, then the spec as the task's
+   * first message.
    *
-   * Main owns this because a turn has to start in the task's own workspace,
-   * which is an Agent Host operation and not a host-core row.
+   * Main owns the turn because it has to start in the task's own workspace, which
+   * is an Agent Host operation and not a host-core row. It owns no rule: the item,
+   * the role name and the permission are all resolved and written by
+   * `botItems.startWorker`, where the bot's own mode and the task session are
+   * readable in the same transaction.
    */
   startWorker: (request: {
     botSessionId: string;
     itemNumber: number;
-    /** The item's row id, read from the ledger just before the dispatch. */
-    itemId: string;
     project: ItemsProject;
     spec: string;
     definition?: string;
-    permission: string;
+    permission?: string;
+    /** The turn that asked, so a turn Main started itself is dispatched as `ask`. */
+    turnId?: string;
   }) => Promise<{ taskId: string; sessionId: string }>;
-  /** The permission a worker may run at right now, for this bot and this turn. */
-  workerPermission: (botSessionId: string, requested: string | undefined) => string;
-  /** Role name → whether it exists; a missing definition refuses the dispatch. */
-  definitionExists: (name: string) => boolean;
   /** Announce that a bot's ledger changed, so every open surface re-reads. */
   announce: (botSessionId: string) => void;
   log: (message: string, data?: Record<string, unknown>) => void;
@@ -148,7 +147,7 @@ function projectListMessage(projects: readonly ItemsProject[]): string {
 }
 
 export function createItemsTool(deps: ItemsToolDeps): LocalToolHandler {
-  return async ({ sessionId, args, signal }) => {
+  return async ({ sessionId, turnId, args, signal }) => {
     const input = record(args);
     const action = text(input, "action") as ItemsAction | undefined;
     if (!action || !ACTIONS.includes(action)) {
@@ -160,7 +159,7 @@ export function createItemsTool(deps: ItemsToolDeps): LocalToolHandler {
     if (signal.aborted) return failure("ABORTED", "The turn was cancelled.");
 
     try {
-      const result = await run(deps, sessionId, action, input, signal);
+      const result = await run(deps, sessionId, action, input, signal, turnId);
       // Every action but `list` and `show` changes the ledger, and the panel that
       // is open right now has no other way to hear about it.
       if (action !== "list" && action !== "show") deps.announce(sessionId);
@@ -182,6 +181,7 @@ async function run(
   action: ItemsAction,
   input: Record<string, unknown>,
   signal: AbortSignal,
+  turnId?: string,
 ): Promise<LocalToolResult> {
   switch (action) {
     case "list": {
@@ -281,62 +281,21 @@ async function run(
       const projects = await deps.projects();
       const project = matchProject(projects, wanted);
       if (!project) return failure("NOT_FOUND", projectListMessage(projects));
+      // The role's existence is checked where the dispatch is written, against
+      // the list Main read for this very call: a check here would be a second
+      // answer to a question the host already answers inside the transaction.
       const definition = text(input, "definition");
-      if (definition && !deps.definitionExists(definition)) {
-        return failure(
-          "NOT_FOUND",
-          `No role is named "${definition}". Dispatch without \`definition\`, or name one that exists.`,
-        );
-      }
-      // Read the item first: the dispatch needs its row id, and an item that
-      // vanished (or a number that was never one) must refuse before a worker
-      // exists rather than after.
-      const detail = await deps.call<{ item?: { id?: string } }>("botItems.get", {
-        botSessionId,
-        number,
-      });
-      const itemId = String(detail?.item?.id ?? "").trim();
-      if (!itemId) {
-        return failure("NOT_FOUND", `No item #${number} on this bot.`);
-      }
+      const requested = text(input, "permission");
       const started = await deps.startWorker({
         botSessionId,
         itemNumber: number,
-        itemId,
         project,
         spec,
         ...(definition ? { definition } : {}),
-        permission: deps.workerPermission(botSessionId, text(input, "permission")),
+        ...(requested ? { permission: requested } : {}),
+        ...(turnId ? { turnId } : {}),
       });
       return success({ ...started });
     }
   }
-}
-
-/**
- * The permission a dispatched worker may run at.
- *
- * Two ceilings, and the stricter wins: what the model asked for, and what the
- * bot itself holds. `accept-edits` is the hard cap — a worker opened by a bot is
- * never `auto`, because the person never saw the request that produced it.
- *
- * A turn the host started (item mail, the greeting, slice 3's wake-up) is pinned
- * to `ask`: the person did not type the words that produced this dispatch, so
- * nothing in it may run unattended. Only a turn the owner typed can ask for more,
- * and even then never above the bot's own mode.
- */
-export function workerPermission(
-  requested: string | undefined,
-  botMode: string | undefined,
-  origin: "owner" | "host",
-): string {
-  const order = ["ask", "accept-edits", "auto"] as const;
-  const rank = (mode: string | undefined) => {
-    const index = order.indexOf((mode ?? "ask") as (typeof order)[number]);
-    return index < 0 ? 0 : index;
-  };
-  if (origin === "host") return "ask";
-  const wanted = rank(requested);
-  const own = Math.min(rank(botMode), order.indexOf("accept-edits"));
-  return order[Math.min(wanted, own)];
 }

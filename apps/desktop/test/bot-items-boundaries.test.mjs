@@ -73,9 +73,14 @@ test("the Items tool is declared only for a bot's Home Chat", () => {
   }
 });
 
-test("a bot profile's permission mode is what a dispatch is capped by", () => {
-  const source = read("../electron/main/services/bot-items-tools.ts");
-  // The cap is a constant of the function, not a value the model supplies.
-  assert.match(source, /order\.indexOf\("accept-edits"\)/);
-  assert.match(source, /origin === "host"/);
+test("the dispatch ceiling is the host's, and no copy of it survives in Main", () => {
+  // The ceiling was computed here from a map nothing filled, and the host then
+  // ignored the answer. It now lives in one place — the transaction that creates
+  // the task session — so these assertions are about absence: a second copy is
+  // what made the first one untrustworthy. The behaviour itself is pinned by
+  // crates/host-core/src/rpc/bot_items_dispatch_tests.rs, which reads the task
+  // session's own row.
+  assert.doesNotMatch(read("../electron/main/services/bot-items-tools.ts"), /workerPermission/);
+  assert.doesNotMatch(read("../electron/main/runtime/bot-items-wiring.ts"), /workerPermission/);
+  assert.doesNotMatch(read("../electron/main/index.ts"), /pendingItemRoles|botProfiles/);
 });

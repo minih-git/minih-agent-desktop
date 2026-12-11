@@ -16,6 +16,25 @@ import type { HostProcess } from "../host-process";
 import type { SessionCollaborationService } from "../services/session-collaboration";
 import type { IpcRegistrar } from "./types";
 import type { TaskChangeAnnouncer } from "../services/task-changes";
+
+/**
+ * The item methods the renderer may call.
+ *
+ * Each one is a read a surface draws or a write a person makes. The delivery
+ * ledger (`mail.*`) and the dispatch (`startWorker`) are Main's own and stay out:
+ * a renderer that could settle a delivery would silently drop the bot's mail, and
+ * one that could dispatch would bypass the ceiling the host applies inside that
+ * call.
+ */
+export const RENDERER_ITEM_METHODS: ReadonlySet<string> = new Set([
+  "botItems.list",
+  "botItems.get",
+  "botItems.needsYou",
+  "botItems.answer",
+  "botItems.comment",
+  "botItems.close",
+]);
+
 /** Employee, task, relay and notification IPC handlers. */
 export function registerBotIpc({
   registrar,
@@ -131,11 +150,17 @@ export function registerBotIpc({
   });
 
   /**
-   * One item-ledger call (`botItems.*`), forwarded to the host method it names.
+   * One item-ledger call, from the five the renderer is allowed to make.
    *
-   * The same shape as the home call next to it, and for the same reason: the
-   * host's dispatcher is the only list of what exists. Two facts are this
-   * module's own:
+   * It was a prefix forwarder, which meant the renderer could reach
+   * `botItems.mail.owed`, `botItems.mail.sent` and `botItems.startWorker` — the
+   * host's own delivery and dispatch plumbing. Marking an owed event `sent` from a
+   * mis-wired component would swallow the bot's message, so the list is explicit
+   * and closed: every entry here is a call a surface actually makes, and
+   * `apps/desktop/test/bot-items-renderer-surface.test.mjs` proves the rest are
+   * refused.
+   *
+   * Two facts are this module's own:
    *
    * - `botItems.answer` is reachable *only* here. The `Items` tool has no
    *   `answer` action, and this handler is what the host trusts when it decides a
@@ -147,10 +172,11 @@ export function registerBotIpc({
   handle(IPC.invoke.botItemsCall, async (request: { botSessionId?: string; method?: string; params?: Record<string, unknown> }) => {
     const method = String(request?.method ?? "").trim();
     const botSessionId = String(request?.botSessionId ?? "").trim();
-    if (!method.startsWith("botItems.") || !botSessionId) {
-      throw Object.assign(new Error("an item call needs botSessionId and a botItems. method"), {
-        errorCode: "INVALID_ARGUMENT",
-      });
+    if (!RENDERER_ITEM_METHODS.has(method) || !botSessionId) {
+      throw Object.assign(
+        new Error(`the renderer may not call ${method || "an unnamed method"} on a bot's items`),
+        { errorCode: "INVALID_ARGUMENT" },
+      );
     }
     const params = { ...(request.params ?? {}), botSessionId };
     const result = await host().call(method, params);

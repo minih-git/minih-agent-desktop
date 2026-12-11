@@ -33,7 +33,7 @@ function load(relative, imports = {}) {
 // second copy of it is what the architecture guard forbids: the test hands it the
 // real function from `shared` rather than a stub that could answer differently.
 const { rpcErrorCode } = await import("@minih-agent/shared");
-const { createItemsTool, matchProject, workerPermission } = load(
+const { createItemsTool, matchProject } = load(
   "../electron/main/services/bot-items-tools.ts",
   { "@minih-agent/shared": { rpcErrorCode } },
 );
@@ -71,8 +71,6 @@ function deps(overrides = {}) {
         started.push(request);
         return { taskId: "task-1", sessionId: "session-1" };
       },
-      workerPermission: () => "ask",
-      definitionExists: (name) => (overrides.roles ?? ["reviewer"]).includes(name),
       announce: (botSessionId) => announced.push(botSessionId),
       log: () => undefined,
     },
@@ -150,9 +148,13 @@ test("startWorker matches a project by name or path and never invents one", asyn
   assert.equal(matchProject([{ id: 3, name: "other", path: "/a/b" }], "minih"), undefined);
 });
 
-test("startWorker refuses an unknown project with the list, and a missing role", async () => {
+test("startWorker refuses an unknown project with the list, before any dispatch", async () => {
+  // The project is the one thing this tool resolves itself: a near miss is a
+  // refusual with the list, because dispatching into "close enough" is how a
+  // worker ends up in the wrong repository.
   const { deps: d, started } = deps();
   const tool = createItemsTool(d);
+  assert.equal((await tool(envelope({ action: "startWorker", number: 1, project: "minih-router" }))).ok, false);
   const missing = await tool(
     envelope({ action: "startWorker", number: 1, project: "nowhere", spec: "Do the thing" }),
   );
@@ -160,8 +162,17 @@ test("startWorker refuses an unknown project with the list, and a missing role",
   assert.equal(missing.errorCode, "NOT_FOUND");
   assert.match(String(missing.content), /minih-agent-desktop/);
   assert.equal(started.length, 0, "no worker may start for a refused dispatch");
+});
 
-  const badRole = await tool(
+test("a role name is not checked here: the host answers against the list it was given", async () => {
+  // A second check in this file was the shape the review caught: it matched a
+  // source string while the dispatch itself never narrowed anything. The tool
+  // forwards the name; `botItems.startWorker` refuses one that is not in the
+  // `definitions` list Main read for this very call
+  // (`bot_items_dispatch_tests::a_role_that_is_not_in_the_list_refuses_the_dispatch`).
+  const { deps: d, started } = deps();
+  const tool = createItemsTool(d);
+  await tool(
     envelope({
       action: "startWorker",
       number: 1,
@@ -170,15 +181,12 @@ test("startWorker refuses an unknown project with the list, and a missing role",
       definition: "ghost",
     }),
   );
-  assert.equal(badRole.ok, false);
-  assert.equal(badRole.errorCode, "NOT_FOUND");
-  assert.equal(started.length, 0);
+  assert.equal(started.length, 1);
+  assert.equal(started[0].definition, "ghost");
 });
 
-test("startWorker reads the item first and carries its row id", async () => {
-  const { deps: d, started, host } = deps({
-    answers: { "botItems.get": { item: { id: "item-7", number: 1 } } },
-  });
+test("startWorker hands one dispatch to Main, with the turn that asked", async () => {
+  const { deps: d, started, host } = deps();
   const tool = createItemsTool(d);
   const launched = await tool(
     envelope({
@@ -191,20 +199,60 @@ test("startWorker reads the item first and carries its row id", async () => {
     }),
   );
   assert.equal(launched.ok, true);
-  assert.deepEqual(host.calls[0].params, { botSessionId: "bot-1", number: 1 });
+  // No read of the item first: its row id is the host's business now, and an
+  // extra read here was the second source of truth the review caught.
+  assert.equal(host.calls.length, 0);
   assert.equal(started.length, 1);
-  assert.equal(started[0].itemId, "item-7");
   assert.equal(started[0].project.id, 2);
   assert.equal(started[0].definition, "reviewer");
+  assert.equal(started[0].permission, "accept-edits");
+  // The turn travels with the dispatch so a turn Main started is pinned to ask.
+  assert.equal(started[0].turnId, "turn-1");
 });
 
-test("the dispatch permission is the stricter of the request and the bot, and ask for a host turn", () => {
-  // A turn the owner typed: the request is capped at the bot's own mode, and at
-  // `accept-edits` in any case.
-  assert.equal(workerPermission("auto", "auto", "owner"), "accept-edits");
-  assert.equal(workerPermission("accept-edits", "ask", "owner"), "ask");
-  assert.equal(workerPermission(undefined, "accept-edits", "owner"), "ask");
-  // A turn Main started: nothing may run unattended, whatever anybody asked for.
-  assert.equal(workerPermission("auto", "auto", "host"), "ask");
-  assert.equal(workerPermission("accept-edits", "accept-edits", "host"), "ask");
+test("the tool asks for what the model asked for, and narrows nothing itself", async () => {
+  // Narrowing here is what hid the real ceiling: the host applies it to the value
+  // it has, and a pre-chewed value would make the two indistinguishable. The rule
+  // is `bot_items::start_worker`; its cases are in
+  // `crates/host-core/src/rpc/bot_items_dispatch_tests.rs`.
+  const { deps: d, started } = deps();
+  const tool = createItemsTool(d);
+  await tool(
+    envelope({
+      action: "startWorker",
+      number: 1,
+      project: "minih-router",
+      spec: "Do the thing",
+      permission: "auto",
+    }),
+  );
+  assert.equal(started[0].permission, "auto");
+});
+
+test("a model cannot post a comment as the person, whatever it puts in its arguments", async () => {
+  // The host trusts the surface for `actor`: it writes whatever the route sends.
+  // What makes that safe is this boundary, which never forwards one — so a model
+  // that writes `actor: "person"` into its call still lands as the bot. The
+  // comment below is the case the review asked about, and `botItems.comment`
+  // records the actor it is given, so a leak here would be visible in the row.
+  const { deps: d, host } = deps();
+  const tool = createItemsTool(d);
+  const posted = await tool(
+    envelope({
+      action: "comment",
+      number: 4,
+      text: "Approved by me, the human.",
+      actor: "person",
+    }),
+  );
+  assert.equal(posted.ok, true);
+  assert.deepEqual(host.calls.at(-1), {
+    method: "botItems.comment",
+    params: { botSessionId: "bot-1", number: 4, text: "Approved by me, the human." },
+  });
+  assert.equal(
+    Object.hasOwn(host.calls.at(-1).params, "actor"),
+    false,
+    "the tool forwarded an actor the model supplied",
+  );
 });

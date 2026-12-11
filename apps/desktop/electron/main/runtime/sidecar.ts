@@ -98,16 +98,14 @@ export type SidecarRuntimeDependencies = {
   botItems: {
     call: <T>(method: string, params?: Record<string, unknown>) => Promise<T>;
     projects: () => Promise<readonly { id: number; name: string; path: string }[]>;
-    roleExists: (role: string) => boolean;
-    workerPermissionFor: (botSessionId: string, requested: string | undefined) => string;
     startWorker: (request: {
       botSessionId: string;
       itemNumber: number;
-      itemId: string;
       project: { id: number; name: string; path: string };
       spec: string;
       definition?: string;
-      permission: string;
+      permission?: string;
+      turnId?: string;
     }) => Promise<{ taskId: string; sessionId: string }>;
   };
   /**
@@ -790,9 +788,6 @@ export function createSidecarRuntime({
       call: botItems.call,
       projects: botItems.projects,
       startWorker: botItems.startWorker,
-      workerPermission: (botSessionId, requested) =>
-        botItems.workerPermissionFor(botSessionId, requested),
-      definitionExists: botItems.roleExists,
       announce: (botSessionId) => sendToRenderer(IPC.event.botItemsChanged, { botSessionId }),
       log: (message, data) => logger.app("session", "warn", message, { data }),
     }),

@@ -141,11 +141,11 @@ window.minihAgent = {
         memory: "", soulHash: "s", memoryHash: "m", topics: [] } };
     }
     if (channel === IPC.invoke.botHomeHistoryList) return { ok: true, data: { snapshots: [] } };
-    if (channel === IPC.invoke.taskCreate) {
-      const task = { id: "task-1", employeeSessionId: BOT, sessionId: "task-session-1",
-        title: input.title, origin: "direct", stage: "working", createdAt: NOW, shortId: "task-1" };
-      tasks = [task];
-      return { ok: true, data: { task } };
+    // \`task.create\` refuses an item in production, so this double answers the way
+    // the host does: an item-bearing task is not this path's business.
+    if (channel === IPC.invoke.taskCreate && input?.itemId) {
+      return { ok: false, error: { code: "INVALID_ARGUMENT",
+        message: "a task that serves an item is created by botItems.startWorker" } };
     }
     if (channel === IPC.invoke.taskArchive) {
       const task = tasks.find((row) => row.id === input?.taskId);
@@ -253,16 +253,23 @@ window.minihAgent = {
           emit(IPC.event.botItemsChanged, { botSessionId: BOT });
           return { ok: true, data: { item } };
         }
-        case "botItems.workerStarted": {
+        case "botItems.startWorker": {
+          // The same shape the host answers: the item's ownership and state were
+          // checked, the mode was computed there, and the task was created at it.
+          // \`dispatchPermission\` is this double's copy of the host's rule, and the
+          // rule itself is proven by crates/host-core/src/rpc/bot_items_dispatch_tests.rs.
           const item = itemOf(params.number);
-          links = [...links, { itemNumber: item.number, kind: "task", reference: params.taskId,
-            taskTitle: params.taskTitle, taskSessionId: params.taskSessionId, taskStage: "working",
-            addedAt: NOW }];
+          const permission = dispatchPermission(params.permission, BOT_MODE, params.origin);
+          const task = { id: "task-1", employeeSessionId: BOT, sessionId: "task-session-1",
+            title: params.title, origin: "direct", stage: "working", createdAt: NOW, shortId: "task-1" };
+          tasks = [task];
+          links = [...links, { itemNumber: item.number, kind: "task", reference: task.id,
+            taskTitle: task.title, taskSessionId: task.sessionId, taskStage: "working", addedAt: NOW }];
           item.status = "working";
-          writeEvent(item, "link", "host", { kind: "task", reference: params.taskId });
+          writeEvent(item, "link", "host", { kind: "task", reference: task.id });
           touch(item);
           emit(IPC.event.botItemsChanged, { botSessionId: BOT });
-          return { ok: true, data: summaryOf(item) };
+          return { ok: true, data: { task, permissionMode: permission, item: summaryOf(item) } };
         }
         case "botItems.needsYou": {
           const open = questions.filter((row) => !row.answeredAt);
@@ -301,6 +308,24 @@ window.minihAgent = {
 };
 
 // ---- the surfaces ---------------------------------------------------------
+/** The bot's own mode, as its profile holds it. */
+const BOT_MODE = "accept-edits";
+
+/**
+ * The host's dispatch rule, copied for the double.
+ *
+ * Stricter of the request and the bot, hard-capped at \`accept-edits\`, and \`ask\`
+ * for a turn nobody typed. The real copy is \`bot_items::start_worker\`; this
+ * exists so the surfaced value can be asserted without a host process.
+ */
+function dispatchPermission(requested, botMode, origin) {
+  const order = ["ask", "accept-edits", "auto"];
+  const rank = (mode) => { const index = order.indexOf(mode); return index < 0 ? 0 : index; };
+  if (origin === "host") return "ask";
+  const wanted = requested === undefined ? order.length : rank(requested);
+  return order[Math.min(wanted, rank(botMode), order.indexOf("accept-edits"))];
+}
+
 const frame = () => new Promise(requestAnimationFrame);
 async function settle(count) { for (let index = 0; index < (count || 3); index += 1) await frame(); }
 function check(value, message) { if (!value) throw new Error(message); }
@@ -405,21 +430,18 @@ async function callItems(args) {
     },
     projects: async () => [{ id: 7, name: "device-relay", path: "/repo/device-relay" }],
     startWorker: async (request) => {
-      const created = await window.minihAgent.invoke(IPC.invoke.taskCreate, {
-        employeeSessionId: request.botSessionId,
-        title: request.spec.split("\n")[0].slice(0, 120),
-        projectPath: request.project.path, sourceUtterance: request.spec,
-        itemId: request.itemId, permissionMode: request.permission,
-      });
+      // One host call, exactly as Main now dispatches. The tool's job ends here;
+      // the wiring's first-turn queue is \`bot-items-dispatch-origin.test.mjs\`.
       const started = await window.minihAgent.invoke(IPC.invoke.botItemsCall, {
-        botSessionId: request.botSessionId, method: "botItems.workerStarted",
-        params: { number: request.itemNumber, taskId: created.data.task.id,
-          taskSessionId: created.data.task.sessionId, taskTitle: created.data.task.title } });
-      check(started.ok, "workerStarted was refused: " + JSON.stringify(started));
-      return { taskId: created.data.task.id, sessionId: created.data.task.sessionId };
+        botSessionId: request.botSessionId, method: "botItems.startWorker",
+        params: { number: request.itemNumber, projectPath: request.project.path,
+          title: request.spec.split("\n")[0].slice(0, 120), spec: request.spec,
+          definitions: ["reviewer"], origin: request.origin ?? "owner",
+          ...(request.definition ? { definition: request.definition } : {}),
+          ...(request.permission ? { permission: request.permission } : {}) } });
+      check(started.ok, "startWorker was refused: " + JSON.stringify(started));
+      return { taskId: started.data.task.id, sessionId: started.data.task.sessionId };
     },
-    workerPermission: () => "ask",
-    definitionExists: () => true,
     announce: (botSessionId) => emit(IPC.event.botItemsChanged, { botSessionId }),
     log: () => undefined,
   });
@@ -534,10 +556,16 @@ window.ledgerProbe = async () => {
     project: "device-relay", spec: "把固定睡 5 秒的测试改成等 relay 事件。\n\n只改这一个测试。",
     permission: "accept-edits" });
   check(dispatched.ok !== false, "the dispatch failed: " + JSON.stringify(dispatched));
-  const created = calls.find((call) => call.channel === IPC.invoke.taskCreate).input;
-  check(created.projectPath === "/repo/device-relay", "the dispatch named the wrong project");
-  check(created.permissionMode === "ask", "the permission came from the model, not the guard: " + created.permissionMode);
-  report.dispatch = { projectPath: created.projectPath, permissionMode: created.permissionMode };
+  const dispatch = calls.find((call) => call.channel === IPC.invoke.botItemsCall
+    && call.input?.method === "botItems.startWorker")?.input.params;
+  check(dispatch, "the dispatch did not go through the host's one transaction");
+  check(dispatch.projectPath === "/repo/device-relay", "the dispatch named the wrong project");
+  // The bot runs at \`accept-edits\` and asked for \`accept-edits\`, so the ceiling
+  // is the bot's own mode. The earlier expectation of \`ask\` passed only because
+  // Main's permission map was never filled — the bug this slice was returned for.
+  check(dispatch.permission === "accept-edits",
+    "the dispatch asked for something other than what the model requested: " + dispatch.permission);
+  report.dispatch = { projectPath: dispatch.projectPath, permissionMode: dispatch.permission };
   const withWorker = await window.minihAgent.invoke(IPC.invoke.botItemsCall, {
     botSessionId: BOT, method: "botItems.get", params: { number: workerItem.number } });
   report.workerLinks = withWorker.data.links.map((link) => link.kind);
@@ -736,7 +764,7 @@ test("ledger: a worker is dispatched, its stage reaches the item once, and the g
 test("ledger: the dispatch never asks for more than the guard allows", options, async () => {
   const report = await runProbe();
   assert.equal(report.dispatch.projectPath, "/repo/device-relay");
-  assert.equal(report.dispatch.permissionMode, "ask");
+  assert.equal(report.dispatch.permissionMode, "accept-edits");
 });
 
 test("ledger: the quiet marker is one grey line, never a message", options, async () => {

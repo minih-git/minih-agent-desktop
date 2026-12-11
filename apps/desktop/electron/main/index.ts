@@ -805,23 +805,19 @@ const botHome = createBotHomeWiring({
   resolveLaunch: (id, session, settings) => resolveAgentRuntimeLaunch(id, session, settings),
   activeTurns,
   recordTurnStart,
+  recordTurnOrigin: sessionCoordination.recordTurnOrigin,
   settleCollaboration: (sessionId, turnId) => sessionCollaboration.settle(sessionId, turnId),
 });
 
 /**
- * The item ledger's Main side (ADR bot-home-items-waits §5): the mail drain, the
- * worker dispatch, and the permission that dispatch may run at.
+ * The item ledger's Main side (ADR bot-home-items-waits §7): the mail drain, the
+ * worker dispatch, and who typed the words of the turn a tool call arrived in.
  *
- * Two of these answers are deliberately the conservative ones for this slice.
- * The bot's own permission mode reaches its launch through the session row, and
- * `workerPermission` then caps whatever the model asked for at `accept-edits`; the
- * turn's origin is the owner's unless the tool call arrived in a turn Main
- * started, which slice 3's wake-up will mark (`host` → `ask`).
+ * It computes no permission. The ceiling needs the bot's own mode and the task
+ * session's row, so `botItems.startWorker` computes it inside the transaction that
+ * writes both; Main's job is the two facts only it has — the role names this
+ * project offers, and whether the turn was the owner's.
  */
-/** The role names the last launch resolved; the dispatch accepts only these. */
-let pendingItemRoles: string[] = [];
-/** Each bot's profile mode, as the roster last read it. */
-const botProfiles = new Map<string, { permissionMode?: string }>();
 
 const botItems = createBotItemsWiring({
   runtimeState,
@@ -848,21 +844,27 @@ const botItems = createBotItemsWiring({
       path: project.path,
     }));
   },
-  // The roles the launch catalog offers, remembered on every resolve: a name a
-  // dispatch invented is refused before a task exists.
-  definitions: () => pendingItemRoles,
-  // Both answers come from the bot's own row: the profile mode is the ceiling a
-  // dispatch is capped by, and the profile is how a role name is checked.
-  botMode: (botSessionId) => botProfiles.get(botSessionId)?.permissionMode ?? "ask",
-  roleExists: (role) => pendingItemRoles.includes(role),
-  turnOrigin: () => "owner",
+  // The role names this project offers right now. Read per dispatch, because the
+  // documents are files the person may be editing: a list cached at launch would
+  // accept a name that no longer resolves and refuse one that just appeared.
+  definitions: async (projectPath) => {
+    const definitions = await createdSessionLaunchRuntime.resolveSessionAgentDefinitions(
+      projectPath ?? undefined,
+    );
+    return definitions.map((definition) => definition.name);
+  },
+  // Who typed the words of the turn this tool call arrived in. A turn Main started
+  // itself — item mail, the greeting, a wake-up — is `host`, and the host pins a
+  // dispatch from inside it to `ask`.
+  turnOrigin: (botSessionId, turnId) => sessionCoordination.turnOriginOf(botSessionId, turnId),
+  recordHostTurn: (botSessionId, turnId) =>
+    sessionCoordination.recordTurnOrigin(botSessionId, turnId, "host"),
   announce: (event) => {
     sendToRenderer(IPC.event.botItemsChanged, event);
     // A write may have marked an event owed, so the same moment is when the mail
     // is drained: one function, and a no-op when nothing is owed.
     botItems.drainMail();
   },
-  notifyChanged: () => sendToRenderer(IPC.event.notificationChanged, { reason: "items" }),
 });
 
 const planRuntime = createPlanRuntime({
