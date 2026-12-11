@@ -726,14 +726,11 @@ mod tests {
         assert_eq!(restored.len(), 1);
         assert_eq!(restored[0].origin.as_deref(), Some("host"));
 
-        let turn = sessions::begin_turn_with_origin(
-            &reopened,
-            &session_id,
-            None,
-            None,
-            restored[0].origin.as_deref(),
-        )
-        .unwrap();
+        let kept = restored[0]
+            .origin
+            .clone()
+            .expect("the queue row kept its origin across the reopen");
+        let turn = sessions::begin_turn(&reopened, &session_id, None, None, &kept).unwrap();
         let origin: Option<String> = reopened
             .conn()
             .query_row(

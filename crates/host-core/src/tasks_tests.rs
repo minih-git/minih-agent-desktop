@@ -345,9 +345,15 @@ fn a_report_on_the_bound_delivery_moves_the_task_stage() {
 
     // Settlement records the machine's own outcome.
     let task_session = created["task"]["sessionId"].as_str().unwrap().to_string();
-    let turn =
-        crate::session_collaboration::begin_turn(&db, &task_session, &delivery.id, None, None)
-            .unwrap();
+    let turn = crate::session_collaboration::begin_turn(
+        &db,
+        &task_session,
+        &delivery.id,
+        None,
+        None,
+        "owner",
+    )
+    .unwrap();
     db.conn()
         .execute(
             "UPDATE turns SET status='completed' WHERE id=?1",

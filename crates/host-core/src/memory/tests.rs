@@ -47,7 +47,7 @@ pub(super) fn session_with_message(
         Some(project.to_string()),
     )
     .unwrap();
-    let turn = crate::sessions::begin_turn(db, &session.id, None, None).unwrap();
+    let turn = crate::sessions::begin_turn(db, &session.id, None, None, "owner").unwrap();
     insert_message(db, &session.id, &turn, message_id, role, 1);
     // The turn is settled immediately: the message keeps the turn reference the
     // provenance rule needs, while the session stays free to receive a delivery

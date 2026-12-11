@@ -3722,35 +3722,34 @@ async fn handle_request(
             // Who typed the words of this turn. Only Main can reach this route
             // (the renderer talks to Main, never to host-core), and Main computes
             // the value itself — a client-supplied `origin` never survives its
-            // prompt handler. Absent means the person's own message.
+            // prompt handler.
+            //
+            // Required, not defaulted: the turn row decides whether a dispatch
+            // inside it is narrowed to `ask`, and a default would silently widen
+            // every future caller that forgot to say who typed the words.
             let origin = match params.get("origin").and_then(Value::as_str) {
-                None => "owner",
                 Some(known @ ("owner" | "host")) => known,
                 Some(other) => {
-                    return Err(invalid_params(format!(
+                    return Err(invalid_argument(format!(
                         "origin must be owner or host, not {other}"
                     )))
+                }
+                None => {
+                    // A semantic argument, not a malformed request: the value
+                    // decides whether a dispatch inside this turn is narrowed.
+                    return Err(invalid_argument(
+                        "origin required: it says who typed this turn's words",
+                    ));
                 }
             };
             let st = state.lock().await;
             let provider = params.get("providerId").and_then(Value::as_str);
             let model = params.get("modelId").and_then(Value::as_str);
             let turn_id = match params.get("sessionMessageId").and_then(Value::as_str) {
-                Some(message_id) => crate::session_collaboration::begin_turn_with_origin(
-                    &st.db,
-                    session_id,
-                    message_id,
-                    provider,
-                    model,
-                    Some(origin),
+                Some(message_id) => crate::session_collaboration::begin_turn(
+                    &st.db, session_id, message_id, provider, model, origin,
                 ),
-                None => sessions::begin_turn_with_origin(
-                    &st.db,
-                    session_id,
-                    provider,
-                    model,
-                    Some(origin),
-                ),
+                None => sessions::begin_turn(&st.db, session_id, provider, model, origin),
             }
             .map_err(session_collaboration_rpc_err)?;
             Ok(json!({ "turnId": turn_id }))
@@ -6268,7 +6267,7 @@ mod tests {
             "createdAt": "2026-10-26T00:00:00Z"
         }))
         .unwrap();
-        let turn = sessions::begin_turn(&app.db, &session.id, None, None).unwrap();
+        let turn = sessions::begin_turn(&app.db, &session.id, None, None, "owner").unwrap();
         sessions::append_message(&app.db, &session.id, &message, Some(&turn)).unwrap();
         sessions::end_turn(&app.db, &turn, "aborted", None, None, false).unwrap();
         let state = Arc::new(Mutex::new(app));
@@ -8113,7 +8112,7 @@ mod tests {
         let started = handle_request(
             state.clone(),
             "session.beginTurn",
-            json!({ "sessionId": session_id }),
+            json!({ "sessionId": session_id, "origin": "owner" }),
             mpsc::unbounded_channel().0,
         )
         .await
@@ -9920,7 +9919,7 @@ mod tests {
             .unwrap();
         let turn_id = {
             let st = state.lock().await;
-            sessions::begin_turn(&st.db, &session.id, None, None).unwrap()
+            sessions::begin_turn(&st.db, &session.id, None, None, "owner").unwrap()
         };
 
         let mut idempotent = full_settings;
@@ -9972,7 +9971,7 @@ mod tests {
         .unwrap();
         let turn_id = {
             let st = state.lock().await;
-            sessions::begin_turn(&st.db, &session.id, None, None).unwrap()
+            sessions::begin_turn(&st.db, &session.id, None, None, "owner").unwrap()
         };
 
         let error = handle_request(
@@ -10076,7 +10075,8 @@ mod tests {
             Some(project.to_string_lossy().into_owned()),
         )
         .unwrap();
-        let active_turn = sessions::begin_turn(&app_state.db, &agent.id, None, None).unwrap();
+        let active_turn =
+            sessions::begin_turn(&app_state.db, &agent.id, None, None, "owner").unwrap();
         let Some(current_shell) = available_test_shell_id() else {
             return;
         };
@@ -10122,7 +10122,7 @@ mod tests {
                 Some(project.to_string_lossy().into_owned()),
             )
             .unwrap();
-            let turn = sessions::begin_turn(&st.db, &plan_session.id, None, None).unwrap();
+            let turn = sessions::begin_turn(&st.db, &plan_session.id, None, None, "owner").unwrap();
             let proposal = st
                 .plans
                 .submit(
@@ -11295,7 +11295,8 @@ mod tests {
             Some(project.to_string_lossy().into_owned()),
         )
         .unwrap();
-        let turn_id = sessions::begin_turn(&app_state.db, &session.id, None, None).unwrap();
+        let turn_id =
+            sessions::begin_turn(&app_state.db, &session.id, None, None, "owner").unwrap();
         let state = Arc::new(Mutex::new(app_state));
         let (tx, mut notifications) = mpsc::unbounded_channel();
         let markdown = "  # Plan\n- implement  \n";
@@ -11427,7 +11428,8 @@ mod tests {
             None,
         )
         .unwrap();
-        let turn_id = sessions::begin_turn(&app_state.db, &session.id, None, None).unwrap();
+        let turn_id =
+            sessions::begin_turn(&app_state.db, &session.id, None, None, "owner").unwrap();
         let state = Arc::new(Mutex::new(app_state));
 
         let entered = handle_request(
@@ -11547,14 +11549,14 @@ mod tests {
             None,
         )
         .unwrap();
-        let first = sessions::begin_turn(&app_state.db, &session.id, None, None).unwrap();
+        let first = sessions::begin_turn(&app_state.db, &session.id, None, None, "owner").unwrap();
         let state = Arc::new(Mutex::new(app_state));
 
         let (tx, _rx) = mpsc::unbounded_channel();
         let error = handle_request(
             state.clone(),
             "session.beginTurn",
-            json!({ "sessionId": session.id }),
+            json!({ "sessionId": session.id, "origin": "owner" }),
             tx,
         )
         .await
@@ -11592,7 +11594,7 @@ mod tests {
             None,
         )
         .unwrap();
-        let turn = sessions::begin_turn(&app_state.db, &session.id, None, None).unwrap();
+        let turn = sessions::begin_turn(&app_state.db, &session.id, None, None, "owner").unwrap();
         let prefix: sessions::UiMessage = serde_json::from_value(json!({
             "id": "u0",
             "role": "user",
@@ -12516,7 +12518,7 @@ mod tests {
         app_state.handshook = true;
         let session =
             sessions::create_session(&app_state.db, None, None, None, None, None).unwrap();
-        let turn = sessions::begin_turn(&app_state.db, &session.id, None, None).unwrap();
+        let turn = sessions::begin_turn(&app_state.db, &session.id, None, None, "owner").unwrap();
         let state = Arc::new(Mutex::new(app_state));
         let (tx, _rx) = mpsc::unbounded_channel();
 
@@ -12587,9 +12589,10 @@ mod tests {
             None,
         )
         .unwrap();
-        let turn = sessions::begin_turn(&app_state.db, &session.id, None, None).unwrap();
+        let turn = sessions::begin_turn(&app_state.db, &session.id, None, None, "owner").unwrap();
         sessions::end_turn(&app_state.db, &turn, "completed", None, None, true).unwrap();
-        let visible_turn = sessions::begin_turn(&app_state.db, &session.id, None, None).unwrap();
+        let visible_turn =
+            sessions::begin_turn(&app_state.db, &session.id, None, None, "owner").unwrap();
         let state = Arc::new(Mutex::new(app_state));
         let (tx, _rx) = mpsc::unbounded_channel();
 

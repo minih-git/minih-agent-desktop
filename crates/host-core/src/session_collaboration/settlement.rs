@@ -13,29 +13,17 @@ use uuid::Uuid;
 
 /// Claim the delivery and create its actual turn in the same transaction.
 ///
-/// Every caller of this wrapper is a path the person started: the Composer, a
-/// delivered ledger row a person sent. A delivery Main started on its own goes
-/// through [`begin_turn_with_origin`] with `Some("host")`.
+/// `origin` is required for the same reason it is on `sessions::begin_turn`: a
+/// default would widen every caller that forgot it. A delivery the person sent
+/// carries `owner`; one Main started on its own carries `host`, which is what
+/// pins a dispatch inside the turn to `ask` (ADR bot-home-items-waits §7).
 pub fn begin_turn(
     db: &Database,
     session_id: &str,
     message_id: &str,
     provider: Option<&str>,
     model: Option<&str>,
-) -> Result<String> {
-    begin_turn_with_origin(db, session_id, message_id, provider, model, Some("owner"))
-}
-
-/// Claim the delivery and record who typed its words on the turn row (ADR
-/// bot-home-items-waits §7). A delivery Main started carries `host`, which is
-/// what pins a dispatch inside the turn to `ask`.
-pub fn begin_turn_with_origin(
-    db: &Database,
-    session_id: &str,
-    message_id: &str,
-    provider: Option<&str>,
-    model: Option<&str>,
-    origin: Option<&str>,
+    origin: &str,
 ) -> Result<String> {
     let tx = db.conn().unchecked_transaction()?;
     let message =
@@ -51,7 +39,7 @@ pub fn begin_turn_with_origin(
         ));
     }
     super::permissions::check_target(db, session_id, &message.permission_ceiling)?;
-    let turn = sessions::begin_turn_with_origin(db, session_id, provider, model, origin)?;
+    let turn = sessions::begin_turn(db, session_id, provider, model, origin)?;
     let claimed = db.conn().execute("UPDATE session_collaboration_messages SET status='running',turn_id=?2,updated_at=?3 WHERE id=?1 AND status='queued'",
         params![message_id,turn,now_ms()])?;
     if claimed == 0 {

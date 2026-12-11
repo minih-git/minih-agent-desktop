@@ -135,7 +135,7 @@ fn a_directly_dispatched_task_follows_its_own_turns() {
     let task = direct_task(&db, &owner, "Fix the login timeout");
     assert_eq!(stage_of(&db, &task), "queued");
 
-    let turn = sessions::begin_turn(&db, &task.session_id, None, None).unwrap();
+    let turn = sessions::begin_turn(&db, &task.session_id, None, None, "owner").unwrap();
     assert_eq!(
         stage_of(&db, &task),
         "working",
@@ -151,7 +151,7 @@ fn a_directly_dispatched_task_follows_its_own_turns() {
 
     // A follow-up turn moves it again: the stage follows the session, not the
     // first dispatch.
-    let again = sessions::begin_turn(&db, &task.session_id, None, None).unwrap();
+    let again = sessions::begin_turn(&db, &task.session_id, None, None, "owner").unwrap();
     assert_eq!(stage_of(&db, &task), "working");
     sessions::end_turn(&db, &again, "error", Some("PROVIDER_AUTH"), None, false).unwrap();
     assert_eq!(stage_of(&db, &task), "failed");
@@ -166,7 +166,7 @@ fn a_dispatched_task_is_working_while_its_turn_runs() {
     let owner = employee(&db, "Router 后端");
     let task = dispatched_task(&db, &sender, &owner, "Fix the login timeout");
 
-    sessions::begin_turn(&db, &task.session_id, None, None).unwrap();
+    sessions::begin_turn(&db, &task.session_id, None, None, "owner").unwrap();
     assert_eq!(stage_of(&db, &task), "working");
 }
 
@@ -181,7 +181,8 @@ fn a_repeated_stage_write_is_not_a_second_wake() {
     let delivery = task.delivery_id.clone().unwrap();
 
     let turn =
-        session_collaboration::begin_turn(&db, &task.session_id, &delivery, None, None).unwrap();
+        session_collaboration::begin_turn(&db, &task.session_id, &delivery, None, None, "owner")
+            .unwrap();
     db.conn()
         .execute(
             "UPDATE turns SET status='error' WHERE id=?1",
@@ -210,7 +211,7 @@ fn a_direct_task_that_fails_reaches_the_person() {
     let (_dir, db) = database();
     let owner = employee(&db, "Router 后端");
     let task = direct_task(&db, &owner, "Fix the login timeout");
-    let turn = sessions::begin_turn(&db, &task.session_id, None, None).unwrap();
+    let turn = sessions::begin_turn(&db, &task.session_id, None, None, "owner").unwrap();
     sessions::end_turn(&db, &turn, "error", Some("PROVIDER_AUTH"), None, false).unwrap();
 
     assert_eq!(stage_of(&db, &task), "failed");
@@ -224,7 +225,7 @@ fn a_failed_turn_reaches_the_person_once() {
     let (_dir, db) = database();
     let owner = employee(&db, "Router 后端");
     let task = direct_task(&db, &owner, "Fix the login timeout");
-    let turn = sessions::begin_turn(&db, &task.session_id, None, None).unwrap();
+    let turn = sessions::begin_turn(&db, &task.session_id, None, None, "owner").unwrap();
     // `create_notification` on: this is the path a finished turn takes.
     sessions::end_turn(&db, &turn, "error", Some("PROVIDER_AUTH"), None, true).unwrap();
 
@@ -242,7 +243,7 @@ fn a_question_waits_on_the_person_and_answering_resumes_the_work() {
     let sender = employee(&db, "调度员");
     let owner = employee(&db, "Router 后端");
     let task = dispatched_task(&db, &sender, &owner, "Fix the login timeout");
-    let turn = sessions::begin_turn(&db, &task.session_id, None, None).unwrap();
+    let turn = sessions::begin_turn(&db, &task.session_id, None, None, "owner").unwrap();
 
     tasks::waiting_open(
         &db,
@@ -288,7 +289,7 @@ fn a_request_can_be_closed_by_its_own_id_alone() {
     let (_dir, db) = database();
     let owner = employee(&db, "Router 后端");
     let task = direct_task(&db, &owner, "Fix the login timeout");
-    sessions::begin_turn(&db, &task.session_id, None, None).unwrap();
+    sessions::begin_turn(&db, &task.session_id, None, None, "owner").unwrap();
     tasks::waiting_open(
         &db,
         &json!({
@@ -314,7 +315,7 @@ fn a_restart_clears_every_open_request() {
     let (_dir, db) = database();
     let owner = employee(&db, "Router 后端");
     let task = direct_task(&db, &owner, "Fix the login timeout");
-    sessions::begin_turn(&db, &task.session_id, None, None).unwrap();
+    sessions::begin_turn(&db, &task.session_id, None, None, "owner").unwrap();
     tasks::waiting_open(
         &db,
         &json!({
@@ -341,7 +342,7 @@ fn a_direct_task_waiting_on_the_person_holds_the_dot() {
     let (_dir, db) = database();
     let owner = employee(&db, "Router 后端");
     let task = direct_task(&db, &owner, "Fix the login timeout");
-    sessions::begin_turn(&db, &task.session_id, None, None).unwrap();
+    sessions::begin_turn(&db, &task.session_id, None, None, "owner").unwrap();
     tasks::waiting_open(
         &db,
         &json!({
@@ -419,7 +420,7 @@ fn a_stuck_report_keeps_the_blocked_stage_after_its_turn_ends() {
     let sender = employee(&db, "调度员");
     let owner = employee(&db, "Router 后端");
     let task = dispatched_task(&db, &sender, &owner, "Fix the login timeout");
-    let turn = sessions::begin_turn(&db, &task.session_id, None, None).unwrap();
+    let turn = sessions::begin_turn(&db, &task.session_id, None, None, "owner").unwrap();
 
     tasks::report_blocked(
         &db,
@@ -461,7 +462,7 @@ fn a_stopped_turn_is_stuck_and_silent() {
     let sender = employee(&db, "调度员");
     let owner = employee(&db, "Router 后端");
     let task = dispatched_task(&db, &sender, &owner, "Fix the login timeout");
-    let turn = sessions::begin_turn(&db, &task.session_id, None, None).unwrap();
+    let turn = sessions::begin_turn(&db, &task.session_id, None, None, "owner").unwrap();
     sessions::end_turn(&db, &turn, "aborted", None, None, false).unwrap();
 
     let after = tasks::get_task(&db, &task.id).unwrap().unwrap();
@@ -526,7 +527,7 @@ fn a_conversation_is_not_a_task() {
     )
     .unwrap()
     .id;
-    let turn = sessions::begin_turn(&db, &chat, None, None).unwrap();
+    let turn = sessions::begin_turn(&db, &chat, None, None, "owner").unwrap();
     let opened = tasks::waiting_open(
         &db,
         &json!({
@@ -559,7 +560,7 @@ fn a_restart_leaves_every_open_task_stuck_rather_than_running() {
         let owner = employee(&db, "Router 后端");
         // A directly dispatched task waiting on an answer.
         let waiting_task = direct_task(&db, &owner, "修一下登录超时");
-        sessions::begin_turn(&db, &waiting_task.session_id, None, None).unwrap();
+        sessions::begin_turn(&db, &waiting_task.session_id, None, None, "owner").unwrap();
         tasks::waiting_open(
             &db,
             &json!({
@@ -572,7 +573,7 @@ fn a_restart_leaves_every_open_task_stuck_rather_than_running() {
         .unwrap();
         // A dispatched task in the middle of a turn.
         let dispatched = dispatched_task(&db, &sender, &owner, "补 remote_gateway 单测");
-        sessions::begin_turn(&db, &dispatched.session_id, None, None).unwrap();
+        sessions::begin_turn(&db, &dispatched.session_id, None, None, "owner").unwrap();
         assert_eq!(stage_of(&db, &dispatched), "working");
         (
             waiting_task,
@@ -604,7 +605,7 @@ fn the_recovery_leaves_a_running_task_alone() {
     let (_dir, db) = database();
     let owner = employee(&db, "Router 后端");
     let task = direct_task(&db, &owner, "修一下登录超时");
-    sessions::begin_turn(&db, &task.session_id, None, None).unwrap();
+    sessions::begin_turn(&db, &task.session_id, None, None, "owner").unwrap();
     // The recovery is what `Database::open` runs; called by hand it must not
     // touch a task that still owns a running turn.
     let moved = tasks::recover_interrupted(&db, db.conn()).unwrap();
@@ -627,7 +628,7 @@ fn a_stage_that_cannot_be_written_does_not_fail_the_turn() {
         .execute_batch("ALTER TABLE tasks RENAME TO tasks_hidden")
         .unwrap();
 
-    let turn = sessions::begin_turn(&db, &task.session_id, None, None)
+    let turn = sessions::begin_turn(&db, &task.session_id, None, None, "owner")
         .expect("a starting turn must not depend on the task list being writable");
     sessions::end_turn(&db, &turn, "completed", None, None, false)
         .expect("a settled turn must not depend on the task list being writable");

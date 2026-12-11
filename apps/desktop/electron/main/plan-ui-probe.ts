@@ -279,7 +279,9 @@ export function createPlanUiProbe(deps: PlanUiProbeDeps) {
       const question = planUiProbeString(input.question, "question");
       const turnResponse = await activeHost.call<{ turnId?: string }>(
         "session.beginTurn",
-        { sessionId },
+        // Main's own probe: nothing the person typed opened this turn, so a
+        // dispatch inside it must not assume they approved anything.
+        { sessionId, origin: "host" },
       );
       const turnId = turnResponse?.turnId;
       if (!turnId) throw new Error("session.beginTurn returned no turn");

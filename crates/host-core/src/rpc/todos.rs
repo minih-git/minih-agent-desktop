@@ -335,7 +335,7 @@ mod tests {
 
         async fn begin_turn(&self, session_id: &str) -> String {
             let st = self.state.lock().await;
-            sessions::begin_turn(&st.db, session_id, None, None).unwrap()
+            sessions::begin_turn(&st.db, session_id, None, None, "owner").unwrap()
         }
 
         async fn snapshot(&self, session_id: &str) -> Value {

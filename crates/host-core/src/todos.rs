@@ -396,7 +396,7 @@ mod tests {
     }
 
     fn write(db: &Database, session_id: &str, value: Value) -> TodoSnapshot {
-        let turn = sessions::begin_turn(db, session_id, None, None).unwrap();
+        let turn = sessions::begin_turn(db, session_id, None, None, "owner").unwrap();
         let snapshot = replace_for_turn(db, session_id, Some(&turn), &normalized(value)).unwrap();
         sessions::end_turn(db, &turn, "completed", None, None, false).unwrap();
         snapshot
@@ -566,7 +566,7 @@ mod tests {
                  BEGIN SELECT RAISE(ABORT, 'injected failure'); END;",
             )
             .unwrap();
-        let turn = sessions::begin_turn(&db, &session_id, None, None).unwrap();
+        let turn = sessions::begin_turn(&db, &session_id, None, None, "owner").unwrap();
         let error = replace_for_turn(
             &db,
             &session_id,
@@ -657,7 +657,7 @@ mod tests {
     fn writes_are_refused_for_ineligible_sessions_and_turns() {
         let db = db();
         let agent = session(&db);
-        let turn = sessions::begin_turn(&db, &agent, None, None).unwrap();
+        let turn = sessions::begin_turn(&db, &agent, None, None, "owner").unwrap();
         let payload = normalized(json!({"todos": [{"content": "x", "status": "pending"}]}));
 
         // Unknown session.
@@ -676,7 +676,7 @@ mod tests {
                 None,
             )
             .unwrap();
-            let planned_turn = sessions::begin_turn(&db, &planned.id, None, None).unwrap();
+            let planned_turn = sessions::begin_turn(&db, &planned.id, None, None, "owner").unwrap();
             assert_eq!(
                 refusal(
                     replace_for_turn(&db, &planned.id, Some(&planned_turn), &payload).unwrap_err()
@@ -694,7 +694,7 @@ mod tests {
             TodoRefusal::TurnNotRunning
         );
         let other = session(&db);
-        let other_turn = sessions::begin_turn(&db, &other, None, None).unwrap();
+        let other_turn = sessions::begin_turn(&db, &other, None, None, "owner").unwrap();
         assert_eq!(
             refusal(replace_for_turn(&db, &agent, Some(&other_turn), &payload).unwrap_err()),
             TodoRefusal::TurnNotRunning

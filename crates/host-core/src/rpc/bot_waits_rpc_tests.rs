@@ -287,8 +287,8 @@ async fn a_fired_wait_is_delivered_once_and_then_settled() {
 #[tokio::test]
 async fn two_waits_of_one_bot_are_delivered_in_one_batch() {
     let route = Route::new();
-    route.create_timed(1).await;
     route.create_timed(2).await;
+    route.create_timed(3).await;
     route
         .call("botWaits.due", json!({ "now": now_ms() + 10 * 60_000 }))
         .await

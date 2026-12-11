@@ -609,7 +609,7 @@ mod tests {
         let sender = session(&db, "Steward");
         let worker = session(&db, "小爪");
         let delivery = deliver(&db, &sender, &worker);
-        let turn = super::super::begin_turn(&db, &worker, &delivery, None, None).unwrap();
+        let turn = super::super::begin_turn(&db, &worker, &delivery, None, None, "owner").unwrap();
         assert!(!turn.is_empty());
         let error = set_mandate(&db, &delivery, &card("task-1")).unwrap_err();
         assert!(error.to_string().contains("CONFLICT"));

@@ -455,6 +455,9 @@ async function dispatchApprovedPlan(rawExecution: unknown): Promise<void> {
       sessionId: execution.sessionId,
       providerId: launch.providerId,
       modelId: launch.modelId,
+      // The person approved this plan, so the execution turn is theirs: a
+      // dispatch inside it keeps the bot's own ceiling.
+      origin: "owner",
     });
     turnId = String(turn.turnId || "").trim();
     if (!turnId) throw new Error("execution turn was not created");

@@ -107,6 +107,18 @@ impl Route {
             .unwrap();
     }
 
+    /// Open the bot's turn the way Main does — through `session.beginTurn`.
+    ///
+    /// `origin: None` sends no origin at all, which is the case this route must
+    /// refuse rather than default.
+    async fn open_turn(&self, origin: Option<&str>) -> Result<Value, super::JsonRpcError> {
+        let mut params = json!({ "sessionId": self.bot });
+        if let Some(origin) = origin {
+            params["origin"] = json!(origin);
+        }
+        self.call("session.beginTurn", params).await
+    }
+
     /// The mode the worker's own session row holds.
     async fn worker_mode(&self, session_id: &str) -> Option<String> {
         let state = self.state.lock().await;
@@ -428,4 +440,58 @@ async fn the_persons_own_task_path_refuses_to_serve_an_item() {
         "the refusal does not say where a dispatch belongs: {message}"
     );
     assert_eq!(route.count("SELECT COUNT(*) FROM tasks").await, 0);
+}
+
+#[tokio::test]
+async fn the_rpc_route_writes_host_on_the_turn_row_and_the_dispatch_reads_it() {
+    // The whole chain Main relies on, through the router: `session.beginTurn`
+    // with `origin: "host"` writes the row, and `botItems.startWorker` reads it
+    // and pins the worker to `ask` even though the bot itself holds `auto`.
+    let route = Route::new("auto");
+    let opened = route.open_turn(Some("host")).await.unwrap();
+    assert!(opened["turnId"].is_string());
+    let number = route.one_item().await;
+    let started = route
+        .call(
+            "botItems.startWorker",
+            route.dispatch(number, json!({ "permission": "auto" })),
+        )
+        .await
+        .unwrap();
+    assert_eq!(started["permissionMode"], "ask");
+    let worker = started["task"]["sessionId"].as_str().unwrap();
+    assert_eq!(
+        route.worker_mode(worker).await.as_deref(),
+        Some("ask"),
+        "the task session the runtime launches is the row the ceiling must reach"
+    );
+}
+
+#[tokio::test]
+async fn the_rpc_route_writes_owner_on_the_turn_row_and_the_bot_ceiling_holds() {
+    let route = Route::new("accept-edits");
+    route.open_turn(Some("owner")).await.unwrap();
+    let number = route.one_item().await;
+    let started = route
+        .call("botItems.startWorker", route.dispatch(number, json!({})))
+        .await
+        .unwrap();
+    assert_eq!(started["permissionMode"], "accept-edits");
+    let worker = started["task"]["sessionId"].as_str().unwrap();
+    assert_eq!(
+        route.worker_mode(worker).await.as_deref(),
+        Some("accept-edits")
+    );
+}
+
+#[tokio::test]
+async fn a_turn_opened_without_an_origin_is_refused_and_writes_nothing() {
+    let route = Route::new("auto");
+    let refused = route.open_turn(None).await.unwrap_err();
+    assert_eq!(refused.data.unwrap()["errorCode"], "INVALID_ARGUMENT");
+    assert_eq!(
+        route.count("SELECT COUNT(*) FROM turns").await,
+        0,
+        "a refused turn leaves no row behind"
+    );
 }
