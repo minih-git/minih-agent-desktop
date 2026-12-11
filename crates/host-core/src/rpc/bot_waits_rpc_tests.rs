@@ -247,10 +247,13 @@ async fn cancelling_twice_is_one_cancellation_and_nothing_fires() {
 #[tokio::test]
 async fn a_fired_wait_is_delivered_once_and_then_settled() {
     let route = Route::new();
-    let wait = route.create_timed(1).await;
+    // The deadline clears `MIN_LEAD_MS` by minutes, not by the test's own clock
+    // sample: the host samples `now` a moment after this line, so a deadline
+    // sitting exactly on the bound is refused whenever that gap is not zero.
+    let wait = route.create_timed(5).await;
     let id = wait["id"].as_str().unwrap();
     route
-        .call("botWaits.due", json!({ "now": now_ms() + 120_000 }))
+        .call("botWaits.due", json!({ "now": now_ms() + 10 * 60_000 }))
         .await
         .unwrap();
 
