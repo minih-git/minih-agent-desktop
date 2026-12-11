@@ -4397,8 +4397,10 @@ pub fn end_turn_settling(
     let quiet = if n > 0 {
         crate::turn_quiet::effective_quiet_in(&tx, turn_id, quiet_requested)?
     } else {
-        // A replay of a turn that already settled: report what that settlement
-        // decided, not a fresh request.
+        // Nothing was settled here: this call replayed a turn that had already
+        // ended. It therefore reports `quiet: false` and writes nothing — the
+        // settlement that did happen already told its own caller what it was,
+        // and re-asking on a replay would let a second call restate it.
         crate::turn_quiet::effective_quiet_in(&tx, turn_id, false)?
     };
     let notification = if n > 0 && create_notification && !quiet.quiet {

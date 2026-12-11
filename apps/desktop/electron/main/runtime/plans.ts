@@ -232,6 +232,14 @@ function finishTurn(
             ...(quietRequested ? { quiet: true } : {}),
           });
           settledTurnId = turnId;
+          // The push to the phone is decided by the Agent Host, which may have
+          // closed its own record of this turn before the durable settlement
+          // landed. Hand it the host's verdict — the same value the desktop
+          // below obeys — and note that Main decides nothing here: it forwards.
+          runtimeState.agentHostBridge?.agentHost.settleTurnVerdict(
+            turnId,
+            result.quiet === true,
+          );
           // The three desktop surfaces — the chime, the native banner, and the
           // sidebar's unread dot — all hang off this one event, so the quiet
           // verdict is read once here rather than three times downstream

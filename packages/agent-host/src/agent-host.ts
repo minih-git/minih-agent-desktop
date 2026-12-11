@@ -110,19 +110,14 @@ export type AgentHostOptions = {
    */
   onInteractiveResolved?: (event: { sessionId: string; requestId: string }) => void;
   /**
-   * Whether a turn the Host itself started has settled in silence, asked at the
-   * moment its push would go out (ADR bot-home-items-waits §9).
+   * Schedule one delayed callback, returning its cancel function. Defaults to
+   * `setTimeout`/`clearTimeout`.
    *
-   * Silence belongs to the durable host: `session.endTurn` decides it from the
-   * turn's own `origin`, and a turn's *kind* is not its *silence*. This module
-   * therefore reports `turn.completed` only when the gate answers false. No gate
-   * means every settlement is reported, which is the behavior before silence
-   * existed.
-   *
-   * A rejected gate is read as "not quiet": a push that should have been
-   * suppressed is a smaller harm than an answer the person never hears about.
+   * It exists so the silence timeout can be driven by a test's own clock instead
+   * of by sleeping: the wait is real time in the application and virtual time in
+   * a test, and the code between them is the same code.
    */
-  quietGate?: (turn: { sessionId: string; turnId: string }) => Promise<boolean>;
+  delay?: (ms: number, run: () => void) => () => void;
   /**
    * Claim the durable ledger row of a delivery that a running turn accepted as
    * steering input (schema v46). Without it the row stays `queued` although its
@@ -270,6 +265,25 @@ const DEFAULT_IDLE_SESSION_RELEASE_MS = 30 * 60 * 1000;
 const DEFAULT_IDLE_SWEEP_INTERVAL_MS = 60 * 1000;
 
 /**
+ * How long a host-started turn waits for the durable verdict before it is pushed
+ * anyway (ADR bot-home-items-waits §9).
+ *
+ * The settlement lands in the same process — Main forwards it the moment
+ * `session.endTurn` answers — so this only bounds a broken or restarted host. It
+ * fails toward notifying: silence is the exception, and an answer the person is
+ * never told about is the worse error.
+ */
+const QUIET_VERDICT_WAIT_MS = 30 * 1000;
+
+/**
+ * How long a verdict that arrived before its turn closed is kept.
+ *
+ * A verdict with no close behind it is a turn that died between the two steps;
+ * holding it forever would be a leak keyed by an id nobody will mention again.
+ */
+const QUIET_VERDICT_TTL_MS = 5 * 60 * 1000;
+
+/**
  * The headless Agent Host module (rollout R1, D374/D375). It owns session
  * and turn admission, the per-session turn queue, the approval broker, the
  * in-memory event log with epochs, and the snapshot builder, and it has no
@@ -293,8 +307,8 @@ export class AgentHost {
   private readonly onQueueChange?: (sessionId: string, entries: QueueEntryView[]) => void;
   /** The §11.6 notification hook; see `AgentHostOptions.onNotifyEvent`. */
   private readonly onNotifyEvent?: (event: NotifyEvent) => void;
-  /** The silence gate; see `AgentHostOptions.quietGate`. */
-  private readonly quietGate?: (turn: { sessionId: string; turnId: string }) => Promise<boolean>;
+  /** The one delay implementation; see `AgentHostOptions.delay`. */
+  private readonly delay: (ms: number, run: () => void) => () => void;
   private readonly onInteractiveResolved?: (event: {
     sessionId: string;
     requestId: string;
@@ -310,6 +324,22 @@ export class AgentHost {
   /** The dequeued turn whose runtime prompt acknowledgement is still pending. */
   private readonly startingQueuedTurns = new Map<string, TurnRecord>();
   private readonly idempotency = new Map<string, IdempotencyEntry>();
+  /**
+   * Verdicts that arrived before their turn closed, by durable turn id, each
+   * with the timer that drops it if the turn never does.
+   */
+  private readonly quietVerdicts = new Map<
+    string,
+    { sessionId: string; cancel: () => void }
+  >();
+  /**
+   * Host-started turns that closed before their verdict, by durable turn id,
+   * each with the timer that pushes if the verdict never comes.
+   */
+  private readonly settledWithoutVerdict = new Map<
+    string,
+    { sessionId: string; kind: RacpNotifyKind; cancel: () => void }
+  >();
   private readonly draining = new Set<string>();
   /** A pass that arrived while one was running: the queue must be looked at again. */
   private readonly drainPending = new Set<string>();
@@ -339,8 +369,15 @@ export class AgentHost {
     this.idleSweepIntervalMs = options.idleSweepIntervalMs ?? DEFAULT_IDLE_SWEEP_INTERVAL_MS;
     this.onQueueChange = options.onQueueChange;
     this.onNotifyEvent = options.onNotifyEvent;
-    this.quietGate = options.quietGate;
     this.onInteractiveResolved = options.onInteractiveResolved;
+    this.delay =
+      options.delay ??
+      ((ms, run) => {
+        const timer = setTimeout(run, ms);
+        // Never keep the process alive only for a safety net.
+        timer.unref?.();
+        return () => clearTimeout(timer);
+      });
     this.onDeliverySteered = options.onDeliverySteered;
     this.hub = new EventHub({ clock: this.clock, ids: this.ids, limits: this.limits });
     this.queue = new TurnQueue(options.queueStore ?? new MemoryQueueStore(), this.limits.maxQueuedTurnsPerSession);
@@ -366,9 +403,36 @@ export class AgentHost {
 
   /** Stop the sweep timer. The Host is unusable for sweeps afterwards. */
   dispose(): void {
+    // A pending silence verdict must not outlive the Host: its timer holds the
+    // process open and its map holds ids nobody will ask about again.
+    for (const [turnId] of [...this.quietVerdicts]) this.forgetQuietVerdict(turnId);
+    for (const [turnId, waiting] of [...this.settledWithoutVerdict]) {
+      waiting.cancel();
+      this.settledWithoutVerdict.delete(turnId);
+    }
     if (!this.sweepTimer) return;
     clearInterval(this.sweepTimer);
     this.sweepTimer = undefined;
+  }
+
+  /** Drop one parked verdict and its timer. */
+  private forgetQuietVerdict(turnId: string): void {
+    const parked = this.quietVerdicts.get(turnId);
+    if (!parked) return;
+    parked.cancel();
+    this.quietVerdicts.delete(turnId);
+  }
+
+  /** Drop every silence entry that belongs to one session, both directions. */
+  private forgetQuietVerdicts(sessionId: string): void {
+    for (const [turnId, parked] of [...this.quietVerdicts]) {
+      if (parked.sessionId === sessionId) this.forgetQuietVerdict(turnId);
+    }
+    for (const [turnId, waiting] of [...this.settledWithoutVerdict]) {
+      if (waiting.sessionId !== sessionId) continue;
+      waiting.cancel();
+      this.settledWithoutVerdict.delete(turnId);
+    }
   }
 
   /**
@@ -409,6 +473,7 @@ export class AgentHost {
       for (const turn of state.turns.values()) this.turnIndex.delete(turn.id);
       this.states.delete(sessionId);
     }
+    this.forgetQuietVerdicts(sessionId);
     this.runtimeAliases.delete(sessionId);
     this.startingQueuedTurns.delete(sessionId);
     for (const [key, entry] of [...this.idempotency]) {
@@ -1307,52 +1372,78 @@ export class AgentHost {
   }
 
   /**
-   * Whether this Host may report `event` to the push hook (ADR
-   * bot-home-items-waits §9).
+   * Take the durable host's verdict on one turn (ADR bot-home-items-waits §9).
    *
-   * A turn the Host started can settle in silence: the bot woke, looked, and
-   * found nothing worth interrupting the person for. The verdict is the durable
-   * host's (`session.endTurn` answers it), and this class must not re-derive it
-   * — a turn's *kind* is not its *silence*, and a session can hold several turns.
-   * So the only thing decided here is whether silence was even possible: an
-   * owner-typed turn is always reported, and a host turn asks its gate.
+   * Called by Main with the value `session.endTurn` returned — Main forwards it
+   * and decides nothing. The verdict belongs to the *durable* turn, while this
+   * Host may close its own record of that turn either before or after it
+   * arrives, so the two halves meet in `quietVerdicts` instead of at a call.
+   *
+   * `settledTurnId` is the durable `turns.id` (`TurnRecord.runtimeTurnId` for a
+   * turn this Host queued, its own id otherwise). An unknown turn still parks
+   * its verdict briefly: a close for it may be one tick behind.
    */
-  private mayNotify(sessionId: string, turnId: string | undefined): Promise<boolean> | boolean {
-    if (!turnId) return true;
-    const state = this.states.get(sessionId);
-    const turn = state?.turns.get(this.resolveTurnId(state, turnId));
-    if (turn?.origin !== "host") return true;
-    const gate = this.quietGate;
-    if (!gate) return true;
-    // The gate answers "was this turn quiet, and not reported?"; this method
-    // answers "may we report?". A gate that fails is read as "not quiet".
-    return gate({ sessionId, turnId }).then((quiet) => !quiet).catch(() => true);
+  settleTurnVerdict(turnId: string, quiet: boolean): void {
+    const id = String(turnId ?? "").trim();
+    if (!id) return;
+    // A failure is never quiet: the person must hear about it whatever the
+    // settlement declared, and the durable host refuses the request anyway.
+    const effective = quiet === true;
+    const waiting = this.settledWithoutVerdict.get(id);
+    if (waiting) {
+      this.settledWithoutVerdict.delete(id);
+      waiting.cancel();
+      if (!effective) {
+        this.notifyEvent({ kind: waiting.kind, sessionId: waiting.sessionId });
+      }
+      return;
+    }
+    // The close has not happened yet. Park the verdict until it does, or until
+    // the wait says nobody is coming.
+    const cancel = this.delay(QUIET_VERDICT_TTL_MS, () => {
+      this.quietVerdicts.delete(id);
+    });
+    this.quietVerdicts.set(id, { sessionId: this.turnIndex.get(id) ?? "", cancel });
   }
 
   /**
-   * Report one settled turn, unless its own verdict says nobody needs to hear
-   * about it.
+   * Report one settled turn, unless the verdict that belongs to it says the bot
+   * found nothing worth saying.
    *
-   * The wait is deliberate: a quiet host turn must not reach the phone, and the
-   * verdict lives in the durable host. A gate that fails is treated as "not
-   * quiet" by `mayNotify`, so a broken read costs a push rather than an answer.
+   * Only a turn the Host itself started can be quiet, and only an explicit
+   * verdict suppresses it. An owner turn, a failure, or a settlement whose
+   * verdict never arrives is pushed: every uncertain case fails toward telling
+   * the person, because a push nobody needed costs less than an answer nobody
+   * heard.
    */
   private reportSettledTurn(
     state: SessionState,
     turn: TurnRecord | undefined,
     kind: RacpNotifyKind,
   ): void {
-    const allowed = this.mayNotify(state.id, turn?.id);
-    // The owner's own turns — and every turn when no gate is installed — report
-    // synchronously, exactly as before silence existed. A turn that has to ask
-    // is the only one that waits.
-    if (typeof allowed === "boolean") {
-      if (allowed) this.notifyEvent({ kind, sessionId: state.id });
+    // Two names for one turn: the durable id Main knows it by, and this Host's
+    // record. Either may be what the verdict arrives under.
+    const durableId = turn?.runtimeTurnId ?? turn?.id;
+    const verdictKey =
+      (durableId && this.quietVerdicts.has(durableId) ? durableId : undefined) ??
+      (turn && this.quietVerdicts.has(turn.id) ? turn.id : undefined);
+
+    if (verdictKey) {
+      // Verdict first: consume it, and push only if it was not quiet.
+      const parked = this.quietVerdicts.get(verdictKey);
+      this.quietVerdicts.delete(verdictKey);
+      parked?.cancel();
+      if (kind !== "turn.failed") return;
+    } else if (turn?.origin === "host" && kind !== "turn.failed" && durableId) {
+      // Close first: wait for the verdict, and push if it never arrives.
+      const cancel = this.delay(QUIET_VERDICT_WAIT_MS, () => {
+        if (!this.settledWithoutVerdict.delete(durableId)) return;
+        this.notifyEvent({ kind, sessionId: state.id });
+      });
+      this.settledWithoutVerdict.set(durableId, { sessionId: state.id, kind, cancel });
       return;
     }
-    void allowed.then((report) => {
-      if (report) this.notifyEvent({ kind, sessionId: state.id });
-    });
+    this.notifyEvent({ kind, sessionId: state.id });
   }
 
   private notifyEvent(event: { kind: RacpNotifyKind; sessionId: string; approvalId?: string }): void {

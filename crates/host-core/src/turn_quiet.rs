@@ -1,9 +1,8 @@
 //! [INPUT]: the `turns` row a settlement names — its `origin` — and whether the
 //!   caller asked for quiet. Nothing else: the reply's text is the caller's
 //!   business, because the host never reads a model's answer.
-//! [OUTPUT]: `effective_quiet_in` — the one decision four outlets obey, plus a
-//!   record of what was asked and what the turn's row allowed — and `ending`,
-//!   the same verdict read back by a push after the turn has settled.
+//! [OUTPUT]: `effective_quiet_in` — the one decision the four outlets obey, plus
+//!   a record of what was asked and what the turn's row allowed.
 //! [POS]: the quiet half of a turn settlement (ADR bot-home-items-waits §9). It
 //!   sits between `sessions::end_turn_settling` and the four places a finished
 //!   turn becomes visible: the notification row, the desktop's chime and native
@@ -39,34 +38,6 @@ pub struct QuietDecision {
     pub requested: bool,
     /// The turn row's origin, or `None` when the turn or its origin is absent.
     pub origin: Option<String>,
-}
-
-/// How one turn ended, and whether its settlement was quiet.
-///
-/// This is the question a *push* asks after the turn has settled. The RACP
-/// push is raised from the Agent Host's own close, which can run before the
-/// durable settlement lands, so it cannot carry the verdict with it; it asks the
-/// owner of the verdict instead of re-deriving it from the session's rows.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TurnEnding {
-    /// `running`, or the terminal status the settlement wrote.
-    pub status: String,
-    /// Whether that settlement was quiet. A turn that has not ended is not quiet.
-    pub quiet: bool,
-}
-
-/// What became of one turn, for a caller that only knows its id.
-pub fn ending(db: &Database, turn_id: &str) -> Result<Option<TurnEnding>> {
-    let row: Option<(String, Option<String>)> = db
-        .conn()
-        .prepare_cached("SELECT status, origin FROM turns WHERE id = ?1")?
-        .query_row(params![turn_id], |row| Ok((row.get(0)?, row.get(1)?)))
-        .optional()?;
-    Ok(row.map(|(status, origin)| TurnEnding {
-        quiet: status != "running" && origin.as_deref() == Some(ORIGIN_HOST),
-        status,
-    }))
 }
 
 /// Whether this settlement may be quiet, and why.
@@ -172,45 +143,6 @@ mod tests {
         let decision = quiet_of(&db, "t", false);
         assert!(!decision.quiet);
         assert!(!decision.requested);
-    }
-
-    #[test]
-    fn a_settled_host_turn_reads_as_quiet_and_a_running_one_does_not() {
-        // The push asks after the close, so a turn that has not settled yet is
-        // never reported quiet — the answer would be a guess.
-        let (_dir, db) = db_with_turns(&[("t", Some("host"))]);
-        assert_eq!(
-            ending(&db, "t").unwrap(),
-            Some(TurnEnding {
-                status: "running".into(),
-                quiet: false
-            })
-        );
-        db.conn()
-            .execute("UPDATE turns SET status = 'completed' WHERE id = 't'", [])
-            .unwrap();
-        assert_eq!(
-            ending(&db, "t").unwrap(),
-            Some(TurnEnding {
-                status: "completed".into(),
-                quiet: true
-            })
-        );
-    }
-
-    #[test]
-    fn a_settled_owner_turn_never_reads_as_quiet() {
-        let (_dir, db) = db_with_turns(&[("t", Some("owner"))]);
-        db.conn()
-            .execute("UPDATE turns SET status = 'completed' WHERE id = 't'", [])
-            .unwrap();
-        assert_eq!(ending(&db, "t").unwrap().unwrap().quiet, false);
-    }
-
-    #[test]
-    fn an_unknown_turn_has_no_ending() {
-        let (_dir, db) = db_with_turns(&[]);
-        assert_eq!(ending(&db, "missing").unwrap(), None);
     }
 
     #[test]

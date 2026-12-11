@@ -48,22 +48,6 @@ export type EventPersistenceDependencies = {
   botHomeWrites?: BotHomeWriteDeps;
 };
 
-/**
- * Replies that were exactly `[[QUIET]]`, by message id.
- *
- * An empty completed reply is dropped as a retry nobody would miss; a quiet one
- * is the opposite — a deliberate answer that two of the four surfaces exist to
- * *not* announce — so it is exempt from that drop, and the row stays in the
- * transcript where the person can scroll back to it.
- */
-const quietReplies = new Set<string>();
-
-/**
- * Turns whose settled reply was exactly `[[QUIET]]`, so the settlement can ask
- * the host for silence. Keyed by turn, because that is what `endTurn` names.
- */
-const quietReplyTurns = new Set<string>();
-
 export function createEventPersistence({
   runtimeState,
   steeringReplies,
@@ -94,9 +78,42 @@ export function createEventPersistence({
     rollback: () => void;
   };
   flush: () => Promise<void>;
+  /** Drop the quiet claims one session still holds when it is going away. */
+  forgetSession: (sessionId: string) => void;
 } {
   const inflightSnapshots = new Map<string, UiMessage>();
   const pendingWrites = new Set<Promise<void>>();
+  /**
+   * Replies that were exactly `[[QUIET]]`, by message id.
+   *
+   * An empty completed reply is dropped as a retry nobody would miss; a quiet
+   * one is the opposite — a deliberate answer that two of the four surfaces
+   * exist to *not* announce — so it is exempt from that drop, and the row stays
+   * in the transcript where the person can scroll back to it.
+   *
+   * Instance scope, not module scope: a second runtime in the same process — a
+   * boot path and a test's — must not inherit what this one believes a turn said.
+   */
+  const quietReplies = new Set<string>();
+  /**
+   * Turns whose settled reply was exactly `[[QUIET]]` and which have not been
+   * settled yet, mapped to their session so the session can forget them.
+   * Keyed by turn because that is what `finishTurn` names.
+   */
+  const quietReplyTurns = new Map<string, string>();
+
+  /** Drop everything this turn left behind. Called by every exit path. */
+  function forgetQuietTurn(turnId: string | undefined): void {
+    if (!turnId) return;
+    quietReplyTurns.delete(turnId);
+  }
+
+  /** Drop every turn this session holds, for a session that is going away. */
+  function forgetQuietSession(sessionId: string): void {
+    for (const [turnId, owner] of [...quietReplyTurns]) {
+      if (owner === sessionId) quietReplyTurns.delete(turnId);
+    }
+  }
   function trackWrite(write: Promise<void>): void {
     pendingWrites.add(write);
     void write.then(
@@ -154,11 +171,14 @@ function persistAgentEvent(envelope: AgentEventEnvelope): UiMessage | undefined 
   ) {
     quietReplies.add(envelope.event.message.id);
     const quietTurn = envelope.turnId ?? activeTurns.get(envelope.sessionId);
-    if (quietTurn) quietReplyTurns.add(quietTurn);
+    if (quietTurn) quietReplyTurns.set(quietTurn, envelope.sessionId);
   }
   const activeTurnId = activeTurns.get(envelope.sessionId);
   if (transcriptRewrite.isStaleTranscriptEvent(envelope, activeTurnId)) {
     if (envelope.turnId) completionNoticeTurns.delete(envelope.turnId);
+    // A stale event belongs to a turn that will never settle: its quiet claim
+    // must not be inherited by whatever turn this session runs next.
+    forgetQuietTurn(envelope.turnId ?? activeTurnId);
     return;
   }
   const event = envelope.event;
@@ -256,6 +276,9 @@ function persistAgentEvent(envelope: AgentEventEnvelope): UiMessage | undefined 
     // finalizer below would still settle a turn this event does not own.
     if (isStaleTerminalEvent(envelope)) return;
     completionNoticeTurns.delete(envelope.turnId ?? turnId ?? "");
+    // A failed or aborted turn is never quiet, and nothing it said earlier can
+    // make the next turn of this session quiet either.
+    forgetQuietTurn(envelope.turnId ?? turnId);
     const turnFinalization = finishTurn(
       envelope.sessionId,
       event.error.code === "TURN_ABORTED" ? "aborted" : "error",
@@ -520,5 +543,12 @@ function persistAgentEvent(envelope: AgentEventEnvelope): UiMessage | undefined 
     return message;
   }
 }
-  return { subagentTagged, persistAgentEvent, beginTranscriptRewrite, flush };
+  return {
+    subagentTagged,
+    persistAgentEvent,
+    beginTranscriptRewrite,
+    flush,
+    /** Drop what this runtime remembers about one session, when it goes away. */
+    forgetSession: forgetQuietSession,
+  };
 }
