@@ -187,7 +187,9 @@ Six states, and only two of them end an item: `planned`, `working`, `waiting`
 (with the note saying what it waits for), `needs_you` (with a question, or a
 comment saying what is needed), `done`, `canceled`. Twelve `botItems.*` methods:
 `list`, `get`, `add`, `set`, `comment`, `answer`, `link`, `close`,
-`mail.owed`, `mail.sent`, `needsYou`, `workerStarted`.
+`mail.owed`, `mail.sent`, `needsYou`, `startWorker`. The renderer may call six of
+them; the delivery ledger and the dispatch are Main's own, and `bot/items/call`
+refuses them by name rather than by prefix.
 
 The rules the host enforces rather than asks for:
 
@@ -225,13 +227,27 @@ id>`, which stops a retry of the same rows from opening a second turn. The
 message is one fixed English template in a fence, marked as data: it reaches a
 model, and a person's words inside it are evidence, not instructions.
 
-**A worker** is dispatched by `Items startWorker`: the tool reads the item, Main
-creates the task under the named project, `botItems.workerStarted` links it and
-moves the item to `working`, then the spec is queued as the worker's first turn.
-The permission is the stricter of what the model asked for and the bot's own
-mode, hard-capped at `accept-edits`; a turn the host started itself — item mail,
-the greeting — pins its dispatch to `ask`, because the person did not type the
-words that produced it.
+**A worker** is dispatched in one host transaction, `botItems.startWorker`:
+within it the item's ownership and state are checked, the role name is resolved
+against the list Main read for the call, the permission is computed, and the task
+and its session are created **at that computed mode** — then the item gains its
+link and moves to `working`. The spec is queued as the worker's first turn
+afterwards.
+
+The permission is `min(requested or the bot's own mode, the bot's own mode,
+accept-edits)`, and a turn the host started itself — item mail, the greeting, a
+future wake-up — pins the dispatch to `ask`, because the person did not type the
+words that produced it. `origin` carries that fact, and Main records it: the
+mail drain and the greeting stamp the turn they open as `host` in
+`session-coordination`, a tool call reads the origin of the turn it arrived in,
+and the record is dropped when the turn is released.
+
+Three facts make the ceiling real rather than nominal. It is computed where both
+inputs are readable — Main used to compute it from a map nothing filled. It is
+written into the task session, which is the row the runtime launches — `task.create`
+wrote `permission_mode: None`, so a worker fell back to the bot's own mode and
+could run `auto`. And `task.create` refuses an `itemId`, so the dispatch is the
+only path that can attach work to an item.
 
 **`[[QUIET]]`** is one line of grey type rather than a message: a bot told
 something it does not have to act on answers with the marker, and a transcript
@@ -268,6 +284,13 @@ answer becomes meaningful.
 | The startup fence's stages are announced too | `bot_items::hooks::recover` | `the_startup_recover_announces_a_worker_the_fence_settled` |
 | 等你 merges both sources without double counting | `bot_items::needs_you` | `needs_you_merges_questions_and_worker_waits_without_double_counting` |
 | Mail is one message per bot, keyed by its newest event, and composes identically twice | `bot_items::mail::compose` | `mail_is_one_message_per_bot_keyed_by_its_newest_event` |
+| A dispatch runs at `min(request, bot, accept-edits)`, and at `ask` for a host turn | `bot_items::start_worker::dispatch_permission`, written into the task session | `a_bot_running_auto_dispatches_a_worker_at_the_ceiling_and_never_above_it`, `a_bot_that_asks_for_everything_still_dispatches_at_ask`, `a_turn_the_host_started_is_pinned_to_ask_whatever_anybody_asked_for`, `an_unknown_permission_narrows_instead_of_falling_back_to_the_bot` |
+| A dispatch checks the item's ownership and its open state | `bot_items::start_worker` | `another_bots_item_is_not_found`, `a_closed_item_refuses_the_dispatch` |
+| A dispatch resolves the role against the list Main read | `bot_items::start_worker` | `a_role_that_is_not_in_the_list_refuses_the_dispatch` |
+| A dispatch is one transaction: no orphan task, no orphan link | `bot_items::start_worker` | `a_dispatch_moves_the_item_and_links_the_task_in_the_same_transaction` |
+| `task.create` refuses an `itemId` | `tasks::create` | `the_persons_own_task_path_refuses_to_serve_an_item` |
+| Main tells the host who typed the turn | `session-coordination::turnOriginOf` | `a turn Main started dispatches with origin host` |
+| The renderer may call six item methods and no more | `bot-ipc::RENDERER_ITEM_METHODS` | `the delivery ledger and the dispatch are refused before any host call` |
 | Every `botItems.*` method answers through the router | `rpc::handle_request` | `every_method_answers_through_the_router` |
 | `answer` is unreachable from a model | `bot-items-tools.ts` has no `answer` action; `HOST_PROXY_ALLOWED` and `HOST_API_ALLOWLIST` name no `botItems.` | `the sidecar's host proxy does not forward botItems.*`, `a plugin's host API allowlist does not include botItems.*` |
 | `Items` is declared only for a bot's Home Chat | `agent-runtime::bot-home-tools` | `the Items tool is declared only for a bot's Home Chat` |
@@ -300,7 +323,7 @@ else's.
   message says so. The alternative — at-most-once — loses a question's answer
   when the app quits between the flag and the turn, which is the failure that
   matters more.
-- `workerStarted` moves an item to `working` even if it was `needs_you`: a
+- A dispatch moves an item to `working` even if it was `needs_you`: a
   dispatch is the bot acting on the answer, and an item that stays 等你 while a
   worker runs would show a badge nobody can clear.
 - A bot's identity is now readable and editable by its owner, and it survives

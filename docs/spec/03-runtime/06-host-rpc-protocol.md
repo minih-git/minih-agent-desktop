@@ -1386,14 +1386,18 @@ for), `needs_you` (with a question or a comment), `done`, `canceled`. Only
   remote method table.
 - `botItems.link({ botSessionId, number, kind, ref }) -> { item }` — `kind` is
   `pr` (a full pull-request URL) or `url`. A task link is written by
-  `workerStarted`, not by this method, because only a dispatch can name one.
+  `startWorker`, not by this method, because only a dispatch can name one.
 - `botItems.close({ botSessionId, number, outcome, reason?, force? }) ->
   { item }` — `outcome` is `done` or `canceled`. An unarchived task under the
   item refuses the call with `1027 ITEM_HAS_LIVE_WORK` unless `force` and a
   reason are sent, which writes a `closed_forced` event by the person.
 - `botItems.mail.owed({ limit? }) -> { batches }` — what Main must deliver:
-  `[{ botSessionId, idempotencyKey, text, eventIds }]`, one batch per bot,
-  ordered by bot id. `idempotencyKey` is `item-mail:<newest event id>`.
+  `[{ botSessionId, idempotencyKey, text, lines, eventIds }]`, one batch per bot,
+  ordered by bot id. `idempotencyKey` is `item-mail:<newest event id>`. `text` is
+  the fixed English template the bot reads; `lines` is the same facts as data
+  (`[{ number, title, kind, actor, text?, ask?, stage?, worker?, status?, note?,
+  kindOfLink?, reference?, forced? }]`) so the panel can draw the card in the
+  person's own language instead of showing a protocol message.
 - `botItems.mail.sent({ eventIds }) -> { settled }` — marks delivered events
   `sent` and answers how many moved. Delivery is at least once: an event left
   `owed` is composed again with identical bytes.
@@ -1403,10 +1407,18 @@ for), `needs_you` (with a question or a comment), `done`, `canceled`. Only
   questions and the bot's tasks at `person/answer` / `person/accept` that hang
   off no item, so a task with an item is counted once, in the item's row. The
   sidebar badge and the panel tab both read this method.
-- `botItems.workerStarted({ botSessionId, number, taskId, taskSessionId,
-  taskTitle }) -> { item }` — Main has created the worker's task; the item gains
-  a `task` link, moves to `working`, and the timeline records the link as the
-  host's act.
+- `botItems.startWorker({ botSessionId, number, projectPath, title, spec,
+  definition?, permission?, origin, definitions }) -> { task, permissionMode, item }`
+  — the dispatch, in one transaction. In order: the item must belong to this bot
+  and not be closed (`ITEM_CLOSED`); `definition`, when given, must be one of the
+  names in `definitions` (Main reads the subagent documents and passes the list,
+  because only Main can — `NOT_FOUND` otherwise); the permission is computed as
+  `min(permission or the bot's own mode, the bot's own mode, accept-edits)`, and
+  pinned to `ask` when `origin` is `host`; the task and its session are created
+  **at that computed mode**; the item gains a `task` link and moves to `working`;
+  the timeline records the link as the host's act. A failure anywhere leaves no
+  task and no link. `origin` says who typed the words: `owner` for a Home Chat
+  message the person wrote, `host` for a turn Main started itself.
 
 Item text is refused with `MEMORY_CREDENTIAL_DETECTED` when it looks like a
 credential, on every field that writes: title, description, completion
@@ -1418,12 +1430,12 @@ re-read. `answer` additionally emits `notification/changed`.
 
 The model reaches the ledger through one tool, `Items`, whose actions are
 `list`, `show`, `add`, `set`, `comment`, `link`, `done`, `cancel` and
-`startWorker` — no `answer`, for the reason above. `startWorker` creates a task
-under an existing project (a name or path that matches nothing is refused with
-the list of what exists), links it through `workerStarted`, and runs the spec as
-the worker's first turn. The permission it asks for is the stricter of the
-request and the bot's own mode, capped at `accept-edits`; a turn the host started
-itself pins its dispatch to `ask`.
+`startWorker` — no `answer`, for the reason above. `startWorker` resolves the
+project it was told by name or path (a near miss is refused with the list of what
+exists) and then makes one `botItems.startWorker` call; Main starts the worker's
+first turn afterwards. `task.create` refuses an `itemId`: the item a task serves
+is written by the dispatch and nowhere else, so no caller can attach a task
+without the ownership check and the ceiling.
 
 ### Search, artifacts, keyboard
 - `search.query` — legacy indexed-message hits; existing response and limit remain compatible

@@ -949,11 +949,12 @@ promised:
 `startWorker` names a project that already exists — a name or a path that
 matches nothing is refused with the list of what does, because "dispatch into the
 project that looked close enough" is how a worker ends up in the wrong
-repository. The permission it asks for is the stricter of the request and the
-bot's own mode, hard-capped at `accept-edits`: a worker opened by a bot is never
-`auto`, because the person never saw the request that produced it. A turn the
-host started itself — item mail, the greeting — pins its dispatch to `ask`,
-since the person did not type the words that produced it.
+repository. It then makes one `botItems.startWorker` call, and the host computes
+and writes the permission there: the stricter of the request and the bot's own
+mode, hard-capped at `accept-edits`, with `ask` for a turn Main started itself.
+The tool narrows nothing on its own — a pre-chewed value would hide which ceiling
+actually applied — and `task.create` refuses an `itemId`, so this dispatch is the
+only path that can attach work to an item.
 
 Every write it makes is announced as `botItemsChanged`, so the panel that is open
 right now re-reads instead of showing a copy the bot has already replaced. Text
