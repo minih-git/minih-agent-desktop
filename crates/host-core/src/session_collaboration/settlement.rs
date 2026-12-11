@@ -101,6 +101,35 @@ pub(super) fn callback(db: &Database, message: &Message) -> Result<Option<Messag
     Ok(Some(receipt))
 }
 
+/// Whether the requester already has this delivery's outcome in its inbox.
+///
+/// A turn may answer the delivery it is executing by sending its result back to
+/// the requester itself (`SessionSend` from inside that turn). That message is
+/// the report; a `completion` receipt for the same settled row would deliver
+/// nearly the same text a second time and wake the requester's session twice.
+///
+/// Only a delivery that *finished* is superseded. A `failed`, `cancelled`, or
+/// `interrupted` outcome always writes its receipt: the answer a turn managed to
+/// send while failing is not the failure signal the requester must receive.
+pub(super) fn reply_supersedes_receipt(db: &Database, message: &Message) -> Result<bool> {
+    if message.status != "completed" {
+        return Ok(false);
+    }
+    let answered: bool = db.conn().query_row(
+        "SELECT EXISTS(SELECT 1 FROM session_collaboration_messages
+        WHERE reply_to_message_id=?1 AND kind IN ('task','message')
+          AND source_session_id=?2 AND target_session_id=?3
+          AND status NOT IN ('failed','cancelled'))",
+        params![
+            message.id,
+            message.target_session_id,
+            message.source_session_id
+        ],
+        |row| row.get(0),
+    )?;
+    Ok(answered)
+}
+
 /// Claim a queued delivery that a turn which is already running accepted as
 /// steering input (`send now` folds an ordinary queued message into the active
 /// turn, ADR 0265).
@@ -176,6 +205,10 @@ pub(super) fn claim_steered(
 /// Must be called after the transcript outbox and durable turn have settled.
 /// Repeated terminal notifications return the same receipt, never a new one.
 ///
+/// A delivery whose turn already answered the requester through `SessionSend`
+/// writes no receipt at all (see `reply_supersedes_receipt`): the answer in the
+/// requester's inbox is the report.
+///
 /// Two kinds of row close with a turn: the delivery that owns it (`turn_id`) and
 /// every delivery the turn carried as steering input (`host_turn_id`). A carried
 /// delivery never got a turn of its own, so this is the only place its outcome
@@ -243,6 +276,12 @@ pub fn settle_turn(db: &Database, turn_id: &str) -> Result<Option<Message>> {
     for id in &settled {
         let updated =
             repository::get(db, id)?.ok_or_else(|| anyhow!("NOT_FOUND: settled message"))?;
+        // A turn that already sent its result to the requester has been heard:
+        // the receipt would repeat it. The settled row keeps its own result, so
+        // `session.collaboration.result` still answers.
+        if reply_supersedes_receipt(db, &updated)? {
+            continue;
+        }
         receipt = receipt.or(callback(db, &updated)?);
     }
     tx.commit()?;
