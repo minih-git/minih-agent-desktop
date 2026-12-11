@@ -1174,8 +1174,6 @@ export const fr = {
       "detailBack": "‹ Tous les éléments",
       "detailDoneMeans": "Terminé quand",
       "detailDescription": "De quoi il s'agit",
-      "detailOrigin": "Ouvert dans cette conversation",
-      "detailOriginBriefing": "Ouvert depuis un briefing",
       "detailLinks": "Travail et liens",
       "detailLinkWorker": "Worker",
       "detailLinkOpen": "Ouvrir la conversation",

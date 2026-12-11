@@ -1174,8 +1174,6 @@ export const de = {
       "detailBack": "‹ Alle Einträge",
       "detailDoneMeans": "Fertig, wenn",
       "detailDescription": "Worum es geht",
-      "detailOrigin": "In diesem Chat angelegt",
-      "detailOriginBriefing": "Aus einem Briefing angelegt",
       "detailLinks": "Arbeit und Links",
       "detailLinkWorker": "Worker",
       "detailLinkOpen": "Unterhaltung öffnen",

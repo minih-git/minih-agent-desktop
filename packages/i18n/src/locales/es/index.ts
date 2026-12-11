@@ -1174,8 +1174,6 @@ export const es = {
       "detailBack": "‹ Todos los elementos",
       "detailDoneMeans": "Terminado cuando",
       "detailDescription": "De qué se trata",
-      "detailOrigin": "Abierto en este chat",
-      "detailOriginBriefing": "Abierto desde un informe",
       "detailLinks": "Trabajo y enlaces",
       "detailLinkWorker": "Trabajador",
       "detailLinkOpen": "Abrir conversación",

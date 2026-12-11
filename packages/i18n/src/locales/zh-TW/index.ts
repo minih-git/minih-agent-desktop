@@ -1179,8 +1179,6 @@ export const zhTW = {
       "detailBack": "‹ 全部事項",
       "detailDoneMeans": "完成標準",
       "detailDescription": "這是什麼",
-      "detailOrigin": "在本次對話裡立的",
-      "detailOriginBriefing": "由簡報立的",
       "detailLinks": "掛著的活和連結",
       "detailLinkWorker": "worker",
       "detailLinkOpen": "開啟會話",

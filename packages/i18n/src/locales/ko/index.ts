@@ -1183,8 +1183,6 @@ export const ko = {
       "detailBack": "‹ 모든 항목",
       "detailDoneMeans": "완료 기준",
       "detailDescription": "무엇인가",
-      "detailOrigin": "이 대화에서 생성됨",
-      "detailOriginBriefing": "브리핑에서 생성됨",
       "detailLinks": "작업과 링크",
       "detailLinkWorker": "워커",
       "detailLinkOpen": "대화 열기",

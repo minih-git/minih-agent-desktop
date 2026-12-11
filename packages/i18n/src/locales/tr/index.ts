@@ -1183,8 +1183,6 @@ export const tr = {
       "detailBack": "‹ Tüm maddeler",
       "detailDoneMeans": "Şu olunca biter",
       "detailDescription": "Ne hakkında",
-      "detailOrigin": "Bu sohbette açıldı",
-      "detailOriginBriefing": "Bir brifingden açıldı",
       "detailLinks": "İş ve bağlantılar",
       "detailLinkWorker": "Worker",
       "detailLinkOpen": "Sohbeti aç",

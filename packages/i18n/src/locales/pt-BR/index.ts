@@ -1173,8 +1173,6 @@ export const ptBR = {
       "detailBack": "‹ Todos os itens",
       "detailDoneMeans": "Concluído quando",
       "detailDescription": "Do que se trata",
-      "detailOrigin": "Aberto nesta conversa",
-      "detailOriginBriefing": "Aberto a partir de um briefing",
       "detailLinks": "Trabalho e links",
       "detailLinkWorker": "Worker",
       "detailLinkOpen": "Abrir conversa",
