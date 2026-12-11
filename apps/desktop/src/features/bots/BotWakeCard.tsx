@@ -23,8 +23,8 @@ import { taskStageLabelKey } from "./bot-task-stage";
  * It draws nothing for any other message, so the ordinary prose renderer keeps
  * every other row.
  */
-export function BotWakeCard({ text }: { text: string }) {
-  const { t } = useTranslation();
+export function BotWakeCard({ text, at }: { text: string; at?: string | number }) {
+  const { t, i18n } = useTranslation();
   const [open, setOpen] = useState(false);
   const wake = parseBotWake(text);
   if (!wake) {
@@ -34,7 +34,7 @@ export function BotWakeCard({ text }: { text: string }) {
   const { items, waits } = wake.data;
   return (
     <div className="bot-wake" data-bot-wake={items.length + waits.length}>
-      <p className="bot-wake-title">{wakeTitle(wake.data, t)}</p>
+      <p className="bot-wake-title">{wakeTitle(wake.data, at, t, i18n.language)}</p>
       {items.length > 0 ? (
         <section className="bot-wake-section">
           <p className="bot-wake-section-title">{t("bots.items.wakeItemsHeading")}</p>
@@ -79,13 +79,22 @@ export function BotWakeCard({ text }: { text: string }) {
 type Translate = (key: string, options?: Record<string, unknown>) => string;
 
 /**
- * The card's one line: why the host woke this bot.
+ * The card's one line: when the host woke this bot, and why.
  *
- * The wake-up's time belongs to the transcript's own timestamp on the row, so
- * the card does not repeat it; a reason the app cannot name is still a reason,
- * and it falls back to "your items moved" rather than to nothing.
+ * The time comes from the wait that fired — its own `reason.at` — because that
+ * is the moment the wake-up is about. A wake-up driven only by item changes has
+ * no wait, so it takes the message's time instead; a card with neither (a
+ * hand-edited transcript) says the reason alone, which is still the truth.
+ *
+ * A reason the app cannot name is still a reason: an unknown wait kind falls
+ * back to "something you were waiting for happened" rather than to nothing.
  */
-function wakeTitle(data: BotWakeData, t: Translate): string {
+function wakeTitle(
+  data: BotWakeData,
+  at: string | number | undefined,
+  t: Translate,
+  locale: string,
+): string {
   const reason =
     data.waits.length > 0
       ? data.waits[0].reason.kind === "deadline"
@@ -94,7 +103,18 @@ function wakeTitle(data: BotWakeData, t: Translate): string {
           ? t("bots.items.wakeReasonExpired")
           : t("bots.items.wakeReasonWait")
       : t("bots.items.wakeReasonItems");
-  return t("bots.items.wakeTitle", { reason });
+  const time = wakeTime(data.waits[0]?.reason.at ?? at, locale);
+  return time
+    ? t("bots.items.wakeTitle", { time, reason })
+    : t("bots.items.wakeTitleBare", { reason });
+}
+
+/** `HH:mm` in the app's own locale, or "" when the card was given no moment. */
+function wakeTime(at: string | number | undefined, locale: string): string {
+  if (at === undefined || at === "") return "";
+  const parsed = new Date(at);
+  if (Number.isNaN(parsed.getTime())) return "";
+  return parsed.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", hour12: false });
 }
 
 /** One item change, in the app's words; an unknown kind says what it can. */

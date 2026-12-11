@@ -1313,3 +1313,121 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
+
+/*
+ * 自动运行: the waits a bot armed for itself, at the bottom of its Home tab.
+ *
+ * A row answers two questions in reading order — what it is waiting for, and
+ * how to stop it — and the stop control sits on the title's line so the row
+ * does not grow a third line for a word. Ended waits are drawn flat: they are
+ * history, and a raised row would read as something still running.
+ */
+.bot-autorun {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 18px;
+}
+
+.bot-autorun-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--ds-bg-raised);
+}
+
+.bot-autorun-row-ended {
+  background: transparent;
+}
+
+.bot-autorun-title {
+  flex: 1 1 100%;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ds-text-primary);
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bot-autorun-trigger {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ds-text-muted);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bot-autorun-item,
+.bot-autorun-result {
+  flex: 0 0 auto;
+  color: var(--ds-text-faint);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.bot-autorun-cancel {
+  flex: 0 0 auto;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ds-text-muted);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.bot-autorun-cancel:hover {
+  background: var(--ds-bg-hover);
+  color: var(--ds-text-primary);
+}
+
+/* The confirm is the item detail's own, so it takes the row's whole width. */
+.bot-autorun-row .bot-item-detail-confirm {
+  flex: 1 1 100%;
+}
+
+.bot-autorun-ended-toggle {
+  align-self: flex-start;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ds-text-muted);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.bot-autorun-ended-toggle:hover {
+  color: var(--ds-text-primary);
+}
+
+/* A wait hanging on an item, in the item's own links section. */
+.bot-item-wait {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--ds-bg-raised);
+}
+
+.bot-item-wait-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bot-item-wait-trigger {
+  flex: 0 0 auto;
+  color: var(--ds-text-muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}

@@ -91,6 +91,7 @@ export * from "./racp-inline-attachments.js";
 export * from "./trusted-extensions.js";
 export * from "./bot-items.js";
 export * from "./bot-wake.js";
+export * from "./bot-waits.js";
 export * from "./provider-retry.js";
 export * from "./message-stream.js";
 export * from "./session-collaboration.js";

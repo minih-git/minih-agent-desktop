@@ -325,7 +325,7 @@ export const MessageRow = memo(function MessageRow({
                     keeps the raw text behind a disclosure; anything else falls
                     through to the ordinary prose below. */}
                 {message.content && isHostMessage(message.content) ? (
-                  <BotWakeCard text={message.content} />
+                  <BotWakeCard text={message.content} at={message.createdAt} />
                 ) : null}
                 {message.content && !isHostMessage(message.content) ? (
                   <div className="message-user-text selectable">
