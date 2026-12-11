@@ -124,7 +124,7 @@ pub(crate) const TASK_ITEM_COLUMNS: [(&str, &str); 2] = [
 
 /// The partial index the close guard and the item detail both read: the live
 /// tasks of one item.
-const TASK_ITEM_INDEX: &str = "CREATE INDEX IF NOT EXISTS idx_tasks_item
+pub(crate) const TASK_ITEM_INDEX: &str = "CREATE INDEX IF NOT EXISTS idx_tasks_item
   ON tasks(item_id) WHERE item_id IS NOT NULL;";
 
 /// The `ALTER TABLE` statements for the fresh schema, so a new file ends up with

@@ -192,6 +192,7 @@ impl Database {
                 // references them.
                 tx.execute_batch(BOT_ITEMS_DDL)?;
                 tx.execute_batch(&bot_items_task_ddl())?;
+                tx.execute_batch(TASK_ITEM_INDEX)?;
                 tx.execute_batch(TASK_PLUGIN_INDEXES)?;
                 tx.execute_batch(PLUGIN_CAPABILITY_TABLES_DDL)?;
                 tx.execute_batch(PLUGIN_CAPABILITY_TABLES_DDL)?;

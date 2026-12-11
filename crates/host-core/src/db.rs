@@ -50,7 +50,7 @@ mod task_workspace_migration;
 mod tool_image_storage_migration;
 mod worktree_migration;
 pub(crate) use bot_items_migration::{
-    bot_items_task_ddl, migrate_v46_to_v47_tx, BOT_ITEMS_DDL, TASK_ITEM_COLUMNS,
+    bot_items_task_ddl, migrate_v46_to_v47_tx, BOT_ITEMS_DDL, TASK_ITEM_COLUMNS, TASK_ITEM_INDEX,
 };
 pub(crate) use bot_memory_migration::{bot_memory_ddl, TASK_EXPERIENCE_COLUMNS};
 pub(crate) use bot_session_migration::migrate_v30_to_v31;

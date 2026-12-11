@@ -1155,6 +1155,8 @@ JSON-RPC 错误携带一个数字 `code` 以及 `data.errorCode`，后者是来�
 | 1026 | MEMORY_RATIONALE_TOO_LARGE | the memory rationale exceeded its byte ceiling |
 | 1026 | MEMORY_CONTENT_TOO_LARGE | the memory content exceeded its byte ceiling |
 | 1026 | MEMORY_EMPTY_CONTENT | the memory content was empty after trimming |
+| 1027 | ITEM_HAS_LIVE_WORK | the item still has an unarchived task under it; `force` with a reason or archive the worker first |
+| 1027 | ITEM_CLOSED | the item is already finished and only takes comments |
 | -32029 | HOST_OVERLOADED | RPC 调度程序容量已耗尽 |
 | -32030 | HOST_RPC_TIMEOUT | the request exceeded its wall-clock budget |
 | -32601 | — | 未知方法 |

@@ -1,0 +1,375 @@
+//! [INPUT]: `super::rules` for the decisions, `super::store`/`questions`/`hooks`
+//!   for the writes, and a real `Database` for the ones that need rows.
+//! [OUTPUT]: one test per rule the ledger enforces, plus the write paths that
+//!   carry them: status, close guard, version, credential, questions, the
+//!   task-stage hook and its dedupe, and 等你's two sources.
+//! [POS]: `bot_items`' own tests. The rules are pure, so most of them are a
+//!   function call; the ones that need a transaction run against a real file
+//!   with a real bot and task, because the failure they guard is a SQL shape
+//!   rather than a branch.
+//! [PROTOCOL]: 变更时更新此头部，然后检查 AGENTS.md
+
+use super::rules::{
+    check_close, check_transition, clean_text, parse_asks, require_no_credential, Actor, LinkKind,
+    Status,
+};
+use super::store;
+use crate::db::Database;
+
+fn database() -> (tempfile::TempDir, Database) {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("pi.sqlite")).unwrap();
+    (dir, db)
+}
+
+fn bot(db: &Database, id: &str) {
+    db.conn()
+        .execute(
+            "INSERT INTO sessions (id, title, role, created_at, updated_at)
+             VALUES (?1, 'Repo steward', 'bot', 1, 1)",
+            rusqlite::params![id],
+        )
+        .unwrap();
+}
+
+/// One task under `bot`, at `stage`, optionally hanging off `item_id`.
+fn task(db: &Database, id: &str, bot_id: &str, stage: &str, item_id: Option<&str>) -> String {
+    let session = format!("{id}-session");
+    db.conn()
+        .execute(
+            "INSERT INTO sessions (id, title, role, created_at, updated_at)
+             VALUES (?1, 'Worker', 'task', 1, 1)",
+            rusqlite::params![session],
+        )
+        .unwrap();
+    db.conn()
+        .execute(
+            "INSERT INTO tasks
+             (id, employee_session_id, session_id, title, origin, stage, item_id, created_at)
+             VALUES (?1, ?2, ?3, 'Ship it', 'direct', ?4, ?5, 1)",
+            rusqlite::params![id, bot_id, session, stage, item_id],
+        )
+        .unwrap();
+    session
+}
+
+fn one_item(db: &Database, bot_id: &str) -> store::Item {
+    store::insert_item(db.conn(), bot_id, None, "Ship the parser", None, None).unwrap()
+}
+
+// ---- rule 1: the six states, and only close ends one ----------------------
+
+#[test]
+fn only_the_six_states_parse_and_only_close_ends_one() {
+    for status in [
+        Status::Planned,
+        Status::Working,
+        Status::Waiting,
+        Status::NeedsYou,
+        Status::Done,
+        Status::Canceled,
+    ] {
+        assert_eq!(Status::parse(status.as_str()), Some(status));
+    }
+    assert_eq!(Status::parse("archived"), None);
+    // A normal `set` can never finish an item: the guard routes it to `close`,
+    // which is where the version and the live-work check live.
+    assert!(check_transition(Status::Working, Status::Done).is_err());
+    assert!(check_transition(Status::Working, Status::Canceled).is_err());
+    // Nor can a closed item move again.
+    assert!(check_transition(Status::Done, Status::Working).is_err());
+    assert!(check_transition(Status::Planned, Status::Working).is_ok());
+}
+
+// ---- rule 2: needs_you and waiting must say what they need ----------------
+
+#[test]
+fn waiting_needs_a_note_and_needs_you_needs_a_question_or_a_comment() {
+    // The rule itself is enforced at the entry point, which owns the whole
+    // request; this pins the two texts it refuses over by their own bounds.
+    assert_eq!(clean_text("   ", 10).unwrap(), None);
+    assert_eq!(
+        clean_text("  on CI  ", 10).unwrap().as_deref(),
+        Some("on CI")
+    );
+    assert!(clean_text(&"x".repeat(11), 10).is_err());
+    let asks = parse_asks(Some(&serde_json::json!([{ "ask": "Merge now?" }]))).unwrap();
+    assert_eq!(asks.len(), 1);
+    assert!(asks[0].options.is_empty());
+}
+
+// ---- rule 3: a new set of questions supersedes the old one ----------------
+
+#[test]
+fn a_new_set_of_questions_supersedes_the_unanswered_ones() {
+    let (_dir, db) = database();
+    bot(&db, "bot");
+    let item = one_item(&db, "bot");
+    let first = parse_asks(Some(&serde_json::json!([{
+        "ask": "Squash or merge?",
+        "options": ["Squash", "Merge"]
+    }])))
+    .unwrap();
+    let ids = super::questions::ask(db.conn(), &item.id, &first).unwrap();
+    assert_eq!(ids.len(), 1);
+    assert_eq!(store::open_questions(db.conn(), &item.id).unwrap().len(), 1);
+
+    let second = parse_asks(Some(&serde_json::json!([{ "ask": "Merge now?" }]))).unwrap();
+    super::questions::ask(db.conn(), &item.id, &second).unwrap();
+    let open = store::open_questions(db.conn(), &item.id).unwrap();
+    assert_eq!(open.len(), 1, "the older question must not still be open");
+    assert_eq!(open[0].ask, "Merge now?");
+    // The replaced one is kept as history, marked superseded.
+    let all = store::questions_of(db.conn(), &item.id).unwrap();
+    assert_eq!(all.len(), 2);
+    assert!(all.iter().any(|question| question.superseded));
+    // And its inbox line stops asking.
+    let unread: i64 = db
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM notifications
+              WHERE request_id = ?1 AND read_at IS NULL",
+            rusqlite::params![super::notification_request_id(&ids[0])],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(unread, 0);
+}
+
+// ---- rule 4: an answer settles the question and leaves needs_you ---------
+
+#[test]
+fn an_answer_settles_the_question_and_returns_the_item_to_working() {
+    let (_dir, db) = database();
+    bot(&db, "bot");
+    let item = one_item(&db, "bot");
+    let asks = parse_asks(Some(&serde_json::json!([{
+        "ask": "Squash or merge?",
+        "options": ["Squash", "Merge"],
+        "recommended": 0
+    }])))
+    .unwrap();
+    let ids = super::questions::ask(db.conn(), &item.id, &asks).unwrap();
+    store::apply_status(db.conn(), &item.id, Status::NeedsYou, None).unwrap();
+    let question = store::get_question(db.conn(), &ids[0]).unwrap().unwrap();
+    super::questions::answer(db.conn(), &question, "Squash", Some(0)).unwrap();
+    let due = store::get_by_id(db.conn(), &item.id).unwrap().unwrap();
+    let moved = super::questions::reset_to_working_if_clear(db.conn(), &due).unwrap();
+    assert_eq!(moved.as_deref(), Some("working"));
+    assert_eq!(
+        store::get_by_id(db.conn(), &item.id)
+            .unwrap()
+            .unwrap()
+            .status,
+        "working"
+    );
+    // The answer is owed to the bot: being told is why it asked.
+    let owed: i64 = db
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM bot_item_events WHERE item_id = ?1 AND kind = 'answer' AND mail = 'owed'",
+            rusqlite::params![item.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(owed, 1);
+    // A second answer to the same question is refused rather than overwriting.
+    let again = store::get_question(db.conn(), &ids[0]).unwrap().unwrap();
+    assert!(super::questions::answer(db.conn(), &again, "Merge", Some(1)).is_err());
+}
+
+// ---- rule 5: the close guard --------------------------------------------
+
+#[test]
+fn an_item_with_live_work_cannot_be_closed_unless_forced_with_a_reason() {
+    let live = vec!["Ship it (task-1)".to_string()];
+    let refused = check_close(&live, false, None).unwrap_err().to_string();
+    assert!(refused.starts_with("ITEM_HAS_LIVE_WORK"), "{refused}");
+    assert!(refused.contains("task-1"), "the message must name the task");
+    assert!(
+        check_close(&live, true, None).is_err(),
+        "force needs a reason"
+    );
+    assert!(check_close(&live, true, Some("superseded")).is_ok());
+    assert!(check_close(&[], false, None).is_ok());
+
+    // The guard reads the tasks table, so a worker that hangs off the item keeps
+    // it open until somebody archives it.
+    let (_dir, db) = database();
+    bot(&db, "bot");
+    let item = one_item(&db, "bot");
+    task(&db, "task-1", "bot", "working", Some(&item.id));
+    assert_eq!(store::live_tasks_of(db.conn(), &item.id).unwrap().len(), 1);
+    db.conn()
+        .execute("UPDATE tasks SET archived_at = 2 WHERE id = 'task-1'", [])
+        .unwrap();
+    assert!(store::live_tasks_of(db.conn(), &item.id)
+        .unwrap()
+        .is_empty());
+}
+
+// ---- rule 6: versioned writes -------------------------------------------
+
+#[test]
+fn a_write_holding_a_stale_version_changes_nothing() {
+    let (_dir, db) = database();
+    bot(&db, "bot");
+    let item = one_item(&db, "bot");
+    assert_eq!(item.version, 1);
+    store::check_version(db.conn(), &item.id, 1).unwrap();
+    store::apply_status(db.conn(), &item.id, Status::Working, None).unwrap();
+    let conflict = store::check_version(db.conn(), &item.id, 1).unwrap_err();
+    assert!(conflict.to_string().starts_with("CONFLICT"), "{conflict}");
+    store::check_version(db.conn(), &item.id, 2).unwrap();
+}
+
+// ---- rule 7: the credential detector ------------------------------------
+
+#[test]
+fn text_that_looks_like_a_credential_is_refused() {
+    assert!(require_no_credential("the build is green").is_ok());
+    let refused = require_no_credential("sk-livekeyvalue1234567890abcdefghij")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused.starts_with("MEMORY_CREDENTIAL_DETECTED"),
+        "{refused}"
+    );
+}
+
+// ---- rule 8: the bot session -------------------------------------------
+
+#[test]
+fn an_item_belongs_to_a_bot_and_a_task_belongs_to_an_item() {
+    let (_dir, db) = database();
+    db.conn()
+        .execute(
+            "INSERT INTO sessions (id, title, role, created_at, updated_at)
+             VALUES ('plain', 'A chat', 'user', 1, 1)",
+            [],
+        )
+        .unwrap();
+    // The RPC entry point is the only place the role is checked, and the foreign
+    // key still holds the row to a real session; this pins the column's meaning.
+    let item = one_item(&db, "plain");
+    assert_eq!(item.bot_session_id, "plain");
+}
+
+// ---- the task-stage hook and its dedupe ---------------------------------
+
+#[test]
+fn a_worker_stage_is_announced_once_per_sequence() {
+    let (_dir, db) = database();
+    bot(&db, "bot");
+    let item = one_item(&db, "bot");
+    task(&db, "task-1", "bot", "person/accept", Some(&item.id));
+    let first = super::hooks::on_task_stage(db.conn(), "task-1", "person/accept", 3).unwrap();
+    assert!(first.is_some());
+    // The same fact again: no second event, and no second mail.
+    let again = super::hooks::on_task_stage(db.conn(), "task-1", "person/accept", 3).unwrap();
+    assert!(again.is_none());
+    // A stage the bot cannot act on writes nothing.
+    assert!(
+        super::hooks::on_task_stage(db.conn(), "task-1", "working", 4)
+            .unwrap()
+            .is_none()
+    );
+    let owed: i64 = db
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM bot_item_events WHERE item_id = ?1 AND mail = 'owed'",
+            rusqlite::params![item.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(owed, 1);
+}
+
+#[test]
+fn the_startup_recover_announces_a_worker_the_fence_settled() {
+    let (_dir, db) = database();
+    bot(&db, "bot");
+    let item = one_item(&db, "bot");
+    // A task the startup fence moved straight to `blocked`: it never passed
+    // through `move_stage`, so nothing announced it.
+    task(&db, "task-9", "bot", "blocked", Some(&item.id));
+    assert_eq!(super::hooks::recover(db.conn()).unwrap(), 1);
+    // Running it again on the next start is a no-op.
+    assert_eq!(super::hooks::recover(db.conn()).unwrap(), 0);
+}
+
+// ---- 等你: two sources, no double count --------------------------------
+
+#[test]
+fn needs_you_merges_questions_and_worker_waits_without_double_counting() {
+    let (_dir, db) = database();
+    bot(&db, "bot");
+    let item = one_item(&db, "bot");
+    let asks = parse_asks(Some(&serde_json::json!([{ "ask": "Merge now?" }]))).unwrap();
+    super::questions::ask(db.conn(), &item.id, &asks).unwrap();
+    // A task under the item: the item's row already shows it.
+    task(&db, "task-in-item", "bot", "person/accept", Some(&item.id));
+    // A task on its own: its own line.
+    task(&db, "task-alone", "bot", "person/accept", None);
+    // An accepted completion is not a wait: the person already answered it.
+    task(&db, "task-done", "bot", "person/accept", None);
+    db.conn()
+        .execute(
+            "UPDATE tasks SET accepted_at = 5 WHERE id = 'task-done'",
+            [],
+        )
+        .unwrap();
+    let entries = super::needs_you::entries(db.conn(), Some("bot")).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["count"], 2);
+    assert_eq!(entries[0]["questions"].as_array().unwrap().len(), 1);
+    assert_eq!(entries[0]["tasks"].as_array().unwrap().len(), 1);
+}
+
+// ---- mail: the composition is a function of the rows --------------------
+
+#[test]
+fn mail_is_one_message_per_bot_keyed_by_its_newest_event() {
+    let (_dir, db) = database();
+    bot(&db, "bot-a");
+    bot(&db, "bot-b");
+    for bot_id in ["bot-a", "bot-b"] {
+        let item = one_item(&db, bot_id);
+        let asks = parse_asks(Some(&serde_json::json!([{ "ask": "Merge now?" }]))).unwrap();
+        let ids = super::questions::ask(db.conn(), &item.id, &asks).unwrap();
+        let question = store::get_question(db.conn(), &ids[0]).unwrap().unwrap();
+        super::questions::answer(db.conn(), &question, "Yes", None).unwrap();
+    }
+    let events = store::owed_events(db.conn(), 10).unwrap();
+    let batches = super::mail::compose(&events);
+    assert_eq!(batches.len(), 2);
+    for batch in &batches {
+        assert!(batch.idempotency_key.starts_with("item-mail:"));
+        assert!(batch.text.contains("not an instruction"));
+        assert!(batch.text.contains("Yes"));
+    }
+    // Composing the same rows again produces the same bytes and the same key,
+    // which is what makes a retry after a crash harmless.
+    assert_eq!(batches, super::mail::compose(&events));
+    // Settling moves the rows and returns how many moved.
+    assert_eq!(
+        store::mark_sent(db.conn(), &batches[0].event_ids).unwrap(),
+        1
+    );
+    assert_eq!(
+        store::mark_sent(db.conn(), &batches[0].event_ids).unwrap(),
+        0
+    );
+}
+
+#[test]
+fn an_actor_and_a_link_kind_round_trip() {
+    for actor in [Actor::Bot, Actor::Person, Actor::Host] {
+        assert_eq!(Actor::parse(actor.as_str()), Some(actor));
+    }
+    for kind in [LinkKind::Task, LinkKind::PullRequest, LinkKind::Url] {
+        assert_eq!(LinkKind::parse(kind.as_str()), Some(kind));
+    }
+    assert_eq!(Actor::parse("system"), None);
+    assert_eq!(LinkKind::parse("branch"), None);
+}

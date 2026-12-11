@@ -123,6 +123,11 @@ pub(crate) const SLOTS: &[(&str, i64)] = &[
     ("MEMORY_CREDENTIAL_DETECTED", 1026),
     ("MEMORY_PROVENANCE_REQUIRED", 1026),
     ("MEMORY_TOMBSTONED", 1026),
+    // The item ledger (ADR bot-home-items-waits §5): an item with live work
+    // cannot be finished, and a closed item only takes comments. Both are
+    // refusals a caller acts on, so neither travels as INTERNAL.
+    ("ITEM_HAS_LIVE_WORK", 1027),
+    ("ITEM_CLOSED", 1027),
     ("HOST_OVERLOADED", -32029),
     ("HOST_RPC_TIMEOUT", -32030),
 ];

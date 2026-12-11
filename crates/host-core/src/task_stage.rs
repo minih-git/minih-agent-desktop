@@ -239,6 +239,10 @@ pub(crate) fn move_stage(
     if !silent {
         crate::session_collaboration::notices::stage_change(conn, task_id, &next_stage, next_seq)?;
     }
+    // The item this task hangs off hears about the stages a bot can act on, in
+    // this same transaction: the timeline entry and the stage cannot disagree,
+    // and the dedupe key makes a repeated write one event.
+    crate::bot_items::hooks::on_task_stage(conn, task_id, &next_stage, next_seq)?;
     Ok(Some(StageMove {
         task_id: task_id.to_owned(),
         stage: next_stage,

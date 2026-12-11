@@ -333,6 +333,11 @@ pub fn recover(db: &Database) -> Result<()> {
     // `blocked{interrupted}`, silently, because a steward's task was already
     // announced by `delivery_interrupted` and a direct one wakes nobody.
     crate::tasks::recover_interrupted(db, &tx)?;
+    // The fence above moved tasks without going through `move_stage`, so an
+    // item whose worker it settled never heard about it. Announcing exactly those
+    // stages here — deduplicated, so a second start writes nothing — is what
+    // keeps an item's timeline from outliving the truth about its worker.
+    crate::bot_items::hooks::recover(&tx)?;
     let interrupted: Vec<(String, i64)> = {
         let mut statement = tx.prepare(
             "SELECT id, report_seq FROM session_collaboration_messages
