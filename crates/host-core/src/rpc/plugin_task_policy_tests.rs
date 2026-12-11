@@ -82,6 +82,8 @@ fn task_session(
             permission_mode: Some(permission_mode),
             relay_parent_task_id: None,
             relay_state: None,
+            item_id: None,
+            worker_definition: None,
         },
     )
     .unwrap();

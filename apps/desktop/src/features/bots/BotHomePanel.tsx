@@ -3,6 +3,9 @@ import { useTranslation } from "react-i18next";
 import { splitMemoryLines } from "@minih-agent/shared";
 import { api } from "../../lib/api";
 import { useBotHome } from "./use-bot-home";
+import { useBotItems } from "./use-bot-items";
+import { BotItemsView } from "./BotItemsView";
+import { BotItemDetail } from "./BotItemDetail";
 
 /** Lines of MEMORY.md a turn loads; the panel counts against the same bound. */
 const MEMORY_LIMIT = 60;
@@ -22,9 +25,17 @@ const MEMORY_LIMIT = 60;
  * `botHomeChanged`, and the hook re-reads on it. That is what keeps a mounted
  * panel from showing a copy the bot has already written over.
  */
-export function BotHomePanel({ botSessionId }: { botSessionId: string }) {
+export function BotHomePanel({
+  botSessionId,
+  onOpenSession,
+}: {
+  botSessionId: string;
+  /** Open a worker's or an item's own conversation from the panel. */
+  onOpenSession?: (sessionId: string) => void;
+}) {
   const { t, i18n } = useTranslation();
   const home = useBotHome(botSessionId);
+  const items = useBotItems(botSessionId);
   const [tab, setTab] = useState<"home" | "memory">("home");
   const [busyLine, setBusyLine] = useState<string | null>(null);
   const [busySnapshot, setBusySnapshot] = useState<string | null>(null);
@@ -102,7 +113,38 @@ export function BotHomePanel({ botSessionId }: { botSessionId: string }) {
         {notice ? <p className="bot-home-panel-error">{notice}</p> : null}
 
         {tab === "home" ? (
-          <p className="bot-home-panel-empty">{t("bots.home.panelHomeEmpty")}</p>
+          items.detail ? (
+            <BotItemDetail
+              detail={items.detail}
+              answered={items.answered}
+              onBack={() => void items.back()}
+              onAnswer={(questionId, text, index) => void items.answer(questionId, text, index)}
+              onComment={(number, text) => void items.comment(number, text)}
+              onClose={async (number, outcome, reason) => {
+                try {
+                  await items.close(number, outcome, reason);
+                } catch (cause) {
+                  setNotice(
+                    t("bots.items.detailCloseFailed", {
+                      reason: cause instanceof Error ? cause.message : String(cause),
+                    }),
+                  );
+                }
+              }}
+              onOpenSession={onOpenSession}
+            />
+          ) : (
+            <BotItemsView
+              items={items.items}
+              questions={items.questions}
+              tasks={items.tasks}
+              answered={items.answered}
+              loading={items.loading}
+              onOpen={(number) => void items.open(number)}
+              onAnswer={(questionId, text, index) => void items.answer(questionId, text, index)}
+              onOpenTask={(sessionId) => onOpenSession?.(sessionId)}
+            />
+          )
         ) : (
           <>
             <div className="bot-home-panel-group">

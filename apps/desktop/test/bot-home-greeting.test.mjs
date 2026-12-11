@@ -22,6 +22,7 @@ function deps(options = {}) {
   const hostCalls = [];
   const sidecarCalls = [];
   const settled = [];
+  const origins = [];
   const made = {
     host: {
       call: async (method) => {
@@ -45,13 +46,16 @@ function deps(options = {}) {
     }),
     beginTurn: async () => "turn-1",
     recordTurnStart: (sessionId, turnId) => settled.push(`${sessionId}:${turnId}`),
+    // A greeting is Main's own turn: nobody typed it, so a dispatch from inside it
+    // is pinned to `ask`. Recorded beside the turn it belongs to.
+    recordTurnOrigin: (sessionId, turnId, origin) => origins.push(`${sessionId}:${turnId}:${origin}`),
     log: () => undefined,
   };
-  return { made, hostCalls, sidecarCalls, settled };
+  return { made, hostCalls, sidecarCalls, settled, origins };
 }
 
 test("greeting: one turn, with the created notice as both its content and its brief", async () => {
-  const { made, sidecarCalls, settled } = deps();
+  const { made, sidecarCalls, settled, origins } = deps();
   const outcome = await startBotGreetingTurn(made, "bot-1");
   assert.deepEqual(outcome, { started: true });
   assert.equal(sidecarCalls.length, 1);
@@ -63,6 +67,9 @@ test("greeting: one turn, with the created notice as both its content and its br
   // The turn is registered as this session's active one, so a later prompt
   // queues behind it instead of racing it.
   assert.deepEqual(settled, ["bot-1:turn-1"]);
+  // And the turn is recorded as the host's own, which is what pins any dispatch
+  // from inside it to `ask`.
+  assert.deepEqual(origins, ["bot-1:turn-1:host"]);
   // A greeting is not a stored message: the transcript is untouched.
   assert.equal(sidecarCalls.some((call) => call.method === "session.appendMessage"), false);
 });

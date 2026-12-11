@@ -6,7 +6,7 @@ mod errors;
 #[cfg(test)]
 #[path = "errors_tests.rs"]
 mod errors_tests;
-mod params;
+pub(crate) mod params;
 #[cfg(test)]
 #[path = "params_tests.rs"]
 mod params_tests;
@@ -1991,6 +1991,14 @@ async fn handle_request(
         method if method.starts_with("botHome.") => {
             let st = state.lock().await;
             crate::bot_home::handle(&st, method, &params)
+        }
+        // A bot's item ledger (`botItems.*`): the promises it made, the
+        // questions it is waiting on, and the mail that tells it what changed.
+        // Its own arm because an item is not a session row: `tasks` hangs off an
+        // item, not the other way round.
+        method if method.starts_with("botItems.") => {
+            let st = state.lock().await;
+            crate::bot_items::handle(&st, method, &params)
         }
         // Tasks under an employee (ADR bot-sessions-and-steward §7): creating
         // and archiving one also prepares or removes its workspace.
@@ -6178,6 +6186,12 @@ async fn handle_request(
 
 #[cfg(test)]
 mod bot_home_rpc_tests;
+
+#[cfg(test)]
+mod bot_items_rpc_tests;
+
+#[cfg(test)]
+mod bot_items_dispatch_tests;
 
 #[cfg(test)]
 mod bot_surface_extras;

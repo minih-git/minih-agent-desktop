@@ -46,6 +46,8 @@ import {
 import { ReviewTab } from "./ReviewTab";
 import { FilesTab } from "./FilesTab";
 import { BotHomePanel } from "../../features/bots/BotHomePanel";
+import { useBots } from "../../features/bots/use-bots";
+import { BotNeedsYouTabBadge } from "../../features/bots/BotNeedsYouTabBadge";
 import { PluginViewTab } from "./PluginViewTab";
 import { SubagentTranscriptTab } from "./SubagentTranscriptTab";
 import { SessionSubagentRoster } from "./SessionSubagentRoster";
@@ -113,7 +115,12 @@ function tabLabel(
   tab: WorkPanelTab,
   t: (key: string) => string,
   pluginViews: PluginViewMeta[],
+  botName?: string,
 ) {
+  // A bot's panel is that bot's, so its outer tab carries the bot's name rather
+  // than the word "Home": the inner tabs are still Home and Memory, and two bots'
+  // panels side by side must not both read "Home".
+  if (tab.kind === "botHome") return botName?.trim() || t("panel.tabs.botHome");
   if (tab.kind === "plugin") {
     if (tab.resource === "pi.browser/browser" && tab.label) return tab.label;
     const view = pluginViews.find((candidate) => candidate.ref === tab.resource);
@@ -233,6 +240,17 @@ function LocalWorkPanel({
   const replaceWorkPanelTab = useAppStore((s) => s.replaceWorkPanelTab);
   const setWidth = useAppStore((s) => s.setWorkPanelWidth);
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? null;
+  // The bot this panel belongs to, when it belongs to one: its tab shows the
+  // bot's name (ADR bot-home-items-waits §7). The name comes from the roster
+  // rather than from the session summary, which carries no profile — reading it
+  // there left every bot's tab reading "Home", which is the bug this fixes.
+  // Read through the store so the tab repaints when the person switches bot.
+  const activeSession = useAppStore((s) => s.activeSessionId);
+  const homeBotId = tabs.some((tab) => tab.kind === "botHome") ? activeSession : undefined;
+  const bots = useBots();
+  const botName = homeBotId
+    ? bots.bots.find((bot) => bot.sessionId === homeBotId)?.profile.name
+    : undefined;
   const tools = workPanelTools(t, pluginViews);
   const tabSignature = JSON.stringify(
     tabs.map(({ id, kind, resource, location }) => [id, kind, resource, location]),
@@ -830,7 +848,7 @@ function LocalWorkPanel({
       ? pluginViews.find((view) => view.ref === activeTab.resource)
       : undefined;
   const activeLabel = activeTab
-    ? tabLabel(activeTab, t, pluginViews)
+    ? tabLabel(activeTab, t, pluginViews, botName)
     : t("panel.title");
   const exitAnimationReady = exiting && nativeSurfaceReadyForExit;
   const panelStyle = {
@@ -897,7 +915,7 @@ function LocalWorkPanel({
                   const label =
                     tab.kind === "subagent"
                       ? (subagentLabelById.get(tab.id) ?? t("panel.tabs.subagent"))
-                      : tabLabel(tab, t, pluginViews);
+                      : tabLabel(tab, t, pluginViews, botName);
                   const selected = tab.id === activeTabId;
                   const Icon =
                     tab.kind === "plugin"
@@ -952,6 +970,9 @@ function LocalWorkPanel({
                       >
                         <Icon size={14} />
                         <span className="work-panel-tab-label">{label}</span>
+                        {tab.kind === "botHome" ? (
+                          <BotNeedsYouTabBadge botSessionId={tab.resource ?? ""} />
+                        ) : null}
                       </button>
                       <button
                         type="button"
@@ -1051,7 +1072,14 @@ function LocalWorkPanel({
               role="tabpanel"
               aria-labelledby={`work-panel-tab-${activeTab.id}`}
             >
-              <BotHomePanel botSessionId={activeTab.resource ?? ""} />
+              <BotHomePanel
+                botSessionId={activeTab.resource ?? ""}
+                // Opening a worker's conversation from an item is a session
+                // switch, which is what the sidebar row does too.
+                onOpenSession={(sessionId) => {
+                  void useAppStore.getState().selectSession(sessionId).catch(() => undefined);
+                }}
+              />
             </div>
           )}
           {activeTab?.kind === "plugin" &&

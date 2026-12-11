@@ -126,16 +126,22 @@ async function employeeProfileOfTask(
     | null
     | undefined,
   taskSessionId: string,
-): Promise<BotProfile | null> {
+): Promise<{ profile: BotProfile | null; workerDefinition: string | null }> {
   if (!host) {
     throw new Error(
       "the host is unavailable, so the employee behind this task cannot be read",
     );
   }
   const result = await host.call<{
-    employee?: { sessionId?: string; profile?: unknown } | null;
+    employee?: { sessionId?: string; profile?: unknown; workerDefinition?: unknown } | null;
   }>("bot.forTaskSession", { sessionId: taskSessionId });
-  return normalizeBotProfile(result?.employee?.profile);
+  return {
+    profile: normalizeBotProfile(result?.employee?.profile),
+    workerDefinition:
+      typeof result?.employee?.workerDefinition === "string"
+        ? result.employee.workerDefinition
+        : null,
+  };
 }
 
 export function createSessionLaunchRuntime({
@@ -571,11 +577,18 @@ export function createSessionLaunchRuntime({
     // session has no profile of its own. A failed read is not "no persona":
     // that would run the task with every tool the session has, which is exactly
     // the permission bug the definition exists to prevent.
+    const taskOwner =
+      session.role === "task"
+        ? await employeeProfileOfTask(runtimeState.host, sessionId)
+        : { profile: null, workerDefinition: null };
     const personaResolution =
       session.role === "task"
         ? resolveTaskPersona(
-            await employeeProfileOfTask(runtimeState.host, sessionId),
+            taskOwner.profile,
             subagentCatalog.definitions,
+            // The role a dispatch named, read from the task row: an item's worker
+            // runs the definition the bot asked for, not necessarily the bot's own.
+            taskOwner.workerDefinition,
           )
         : botPersonaFor(session, subagentCatalog.definitions);
     const botPersona = runtimeBotPersona(personaResolution);

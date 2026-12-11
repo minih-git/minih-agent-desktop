@@ -20,6 +20,17 @@ import { Type } from "@earendil-works/pi-ai";
 export const BOT_HOME_TOOL_NAMES = ["BotSoul", "BotMemory"] as const;
 
 /**
+ * The item ledger, as a bot writes it (`Items`, ADR bot-home-items-waits §5).
+ *
+ * Declared beside the home tools because it shares their one property: it acts
+ * on the *calling* bot's own ledger, and the host resolves which ledger that is
+ * from the session id rather than from an argument. `answer` is absent on
+ * purpose — settling a question is the person's act, and it reaches the host
+ * only over IPC.
+ */
+export const ITEMS_TOOL_NAME = "Items";
+
+/**
  * What a Home Chat may do with tools (ADR bot-home-items-waits §3).
  *
  * A bot talks, looks things up, remembers, and hands code work to a worker; it
@@ -38,6 +49,7 @@ export const BOT_HOME_TOOL_NAMES = ["BotSoul", "BotMemory"] as const;
  */
 export const BOT_HOME_TOOL_CEILING: readonly string[] = [
   ...BOT_HOME_TOOL_NAMES,
+  ITEMS_TOOL_NAME,
   "SessionList",
   "SessionSend",
   "SessionResult",
@@ -104,6 +116,81 @@ const soulProperties: Parameters<typeof Type.Object>[0] = {
   expectedHash: Type.Optional(requiredHash),
 };
 
+/**
+ * `Items` takes one action plus the arguments that action needs.
+ *
+ * A single object rather than nine tools: the ledger is one thing, and a model
+ * that has to pick a tool name per verb spends its budget on the catalog. The
+ * host refuses an action it does not know and an argument it cannot use, so the
+ * schema does not have to enumerate nine shapes.
+ */
+const itemsAction = Type.Union(
+  [
+    Type.Literal("list"),
+    Type.Literal("show"),
+    Type.Literal("add"),
+    Type.Literal("set"),
+    Type.Literal("comment"),
+    Type.Literal("link"),
+    Type.Literal("done"),
+    Type.Literal("cancel"),
+    Type.Literal("startWorker"),
+  ],
+  {
+    description:
+      "list reads the ledger; show reads one item; add opens one; set moves one (status, waiting note, comment, questions); comment appends a line; link attaches a PR or a URL; done and cancel close one; startWorker dispatches a worker.",
+  },
+);
+
+const itemsNumber = Type.Optional(
+  Type.Number({
+    minimum: 1,
+    description: "The item's number, as the panel shows it (`#3`).",
+  }),
+);
+
+const botHomeToolSchemasWithItems: Record<string, unknown> = {
+  [ITEMS_TOOL_NAME]: Type.Object({
+    action: itemsAction,
+    number: itemsNumber,
+    title: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
+    description: Type.Optional(Type.String({ minLength: 1, maxLength: 4_000 })),
+    doneMeans: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
+    status: Type.Optional(
+      Type.Union(
+        [
+          Type.Literal("planned"),
+          Type.Literal("working"),
+          Type.Literal("waiting"),
+          Type.Literal("needs_you"),
+        ],
+        { description: "done and canceled are not here: use the done and cancel actions." },
+      ),
+    ),
+    waitingNote: Type.Optional(Type.String({ minLength: 1, maxLength: 300 })),
+    comment: Type.Optional(Type.String({ minLength: 1, maxLength: 4_000 })),
+    text: Type.Optional(Type.String({ minLength: 1, maxLength: 4_000 })),
+    expectedVersion: Type.Optional(
+      Type.Number({ minimum: 1, description: "The `version` from the item's last read." }),
+    ),
+    asks: Type.Optional(Type.Array(Type.Unknown(), { maxItems: 4 })),
+    kind: Type.Optional(
+      Type.Union([Type.Literal("pr"), Type.Literal("url")], {
+        description: "A task link is written by startWorker, not by hand.",
+      }),
+    ),
+    ref: Type.Optional(Type.String({ minLength: 1, maxLength: 2_048 })),
+    reason: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
+    force: Type.Optional(Type.Boolean()),
+    project: Type.Optional(Type.String({ minLength: 1, maxLength: 1_024 })),
+    spec: Type.Optional(Type.String({ minLength: 1, maxLength: 65_536 })),
+    definition: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
+    permission: Type.Optional(
+      Type.Union([Type.Literal("ask"), Type.Literal("accept-edits")]),
+    ),
+  }),
+};
+
 export const botHomeToolSchemas: Record<string, unknown> = {
   BotSoul: Type.Object(soulProperties, {
     allOf: [
@@ -150,6 +237,9 @@ export const botHomeToolSchemas: Record<string, unknown> = {
 };
 
 export const botHomeToolDescriptions: Record<string, string> = {
+  Items:
+    "Your promise ledger: one item per deliverable or per decision you owe your owner. `add` opens one (title, doneMeans, description); `set` moves it — `status` of planned/working/waiting/needs_you, a `comment`, and `asks` when you need a decision; `show` reads one before you change it, and `set` needs the `version` that read returned. `startWorker` hands code work to a task in an existing `project` (name or path) with a `spec`, and moves the item to working; message that worker with SessionSend rather than starting a second one for the same job. `done` and `cancel` close an item, and a live worker refuses the close until it is finished or you pass `force` with a `reason`.",
+
   BotSoul:
     "Read and replace your own SOUL.md: one sentence saying what you are for, then `## How I work` describing where you look and where you report, then `## Never`. Always `read` first and send its `hash` with `replace`, so a change your owner made meanwhile is never overwritten. The `## Never` section is your owner's and must come back unchanged; only they can edit it, in the app. Write it when you learn what your job is, not on every turn.",
   BotMemory:
@@ -280,7 +370,10 @@ export function botHomeRuntimeSlice(home: BotHomeRuntimeContext | undefined) {
     ceiling: (roleCeiling: Set<string> | undefined) =>
       narrowBotHomeCeiling(roleCeiling, home?.shellAllowed === true),
     /** The tool declaration for a bot home tool, or undefined for any other. */
-    schema: (toolName: string) => botHomeToolSchemas[toolName],
+    schema: (toolName: string) =>
+    toolName === ITEMS_TOOL_NAME
+      ? botHomeToolSchemasWithItems[ITEMS_TOOL_NAME]
+      : botHomeToolSchemas[toolName],
     /** That tool's description, or undefined for any other tool. */
     description: (toolName: string) => botHomeToolDescriptions[toolName],
     /** The tools a Home Chat declares. */

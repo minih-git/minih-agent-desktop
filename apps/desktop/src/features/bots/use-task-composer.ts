@@ -23,7 +23,7 @@ export type TaskComposerState = {
 };
 
 export function useTaskComposer(
-  session: { id?: string; role?: string } | null | undefined,
+  session: { id?: string; role?: string; botProfile?: { name?: string } } | null | undefined,
 ): TaskComposerState {
   const { t } = useTranslation();
   const isTask = session?.role === "task";
@@ -31,6 +31,23 @@ export function useTaskComposer(
   // and is it finished", which is all the composer asks.
   const state = useTasks(null, { includeArchived: true });
   const bots = useBots();
+  // A Home Chat names its bot in its own placeholder ("Message Repo steward"):
+  // the person is talking to that bot, and the generic prompt made the box read
+  // like a new conversation every time.
+  if (session?.role === "bot") {
+    // The roster is the read that carries a name: a session summary does not, so
+    // reading it off the session left every Home Chat on the fallback words. The
+    // roster is already loaded for the sidebar, and `useBots` shares it.
+    const name =
+      session.botProfile?.name?.trim() ||
+      bots.bots.find((bot) => bot.sessionId === session.id)?.profile.name.trim();
+    return {
+      placeholder: name
+        ? t("bots.home.composerPlaceholder", { name })
+        : t("bots.home.composerPlaceholderUnnamed"),
+      archived: false,
+    };
+  }
   const task: TaskView | undefined = isTask
     ? state.tasks.find((row) => row.sessionId === session?.id)
     : undefined;

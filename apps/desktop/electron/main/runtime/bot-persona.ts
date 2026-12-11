@@ -48,8 +48,11 @@ export function resolveBotPersona(
  * to (employee mode 0.5 slice 6).
  *
  * The profile is the employee's, not the task's — a task has none of its own.
- * Two rules are specific to this scope:
+ * Three rules are specific to this scope:
  *
+ * - a dispatch may name the role its worker runs under (`workerDefinition`,
+ *   written by `Items startWorker`), and that name wins: an item's worker is the
+ *   role the bot asked for, not necessarily the bot's own;
  * - `steward` is not a role a task can run as: the steward dispatches work, and
  *   does not hand it to herself;
  * - an employee that names no definition keeps today's behaviour, which is a
@@ -58,7 +61,15 @@ export function resolveBotPersona(
 export function resolveTaskPersona(
   employee: BotProfile | null | undefined,
   definitions: readonly SubagentDefinition[],
+  workerDefinition?: string | null,
 ): BotPersonaResolution {
+  const dispatched = workerDefinition?.trim();
+  if (dispatched && dispatched !== STEWARD_DEFINITION) {
+    const definition = definitions.find((candidate) => candidate.name === dispatched);
+    return definition
+      ? { kind: "resolved", definition, scope: "task" }
+      : { kind: "missing", name: dispatched };
+  }
   const name = employee?.definition?.trim();
   if (!name || name === STEWARD_DEFINITION) return { kind: "none" };
   const definition = definitions.find((candidate) => candidate.name === name);

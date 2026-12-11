@@ -157,6 +157,15 @@ export const IPC = {
      */
     botHomeCall: "minih-agent-desktop/bot/home/call",
     /**
+     * A bot's item ledger (`botItems.*`, ADR bot-home-items-waits §5).
+     *
+     * One invoke carries whichever host method the caller names, for the same
+     * reason `botHomeCall` does: the host's dispatcher is the only list of what
+     * exists. Answering a question is the one call a model may not make, and the
+     * host refuses it without an IPC caller rather than trusting this side.
+     */
+    botItemsCall: "minih-agent-desktop/bot/items/call",
+    /**
      * Tasks under an employee (ADR bot-sessions-and-steward §7). A task is one
      * piece of work the employee holds; it owns a session, so opening a task is
      * opening a conversation, and archiving one ends it.
@@ -665,6 +674,15 @@ export const IPC = {
      * showing a copy that is already stale.
      */
     botHomeChanged: "minih-agent-desktop/bot/home/event/changed",
+    /**
+     * One bot's item ledger changed (`{ botSessionId }`).
+     *
+     * Emitted after every write, whoever made it — the bot's own `Items` call,
+     * the person answering a question in the panel — so the panel, the sidebar
+     * badge and the notification centre all drop an answered question without a
+     * page reload.
+     */
+    botItemsChanged: "minih-agent-desktop/bot/items/event/changed",
     /** A task under an employee was created, moved, or archived. */
     tasksChanged: "minih-agent-desktop/task/event/changed",
     /**

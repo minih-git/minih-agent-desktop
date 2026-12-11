@@ -658,6 +658,82 @@ off | minimal | low | medium | high | xhigh | max
 `*.active` 返回经激活作用域过滤后适用于给定项目的条目（未知作用域返回
 `CAPABILITY_INVALID`）。
 
+### Bot 事项账本
+
+事项（item）是 bot 欠它主人的一件交付或一个决定：「我回头再来找你」背后的那句话。
+host-core 拥有它（schema v47：`bot_items`、`bot_item_links`、`bot_item_events`、
+`bot_item_questions`，以及 `tasks.item_id` 与 `tasks.worker_definition`）。
+`botSessionId` 必须指向一条角色为 `bot` 的存活会话，否则每个方法都返回 `NOT_FOUND`。
+
+六个状态：`planned`、`working`、`waiting`（附一句说明在等什么）、`needs_you`（带一个
+问题，或带一句说明需要什么）、`done`、`canceled`。只有 `close` 能到后两个。每一个改动
+事项的写入都要带上它读到的 `version`；过期版本返回 `CONFLICT`，且什么都不改。
+
+- `botItems.list({ botSessionId, includeClosed?, cursor? }) -> { items, cursor }` ——
+  `items` 为 `[{ ...item, links, questions }]`，按最近动静排序，最新的在前；
+  `questions` 是仍未答的，因此一行不必再读一次就能画出问题卡。`cursor` 是最后一条的
+  编号，末页时缺省。
+- `botItems.get({ botSessionId, number }) -> { item, links, timeline, questions,
+  answered, liveTasks }` —— 详情页一次读完。`liveTasks` 是该事项下未归档任务的名字，
+  关闭守卫拒绝的正是它们。
+- `botItems.add({ botSessionId, title, description?, doneMeans?,
+  originSessionId? }) -> { item }` —— 编号按 bot 分配，只发一次，永不复用。
+- `botItems.set({ botSessionId, number, expectedVersion, status?, waitingNote?,
+  comment?, asks? }) -> { item }` —— 一次写入可以同时改状态、留一条评论、开一组问题，
+  三者落在同一个事务里。`waiting` 没有说明、或 `needs_you` 既没有问题也没有评论，都是
+  `INVALID_ARGUMENT`。新的一组 `asks` 会把该事项上旧的未答问题标为已作废，并把它们的
+  通知行标为已读。
+- `botItems.comment({ botSessionId, number, text, actor? }) -> { eventId }` ——
+  工具调用时 `actor` 为 `bot`，IPC 面为 `person`；主机从传输层取，绝不从工具参数取。
+- `botItems.answer({ botSessionId, questionId, text, optionIndex? }) -> { item }` ——
+  人的回答。它结掉这个问题、写一条 `mail = 'owed'` 的 `answer` 事件、把该问题的通知行
+  标为已读，并在没有别的未答问题时把事项带回 `working`。**模型够不到这个方法**：它不在
+  `Items` 工具里，也不在 `HOST_PROXY_ALLOWED`、插件 host-API 允许表、MCP 控制目录和
+  RACP 远程方法表中。
+- `botItems.link({ botSessionId, number, kind, ref }) -> { item }` —— `kind` 为
+  `pr`（完整 PR 链接）或 `url`。worker 链接由 `startWorker` 写入，不由这个方法写入，
+  因为只有一次派发才能指名一个任务。
+- `botItems.close({ botSessionId, number, outcome, reason?, force? }) ->
+  { item }` —— `outcome` 为 `done` 或 `canceled`。事项下还有未归档任务时，除非同时
+  给出 `force` 与原因，否则返回 `1027 ITEM_HAS_LIVE_WORK`；强行关闭会以人的身份写一条
+  `closed_forced` 事件。
+- `botItems.mail.owed({ limit? }) -> { batches }` —— Main 要投递的内容：
+  `[{ botSessionId, idempotencyKey, text, lines, eventIds }]`，每个 bot 一批，按 bot id
+  排序。`idempotencyKey` 为 `item-mail:<最新事件 id>`。`text` 是 bot 读的固定英文
+  模板；`lines` 是同样的事实的数据形态（`[{ number, title, kind, actor, text?, ask?,
+  stage?, worker?, status?, note?, kindOfLink?, reference?, forced? }]`），让面板用
+  用户自己的语言画卡片，而不是把协议消息直接展示出来。
+- `botItems.mail.sent({ eventIds }) -> { settled }` —— 把已投递的事件标为 `sent`，
+  返回移动了几行。投递是至少一次：留在 `owed` 的事件会以同样的字节重新组装。
+- `botItems.needsYou({ botSessionId? }) -> { count, bots }` ——
+  `bots` 为 `[{ botSessionId, count, questions, tasks }]`，按名字取某个 bot，或返回所有
+  有待办内容的 bot。两个来源是未答的问题，以及该 bot 下处于 `person/answer` /
+  `person/accept` 且没有挂事项的任务，因此挂了事项的任务只在事项那一行计数一次。侧栏
+  角标与工作面板页签读的都是这一个方法。
+- `botItems.startWorker({ botSessionId, number, projectPath, title, spec,
+  definition?, permission?, origin, definitions }) -> { task, permissionMode, item }`
+  —— 派发，在一个事务里。依次是：事项必须属于这个 bot 且未关闭（否则 `ITEM_CLOSED`）；
+  `definition` 若给出，必须在 `definitions` 里（子代理文档只有 Main 读得到，所以由它
+  传入列表，否则 `NOT_FOUND`）；权限按
+  `min(请求或 bot 自身模式, bot 自身模式, accept-edits)` 计算，`origin` 为 `host`
+  时固定为 `ask`；任务与会话**按算出的档位**创建；事项多一条 `task` 链接并转为
+  `working`；时间线以系统身份记下这次挂接。任何一步失败都不会留下任务或链接。
+  `origin` 说的是谁打了这句话：Home Chat 里的人写的为 `owner`，Main 自己起的那一轮
+  为 `host`。
+
+事项文本在每一个写入字段上都会被凭据检测拒绝（`MEMORY_CREDENTIAL_DETECTED`）：标题、
+说明、完成标准、评论、等待说明和问题。渲染层通过 `bot/items/call` 到达这些方法，该通道
+转发调用方在 `botItems.` 前缀下指名的方法，并在每次写入后发出
+`bot/items/event/changed` 事件，让已打开的面板、侧栏角标和通知中心一起重读；`answer`
+另外发出 `notification/changed`。
+
+模型通过一个工具 `Items` 到达账本，动作为 `list`、`show`、`add`、`set`、`comment`、
+`link`、`done`、`cancel` 和 `startWorker`——没有 `answer`，原因见上。`startWorker`
+在一个已存在的项目下建任务（名字或路径匹配不上时，拒绝并列出存在的项目），通过
+`startWorker` 一次调用完成，随后由 Main 把 spec 作为 worker 的第一轮发出。
+`task.create` 收到 `itemId` 就拒绝：任务所服务的事项只由派发写入，任何调用方都无法
+绕过归属校验与上限去挂一个任务。
+
 ### 搜索、工件、键盘
 - `search.query` — 跨会话、项目和设置目的地的全局搜索（ADR 0034）
 - `artifacts.list` — 某会话的 Plan/Goal 检查点工件
@@ -1155,6 +1231,8 @@ JSON-RPC 错误携带一个数字 `code` 以及 `data.errorCode`，后者是来�
 | 1026 | MEMORY_RATIONALE_TOO_LARGE | the memory rationale exceeded its byte ceiling |
 | 1026 | MEMORY_CONTENT_TOO_LARGE | the memory content exceeded its byte ceiling |
 | 1026 | MEMORY_EMPTY_CONTENT | the memory content was empty after trimming |
+| 1027 | ITEM_HAS_LIVE_WORK | the item still has an unarchived task under it; `force` with a reason or archive the worker first |
+| 1027 | ITEM_CLOSED | the item is already finished and only takes comments |
 | -32029 | HOST_OVERLOADED | RPC 调度程序容量已耗尽 |
 | -32030 | HOST_RPC_TIMEOUT | the request exceeded its wall-clock budget |
 | -32601 | — | 未知方法 |

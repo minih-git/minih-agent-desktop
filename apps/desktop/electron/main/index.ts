@@ -87,6 +87,7 @@ import { createSessionLaunchRuntime } from "./runtime/session-launch";
 import { createSessionKeepWarm } from "./runtime/keep-warm";
 import { createBotHomeState } from "./runtime/bot-home-state";
 import { createBotHomeWiring } from "./runtime/bot-home-wiring";
+import { createBotItemsWiring } from "./runtime/bot-items-wiring";
 import { botHomeHost } from "./runtime/bot-home-host";
 import { createSessionCoordination } from "./runtime/session-coordination";
 import { createScheduledRuntime } from "./runtime/scheduled";
@@ -804,7 +805,66 @@ const botHome = createBotHomeWiring({
   resolveLaunch: (id, session, settings) => resolveAgentRuntimeLaunch(id, session, settings),
   activeTurns,
   recordTurnStart,
+  recordTurnOrigin: sessionCoordination.recordTurnOrigin,
   settleCollaboration: (sessionId, turnId) => sessionCollaboration.settle(sessionId, turnId),
+});
+
+/**
+ * The item ledger's Main side (ADR bot-home-items-waits §7): the mail drain, the
+ * worker dispatch, and who typed the words of the turn a tool call arrived in.
+ *
+ * It computes no permission. The ceiling needs the bot's own mode and the task
+ * session's row, so `botItems.startWorker` computes it inside the transaction that
+ * writes both; Main's job is the two facts only it has — the role names this
+ * project offers, and whether the turn was the owner's.
+ */
+
+const botItems = createBotItemsWiring({
+  runtimeState,
+  logger,
+  host: {
+    // `getHost` throws when the host is gone, which is the right answer here: a
+    // drain or a dispatch with no host is a failure the caller must see, not a
+    // silent zero.
+    call: (method, params) => {
+      const host = getHost();
+      if (!host) return Promise.reject(new Error("host unavailable"));
+      return host.call(method, params as never) as Promise<never>;
+    },
+  },
+  projects: async () => {
+    const current = getHost();
+    if (!current) throw new Error("host unavailable");
+    const listed = (await current.call("projects.list")) as {
+      projects?: Array<{ id: number; name: string; path: string }>;
+    };
+    return (listed.projects ?? []).map((project) => ({
+      id: project.id,
+      name: project.name,
+      path: project.path,
+    }));
+  },
+  // The role names this project offers right now. Read per dispatch, because the
+  // documents are files the person may be editing: a list cached at launch would
+  // accept a name that no longer resolves and refuse one that just appeared.
+  definitions: async (projectPath) => {
+    const definitions = await createdSessionLaunchRuntime.resolveSessionAgentDefinitions(
+      projectPath ?? undefined,
+    );
+    return definitions.map((definition) => definition.name);
+  },
+  // Who typed the words of the turn this tool call arrived in. A turn Main started
+  // itself — item mail, the greeting, a wake-up — is `host`, and the host pins a
+  // dispatch from inside it to `ask`.
+  turnOrigin: (botSessionId, turnId) => sessionCoordination.turnOriginOf(botSessionId, turnId),
+  recordHostTurn: (botSessionId, turnId) =>
+    sessionCoordination.recordTurnOrigin(botSessionId, turnId, "host"),
+  announce: (event) => {
+    sendToRenderer(IPC.event.botItemsChanged, event);
+    // A write may have marked an event owed, so the same moment is when the mail
+    // is drained: one function, and a no-op when nothing is owed.
+    botItems.drainMail();
+  },
 });
 
 const planRuntime = createPlanRuntime({
@@ -987,6 +1047,9 @@ const sidecarRuntime = createSidecarRuntime({
   steeringReplies,
   logger,
   sendToRenderer,
+  // The `Items` tool: Main-local because a dispatch starts a turn, and every rule
+  // behind it is the host's.
+  botItems,
   persistAgentEvent,
   activeTurns,
   approvedExecutionIdsBySession,
@@ -1302,6 +1365,10 @@ void app.whenReady().then(() => {
   // a minute after that.
   taskExperienceService.start();
   taskInspectionService.start();
+  // Whatever the last process left owed to a bot's ledger is delivered now, so a
+  // question answered while the app was closed still reaches the bot. Every later
+  // write queues another pass.
+  botItems.drainMail();
 });
 
 // The widget is chrome for a call this window owns; it must never outlive the app.

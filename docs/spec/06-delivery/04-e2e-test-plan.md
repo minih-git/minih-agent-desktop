@@ -22304,3 +22304,87 @@ disclosure. They do not introduce completion-prompt navigation or new turn-outco
 - **Milestone:** M7
 - **Status:** Draft. Verified at the Host and migration layers; a full installed
   app move is still an acceptance check.
+
+## E2E-BOT-item-question-answered-once-everywhere
+
+- **Preconditions:** A bot with no items. Its Home Chat is open and its panel is
+  on the `Home` tab.
+- **Steps:** 1) The bot calls `Items add` and then `Items set` with a
+  `needs_you` status and one question carrying two options. 2) Read the sidebar
+  row, the panel tab, the `等你` card and the notification inbox. 3) Click the
+  recommended option. 4) Read the four surfaces again, then read the bot's
+  session.
+- **Expected:** Step 2 shows one number in three places from one read — the
+  sidebar badge, the panel tab's badge and one `prompt.ask` inbox row — and one
+  card under 等你 with the question, its options and 建议 on the recommended one.
+  Step 3 greys the card and shows 「已回答：<the option>」 without waiting for the
+  host, and step 4 has the badge, the tab badge and the inbox row gone without a
+  reload while the card keeps the words the person chose. The item returns to
+  `working`, its timeline gains one `answer` event by `person`, and the bot
+  receives one item message carrying that answer, in a fence, marked as data. A
+  second drain delivers nothing.
+- **Automation:** `crates/host-core/src/bot_items/tests.rs`
+  (`an_answer_settles_the_question_and_returns_the_item_to_working`,
+  `needs_you_merges_questions_and_worker_waits_without_double_counting`,
+  `mail_is_one_message_per_bot_keyed_by_its_newest_event`) and
+  `apps/desktop/test/bot-items-user-path.test.mjs` ("ledger: one question appears
+  in four places and answering it settles all four").
+- **Specs linked:** `03-runtime/06-host-rpc-protocol.md` (Bot item ledger),
+  `03-runtime/04-data-storage.md` §4.19h, `04-ux/01-ui-ia.md` §3.2a,
+  ADR bot-home-items-waits §7
+- **Acceptance:** A (data safety), F (persistence), C (conversation & stream)
+- **Milestone:** Super Agent v2, slice 2
+- **Status:** Automated. Proven against a scripted host at the preload seam for
+  the four surfaces, and in host-core for the rules and the message; the desktop
+  path was also driven against the real binary once while the slice was built.
+
+## E2E-BOT-worker-delivery-wakes-bot-once
+
+- **Preconditions:** A bot with one item and one existing project. No worker
+  running.
+- **Steps:** 1) The bot calls `Items startWorker` naming that project. 2) Read
+  the item and the project's conversation list. 3) Move the worker's task to
+  `person/accept`. 4) Read the item's timeline, then move the same task to
+  `person/accept` again.
+- **Expected:** Step 2 has one task under the project, a `task` link on the item
+  naming that task, and the item in `working`. Step 3 writes exactly one
+  `task_stage` event on the item's timeline and owes the bot one message; step 4
+  writes nothing, because the hook dedupes on the stage sequence. A dispatch that
+  names no existing project is refused with the list of what does exist, and the
+  permission it asks for is never above the bot's own mode nor above
+  `accept-edits`.
+- **Automation:** `crates/host-core/src/bot_items/tests.rs`
+  (`a_worker_stage_is_announced_once_per_sequence`,
+  `the_startup_recover_announces_a_worker_the_fence_settled`) and
+  `apps/desktop/test/bot-items-user-path.test.mjs` ("ledger: a worker is
+  dispatched, its stage reaches the item once, and the guard holds", "ledger: the
+  dispatch never asks for more than the guard allows").
+- **Specs linked:** `03-runtime/06-host-rpc-protocol.md` (Bot item ledger),
+  `03-runtime/03-tools-and-permissions.md` (A bot's item ledger),
+  ADR bot-home-items-waits §7
+- **Acceptance:** C (conversation & stream), F (persistence)
+- **Milestone:** Super Agent v2, slice 2
+- **Status:** Automated at both layers. A worker actually running a model turn is
+  not part of this scenario: it is the existing task path.
+
+## E2E-BOT-item-cannot-close-with-live-worker
+
+- **Preconditions:** One item with a worker whose task is not archived, and one
+  item with no live work.
+- **Steps:** 1) Open the first item's detail page. 2) Click 「取消这件事」and
+  confirm. 3) Archive the worker, then close the item with a reason.
+- **Expected:** Step 1 shows the guard as a sentence naming the worker before any
+  click, and `botItems.close` answers `1027 ITEM_HAS_LIVE_WORK`. Step 2 does not
+  close it: the confirmation is a second click on the person's behalf, not an
+  override. Step 3 closes it as `done` with a `closed` event by `person`, and the
+  item moves to 最近完成. The item with no live work closes in one step.
+- **Automation:** `crates/host-core/src/bot_items/tests.rs`
+  (`an_item_with_live_work_cannot_be_closed_unless_forced_with_a_reason`) and
+  `apps/desktop/test/bot-items-user-path.test.mjs` ("ledger: a worker is
+  dispatched, its stage reaches the item once, and the guard holds").
+- **Specs linked:** `03-runtime/06-host-rpc-protocol.md` (error 1027),
+  `04-ux/01-ui-ia.md` §3.2a, ADR bot-home-items-waits §7
+- **Acceptance:** A (data safety), C (conversation & stream)
+- **Milestone:** Super Agent v2, slice 2
+- **Status:** Automated. The panel's confirmation is driven by real clicks; the
+  refusal is asserted on the host's own error code.

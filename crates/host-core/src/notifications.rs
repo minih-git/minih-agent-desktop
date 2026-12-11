@@ -1,5 +1,5 @@
 use anyhow::Result;
-use rusqlite::{params, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -166,8 +166,23 @@ pub fn insert_for_prompt(
     if request_id.is_empty() {
         return Ok(None);
     }
-    let Some(session_title) = db
-        .conn()
+    insert_for_prompt_on(db.conn(), kind, session_id, request_id, tool_name, turn_id)
+}
+
+/// The same row, on a caller's own connection.
+///
+/// A question an item asks is written inside the transaction that also writes the
+/// question and its event: a notification row outside it would survive a rolled
+/// back question and point at something that never existed.
+pub(crate) fn insert_for_prompt_on(
+    conn: &Connection,
+    kind: &str,
+    session_id: &str,
+    request_id: &str,
+    tool_name: Option<&str>,
+    turn_id: Option<&str>,
+) -> Result<Option<Notification>> {
+    let Some(session_title) = conn
         .query_row(
             "SELECT title FROM sessions WHERE id = ?1",
             params![session_id],
@@ -180,8 +195,7 @@ pub fn insert_for_prompt(
 
     let id = Uuid::new_v4().to_string();
     let created_at = now_ms();
-    let inserted = db
-        .conn()
+    let inserted = conn
         .prepare_cached(
             "INSERT INTO notifications
                 (id, kind, session_id, session_title, turn_id, request_id, tool_name, created_at)
@@ -201,7 +215,7 @@ pub fn insert_for_prompt(
     if inserted == 0 {
         return Ok(None);
     }
-    prune_oldest(db.conn())?;
+    prune_oldest(conn)?;
 
     Ok(Some(Notification {
         id,
@@ -415,6 +429,21 @@ pub fn mark_all_read_versioned(
 #[cfg(test)]
 pub fn mark_all_read(db: &Database) -> Result<()> {
     mark_all_read_versioned(db, None)
+}
+
+/// Mark the row whose `request_id` is `request_id` read, on any connection.
+///
+/// An item question's inbox line is named by the question, not by a row id: the
+/// surface that settles the question never saw the notification's id. The update
+/// is idempotent and matches nothing when the row is already gone, so a caller
+/// does not have to probe first.
+pub(crate) fn mark_read_by_request(conn: &Connection, request_id: &str) -> Result<usize> {
+    Ok(conn
+        .prepare_cached(
+            "UPDATE notifications SET read_at = COALESCE(read_at, ?1)
+              WHERE request_id = ?2 AND read_at IS NULL",
+        )?
+        .execute(params![now_ms(), request_id])?)
 }
 
 pub fn clear(db: &Database) -> Result<()> {
