@@ -5,6 +5,7 @@ mod audit;
 mod background_tasks;
 mod bot_home;
 mod bot_items;
+mod bot_waits;
 mod browser_proxy_routing;
 mod cli;
 mod clock;

@@ -2000,6 +2000,13 @@ async fn handle_request(
             let st = state.lock().await;
             crate::bot_items::handle(&st, method, &params)
         }
+        // The waits a bot armed for itself (`botWaits.*`): the same shape of
+        // surface, a different promise — come back at this time, or when this
+        // task reaches this stage.
+        method if method.starts_with("botWaits.") => {
+            let st = state.lock().await;
+            crate::bot_waits::handle(&st, method, &params)
+        }
         // Tasks under an employee (ADR bot-sessions-and-steward §7): creating
         // and archiving one also prepares or removes its workspace.
         method if method.starts_with("task.") => task_rpc::handle(&state, method, params).await,
@@ -6216,6 +6223,9 @@ mod bot_items_rpc_tests;
 
 #[cfg(test)]
 mod bot_items_dispatch_tests;
+
+#[cfg(test)]
+mod bot_waits_rpc_tests;
 
 #[cfg(test)]
 mod bot_surface_extras;
