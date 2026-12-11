@@ -35,7 +35,12 @@ export function useTaskComposer(
   // the person is talking to that bot, and the generic prompt made the box read
   // like a new conversation every time.
   if (session?.role === "bot") {
-    const name = session.botProfile?.name?.trim();
+    // The roster is the read that carries a name: a session summary does not, so
+    // reading it off the session left every Home Chat on the fallback words. The
+    // roster is already loaded for the sidebar, and `useBots` shares it.
+    const name =
+      session.botProfile?.name?.trim() ||
+      bots.bots.find((bot) => bot.sessionId === session.id)?.profile.name.trim();
     return {
       placeholder: name
         ? t("bots.home.composerPlaceholder", { name })

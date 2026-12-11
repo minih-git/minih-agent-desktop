@@ -8,6 +8,8 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { parseItemMail } from "@minih-agent/shared";
+import { BotItemMailCard } from "../../bots/BotItemMailCard";
 import type { UiMessage } from "@minih-agent/shared";
 import { splitInlineContent } from "@minih-agent/shared";
 import { useOpenChatFileRef } from "../../../hooks/use-preview-target";
@@ -39,6 +41,11 @@ import {
   useTranscriptMenu,
 } from "./TranscriptMenu";
 import { getExtraMessageAttachments } from "./extra-attachments";
+
+/** Whether a row is an item message, without parsing it twice. */
+function isBotItemMail(text: string): boolean {
+  return parseItemMail(text) !== null;
+}
 
 function SkillInvocationText({ message }: { message: UiMessage }) {
   const command = message.command ?? "";
@@ -312,7 +319,15 @@ export const MessageRow = memo(function MessageRow({
               </form>
             ) : isUser ? (
               <>
-                {message.content ? (
+                {/* An item message is a fixed English template addressed to the
+                    bot, and it used to be shown to its owner as it arrived. The
+                    card draws the same facts in the app's own words and keeps the
+                    raw text behind a disclosure; anything else falls through to
+                    the ordinary prose below. */}
+                {message.content && isBotItemMail(message.content) ? (
+                  <BotItemMailCard text={message.content} />
+                ) : null}
+                {message.content && !isBotItemMail(message.content) ? (
                   <div className="message-user-text selectable">
                     {editableUserMessage && message.command ? (
                       <>

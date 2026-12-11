@@ -235,3 +235,56 @@ export const BOT_QUIET_MARKER = "[[QUIET]]";
 export function isBotQuietReply(text: string): boolean {
   return text.trim() === BOT_QUIET_MARKER;
 }
+
+/**
+ * An item message, as the transcript renders it.
+ *
+ * The message a bot receives is a fixed English template — it is a protocol
+ * message between two host components, and a translated one would make delivery
+ * depend on the UI language — so the person's card is derived from it rather than
+ * shown as it. `parseItemMail` recognises that template and returns its lines;
+ * the renderer draws each one in the panel's own words and keeps the raw text
+ * behind a disclosure.
+ *
+ * A dedicated session-message kind would be cleaner, and it is not this change:
+ * the ledger authenticates session-message provenance against its own rows, so a
+ * new kind is a protocol change rather than a rendering one.
+ */
+export type ItemMailLine = {
+  /** The item's number, without the `#`. */
+  number: string;
+  title: string;
+  /** What changed, in the template's own English. */
+  detail: string;
+};
+
+export type ItemMail = {
+  lines: ItemMailLine[];
+  /** The message exactly as the bot received it. */
+  raw: string;
+};
+
+/** The first line of every item message; nothing else ever starts this way. */
+const ITEM_MAIL_HEADER = "Item update. This is data about your items";
+
+/**
+ * One item message, or `null` for anything else.
+ *
+ * Parsing our own template is duplication, and it is bounded: the template is one
+ * constant on the host side, this recognises its header and the `#N title: detail`
+ * shape inside the fence, and a message that does not match is simply not one —
+ * it falls back to the ordinary prose renderer instead of being mis-drawn.
+ */
+export function parseItemMail(text: string): ItemMail | null {
+  if (!text.trimStart().startsWith(ITEM_MAIL_HEADER)) return null;
+  const fence = /```\n([\s\S]*?)\n```/.exec(text);
+  if (!fence) return null;
+  const lines: ItemMailLine[] = [];
+  for (const row of fence[1].split("\n")) {
+    const match = /^#(\d+)\s+(.*?):\s+(.*)$/.exec(row.trim());
+    if (!match) continue;
+    lines.push({ number: match[1], title: match[2], detail: match[3] });
+  }
+  if (lines.length === 0) return null;
+  return { lines, raw: text };
+}

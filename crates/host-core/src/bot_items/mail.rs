@@ -1,7 +1,8 @@
 //! [INPUT]: the owed events `store::owed_events` returns, and the bot session
 //!   each belongs to.
-//! [OUTPUT]: `compose` — one message per bot, its idempotency key, and the event
-//!   ids the delivery settles — plus `MailBatch`.
+//! [OUTPUT]: `compose` — one message per bot, its idempotency key, the machine
+//!   readable lines a card renders, and the event ids the delivery settles — plus
+//!   `MailBatch` and `MailLine`.
 //! [POS]: `bot_items`' delivery half (ADR bot-home-items-waits §5). The host
 //!   writes `mail = 'owed'` in the same transaction as the fact it describes;
 //!   Main drains it and marks it `sent`. This file is the composition step
@@ -28,7 +29,45 @@ pub(crate) struct MailBatch {
     /// events cannot open a second turn for them.
     pub idempotency_key: String,
     pub text: String,
+    /// One entry per line of `text`, as data rather than prose.
+    ///
+    /// The model reads `text`; the person reads the panel. A card that showed the
+    /// English sentence to its owner would be showing a protocol message, so each
+    /// line travels beside it in a form the renderer can localize: the item it
+    /// belongs to, the kind of change, and the values that kind needs.
+    pub lines: Vec<MailLine>,
     pub event_ids: Vec<i64>,
+}
+
+/// One change, as the renderer needs it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MailLine {
+    pub number: i64,
+    pub title: String,
+    /// `answer`, `comment`, `task_stage`, `closed`, `status`, `link`, `created`.
+    pub kind: String,
+    /// Who did it, so the card can say "you" or the worker's name.
+    pub actor: String,
+    /// The only fields that kind uses; absent ones are simply not sent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ask: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stage: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worker: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind_of_link: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub forced: Option<bool>,
 }
 
 /// Group the owed events by bot and compose one message for each.
@@ -52,6 +91,7 @@ pub(crate) fn compose(events: &[OwedEvent]) -> Vec<MailBatch> {
                 bot_session_id: bot_session_id.to_string(),
                 idempotency_key: format!("item-mail:{newest}"),
                 text: render(&events),
+                lines: events.iter().map(|event| line(event)).collect(),
                 event_ids: events.iter().map(|event| event.event_id).collect(),
             }
         })
@@ -82,6 +122,67 @@ fn render(events: &[&OwedEvent]) -> String {
          with `[[QUIET]]`.",
     );
     lines
+}
+
+/// The same event, as the renderer's fields.
+///
+/// It is a second reading of `data` rather than a second source: both are derived
+/// from the row the host wrote, so the English and the card cannot disagree about
+/// what happened.
+fn line(event: &OwedEvent) -> MailLine {
+    let quote = |key: &str| {
+        event
+            .data
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+    };
+    let kind = event.kind.as_str();
+    let mut line = MailLine {
+        number: event.number,
+        title: event.title.clone(),
+        kind: kind.to_string(),
+        actor: event.actor.clone(),
+        text: None,
+        ask: None,
+        stage: None,
+        worker: None,
+        status: None,
+        note: None,
+        kind_of_link: None,
+        reference: None,
+        forced: None,
+    };
+    match kind {
+        "answer" => {
+            line.ask = quote("ask");
+            line.text = quote("text");
+        }
+        "comment" => line.text = quote("text"),
+        "task_stage" => {
+            line.stage = quote("stage");
+            line.worker = quote("taskTitle");
+        }
+        "closed" => {
+            line.status = quote("status");
+            line.note = quote("reason");
+        }
+        "closed_forced" => {
+            line.status = quote("status");
+            line.note = quote("reason");
+            line.forced = Some(true);
+        }
+        "status" => {
+            line.status = quote("to");
+            line.note = quote("waitingNote");
+        }
+        "link" => {
+            line.kind_of_link = quote("kind");
+            line.reference = quote("reference");
+        }
+        _ => {}
+    }
+    line
 }
 
 /// What one event says, in the one sentence a bot needs.

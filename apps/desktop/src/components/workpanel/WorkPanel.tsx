@@ -46,6 +46,7 @@ import {
 import { ReviewTab } from "./ReviewTab";
 import { FilesTab } from "./FilesTab";
 import { BotHomePanel } from "../../features/bots/BotHomePanel";
+import { useBots } from "../../features/bots/use-bots";
 import { BotNeedsYouTabBadge } from "../../features/bots/BotNeedsYouTabBadge";
 import { PluginViewTab } from "./PluginViewTab";
 import { SubagentTranscriptTab } from "./SubagentTranscriptTab";
@@ -240,12 +241,16 @@ function LocalWorkPanel({
   const setWidth = useAppStore((s) => s.setWorkPanelWidth);
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? null;
   // The bot this panel belongs to, when it belongs to one: its tab shows the
-  // bot's name (slice 2's first fix from slice 1, ADR bot-home-items-waits §5).
-  const botName = useAppStore((s) =>
-    tabs.some((tab) => tab.kind === "botHome")
-      ? s.sessions.find((row) => row.id === s.activeSessionId)?.botProfile?.name
-      : undefined,
-  );
+  // bot's name (ADR bot-home-items-waits §7). The name comes from the roster
+  // rather than from the session summary, which carries no profile — reading it
+  // there left every bot's tab reading "Home", which is the bug this fixes.
+  // Read through the store so the tab repaints when the person switches bot.
+  const activeSession = useAppStore((s) => s.activeSessionId);
+  const homeBotId = tabs.some((tab) => tab.kind === "botHome") ? activeSession : undefined;
+  const bots = useBots();
+  const botName = homeBotId
+    ? bots.bots.find((bot) => bot.sessionId === homeBotId)?.profile.name
+    : undefined;
   const tools = workPanelTools(t, pluginViews);
   const tabSignature = JSON.stringify(
     tabs.map(({ id, kind, resource, location }) => [id, kind, resource, location]),

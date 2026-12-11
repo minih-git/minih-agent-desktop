@@ -79,15 +79,23 @@ export function BotItemsView({
                   onClick={() => onOpen(item.number)}
                 >
                   <span className={`bot-items-dot${dotModifier(item.status)}`} aria-hidden="true" />
-                  <span className="bot-items-row-title">{item.title}</span>
-                  <span className="bot-items-row-meta">
-                    {linkLabel(item, t)}
-                    {item.status === "waiting" && item.waitingNote
-                      ? ` · ${item.waitingNote}`
-                      : ""}
+                  {/* The title owns the first line and wraps to at most two: a row
+                      whose title is cut to three characters tells nobody which
+                      item it is, and these rows are the whole panel. Everything
+                      else shares the second line, so no field gets a line of its
+                      own and the number never floats beside a truncated word. */}
+                  <span className="bot-items-row-title" title={item.title}>
+                    {item.title}
+                    <span className="bot-items-row-number">#{item.number}</span>
                   </span>
-                  <span className="bot-items-row-time">{shortTime(item.lastActivityAt)}</span>
-                  <span className="bot-items-row-number">#{item.number}</span>
+                  <span className="bot-items-row-meta">
+                    <span className="bot-items-row-state">{statusLabel(item, t)}</span>
+                    <span className="bot-items-row-link">{linkLabel(item, t)}</span>
+                    {item.status === "waiting" && item.waitingNote ? (
+                      <span className="bot-items-row-note">{item.waitingNote}</span>
+                    ) : null}
+                    <span className="bot-items-row-time">{shortTime(item.lastActivityAt)}</span>
+                  </span>
                 </button>
                 {group.key === "needsYou"
                   ? item.questions.map((question) => (
@@ -245,6 +253,16 @@ function linkLabel(item: BotItemSummary, t: (key: string, options?: Record<strin
 }
 
 /** Month-day and hour, in the app's own locale (i18n policy §2.6). */
+/** The row's status word, which the group header alone cannot supply. */
+function statusLabel(
+  item: BotItemSummary,
+  t: (key: string, options?: Record<string, unknown>) => string,
+): string {
+  const group = botItemGroup(item);
+  const key = group === "closed" ? (item.status === "canceled" ? "groupCanceled" : "groupDone") : `group${group[0].toUpperCase()}${group.slice(1)}`;
+  return t(`bots.items.${key}`);
+}
+
 function shortTime(at: string): string {
   const parsed = new Date(at);
   if (Number.isNaN(parsed.getTime())) return "";

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { BotItemDetail, BotItemEvent, BotItemLink } from "@minih-agent/shared";
+import type { BotItemDetail, BotItemEvent, BotItemLink, TaskStage } from "@minih-agent/shared";
+import { taskStageLabelKey } from "./bot-task-stage";
 import { api } from "../../lib/api";
 
 /**
@@ -75,10 +76,12 @@ export function BotItemDetail({
         </section>
       ) : null}
       <section className="bot-item-detail-section">
-        <h4>{t("bots.items.detailOrigin")}</h4>
+        <h4>{t("bots.items.detailOriginHeading")}</h4>
+        {/* "In the Home Chat" / "From a briefing": a sentence about where it came
+            from, not a repeat of the heading. */}
         <p className="bot-item-detail-text">
           {item.originSessionId
-            ? t("bots.items.detailOrigin")
+            ? t("bots.items.detailOriginChat")
             : t("bots.items.detailOriginBriefing")}
         </p>
       </section>
@@ -256,11 +259,15 @@ function TimelineRow({ event, locale }: { event: BotItemEvent; locale: string })
   const { t } = useTranslation();
   const kindKey = `bots.items.event${eventKindKey(event.kind)}`;
   return (
-    <li className="bot-item-timeline-row" data-bot-item-event-actor={event.actor}>
+    <li className="bot-item-timeline-row" data-bot-item-event-actor={event.actor}
+      data-bot-item-event-kind={event.kind}>
       <span className={`bot-item-timeline-actor${actorModifier(event.actor)}`}>
         {t(`bots.items.detailActor${actorKey(event.actor)}`)}
       </span>
-      <span className="bot-item-timeline-text">{t(kindKey)}</span>
+      <span className="bot-item-timeline-text">
+        <span className="bot-item-timeline-kind">{t(kindKey)}</span>
+        <span className="bot-item-timeline-detail">{describeEvent(event, t)}</span>
+      </span>
       <span className="bot-item-timeline-time">{shortDateTime(event.createdAt, locale)}</span>
     </li>
   );
@@ -281,6 +288,88 @@ function dotModifier(state: string): string {
 function actorModifier(actor: string): string {
   const known = ["person", "host"];
   return known.includes(actor) ? ` bot-item-timeline-actor-${actor}` : "";
+}
+
+/**
+ * What one timeline event says, in the person's words.
+ *
+ * A row that read only "Comment" said nothing a person could act on: the words
+ * are the point of a timeline. Comments and answers keep their text (two lines of
+ * it, so one long comment cannot push the rest of the page away), a stage change
+ * names the stage in the app's own vocabulary, and a link shows where it goes.
+ */
+function describeEvent(
+  event: BotItemEvent,
+  t: (key: string, options?: Record<string, unknown>) => string,
+): string {
+  const text = (key: string): string => {
+    const value = event.data?.[key];
+    return typeof value === "string" ? value : "";
+  };
+  switch (event.kind) {
+    case "comment":
+      return text("text");
+    case "answer":
+      return t("bots.items.timelineAnswered", { answer: text("text") });
+    case "status": {
+      const to = text("to");
+      const note = text("waitingNote");
+      const label = statusWord(to, t);
+      return note ? t("bots.items.timelineStatusWith", { status: label, note }) : label;
+    }
+    case "task_stage":
+      return t("bots.items.timelineStage", {
+        stage: stageWord(text("stage"), t),
+        worker: text("taskTitle") || text("taskId"),
+      });
+    case "link":
+      return t("bots.items.timelineLink", { reference: text("reference") });
+    case "closed":
+    case "closed_forced": {
+      const reason = text("reason");
+      const forced = event.kind === "closed_forced";
+      return reason
+        ? t(forced ? "bots.items.timelineClosedForcedWith" : "bots.items.timelineClosedWith", {
+            reason,
+          })
+        : t(forced ? "bots.items.timelineClosedForced" : "bots.items.timelineClosed");
+    }
+    case "created":
+      return t("bots.items.timelineCreated");
+    default:
+      return "";
+  }
+}
+
+/** A stored status, as the panel's own group words. */
+function statusWord(
+  status: string,
+  t: (key: string, options?: Record<string, unknown>) => string,
+): string {
+  const known: Record<string, string> = {
+    planned: "groupPlanned",
+    working: "groupWorking",
+    waiting: "groupWaiting",
+    needs_you: "groupNeedsYou",
+    done: "groupDone",
+    canceled: "groupCanceled",
+  };
+  const key = known[status];
+  return key ? t(`bots.items.${key}`) : status;
+}
+
+/**
+ * A task stage, through the one table that already names stages.
+ *
+ * Reusing `taskStageLabelKey` is what keeps the timeline and the task card from
+ * describing the same stage with two different words.
+ */
+function stageWord(
+  stage: string,
+  t: (key: string, options?: Record<string, unknown>) => string,
+): string {
+  if (!stage) return "";
+  return t(taskStageLabelKey(stage as TaskStage));
 }
 
 /** `task_stage` → `TaskStage`, so one key naming rule serves every event kind. */
