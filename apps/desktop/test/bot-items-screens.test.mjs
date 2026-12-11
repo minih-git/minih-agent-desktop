@@ -89,15 +89,25 @@ const links = [
   { itemNumber: 2, kind: "pr", reference: "https://github.com/minih-git/device-relay/pull/412", addedAt: NOW },
 ];
 
+// The actors here are the ones the host actually writes, not what reads nicely:
+// a stage change and a link are the host's acts (\`Actor::Host\` in
+// \`bot_items::hooks::on_task_stage\` and \`start_worker\`), a comment by the bot is
+// the bot's, and the person's own words are the person's. A fixture that got one
+// of these wrong would make the picture agree with the wrong thing.
 const timeline = [
-  { itemNumber: 2, id: 1, kind: "created", actor: "bot", data: {}, createdAt: EARLIEST },
+  { itemNumber: 2, id: 1, kind: "created", actor: "bot",
+    data: { title: "把偶发超时的测试改成等事件" }, createdAt: EARLIEST },
   { itemNumber: 2, id: 2, kind: "comment", actor: "bot",
-    data: { text: "根因是测试里固定睡 5 秒。" }, createdAt: EARLIER },
+    data: { text: "根因是测试里固定睡 5 秒；慢机上不够，改成等 relay 事件。" }, createdAt: EARLIER },
   { itemNumber: 2, id: 3, kind: "link", actor: "host",
-    data: { kind: "task", reference: "task-1" }, createdAt: EARLIER },
-  { itemNumber: 2, id: 4, kind: "task_stage", actor: "bot",
+    data: { kind: "task", reference: "task-1", taskTitle: "把偶发超时的测试改成等事件" },
+    createdAt: EARLIER },
+  { itemNumber: 2, id: 4, kind: "task_stage", actor: "host",
     data: { stage: "person/accept", taskTitle: "把偶发超时的测试改成等事件" }, createdAt: NOW },
-  { itemNumber: 2, id: 5, kind: "comment", actor: "person",
+  { itemNumber: 2, id: 5, kind: "link", actor: "bot",
+    data: { kind: "pr", reference: "https://github.com/minih-git/device-relay/pull/412" },
+    createdAt: NOW },
+  { itemNumber: 2, id: 6, kind: "comment", actor: "person",
     data: { text: "PR 挂了就行，我等 CI。" }, createdAt: NOW },
 ];
 
