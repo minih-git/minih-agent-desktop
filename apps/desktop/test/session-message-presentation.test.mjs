@@ -58,11 +58,14 @@ function loadComponent(name, extras = {}) {
     },
     "./ActionBarSlots": { ActionSlotSide: () => null },
     "../../../plugins/renderer-slots/slot-message": { slotMessage: () => undefined },
-    // The row renders the user's own order through the shared placement helper,
-    // and an item message through its own card; this file is about the former, so
-    // the card is a stub that draws nothing.
-    "@minih-agent/shared": { splitInlineContent, parseItemMail: () => null },
-    "../../bots/BotItemMailCard": { BotItemMailCard: () => null },
+    // What the host said to a bot renders through its own card; this file is
+    // about the user's own message order, so the card is a stub that draws
+    // nothing and no row here claims to be a host message.
+    "@minih-agent/shared": { splitInlineContent, parseItemMail: () => null, parseBotWake: () => null },
+    "../../bots/BotWakeCard": {
+      BotWakeCard: () => null,
+      isBotWakeMessage: () => false,
+    },
     ...extras,
   };
   const module = { exports: {} };

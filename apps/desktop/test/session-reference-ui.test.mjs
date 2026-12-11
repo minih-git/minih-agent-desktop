@@ -119,9 +119,9 @@ const { MessageRow } = load(new URL("../src/features/chat/transcript/MessageRow.
   "react/jsx-runtime": jsxRuntime,
   "react-i18next": { useTranslation: () => ({ t, i18n: { language: locale } }) },
   "@minih-agent/shared": await import("@minih-agent/shared"),
-  // An item message has its own card; this file is about session references, so
-  // the card is a stub that draws nothing.
-  "../../bots/BotItemMailCard": { BotItemMailCard: () => null },
+  // What the host said to a bot has its own card; this file is about session
+  // references, so the card is a stub that draws nothing.
+  "../../bots/BotWakeCard": { BotWakeCard: () => null, isBotWakeMessage: () => false },
   "../../../hooks/use-preview-target": { useOpenChatFileRef: () => () => {} },
   "../../../lib/chat-links": { splitChatText: () => [] },
   "../../../components/Markdown": { Markdown: ({ source }) => source },

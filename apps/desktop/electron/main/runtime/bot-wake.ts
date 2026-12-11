@@ -11,10 +11,10 @@
  * [PROTOCOL]: 变更时更新此头部，然后检查 AGENTS.md
  */
 
-import type { BotItemsChangedEvent } from "@minih-agent/shared";
+import type { BotItemsChangedEvent, BotWakeData, BotWakeItem } from "@minih-agent/shared";
 
-/** One line of an item update, as the host composed it. */
-export type WakeItemLine = Record<string, unknown>;
+/** One line of an item update, in the shape the card reads. */
+export type WakeItemLine = BotWakeItem;
 
 /** What the host still owes for one bot's items. */
 export type WakeItemBatch = {
@@ -39,18 +39,14 @@ export type WakeWaitBatch = {
   waitIds: string[];
 };
 
-/** The structured block a card renders. The model is told it is data. */
-export type WakeData = {
-  version: 1;
-  items: WakeItemLine[];
-  waits: Array<{
-    id: string;
-    title: string;
-    reason: { kind: string; at?: number; stage?: string };
-    prompt: string;
-    itemNumber?: number;
-  }>;
-};
+/**
+ * The structured block a card renders. The model is told it is data.
+ *
+ * The shape is `packages/shared/src/bot-wake.ts`'s, not a second copy of it:
+ * the composer and the parser must agree field for field, and a type declared
+ * on each side is one that eventually disagrees with itself.
+ */
+export type WakeData = BotWakeData;
 
 export type WakeMessage = {
   botSessionId: string;

@@ -441,10 +441,10 @@ async function scene(kind) {
     mount(shell());
     // The product's own card, drawn by the real row: the message it renders is
     // the one host-core composed, and it says so in the app's words.
-    const card = await until(() => document.querySelector("[data-bot-item-mail]"),
+    const card = await until(() => document.querySelector("[data-bot-wake]"),
       "the item message card");
-    check(card.getAttribute("data-bot-item-mail") === String(ITEM_MAIL.lines.length),
-      "the card drew " + card.getAttribute("data-bot-item-mail") + " lines, host-core sent "
+    check(card.getAttribute("data-bot-wake") === String(ITEM_MAIL.lines.length),
+      "the card drew " + card.getAttribute("data-bot-wake") + " lines, host-core sent "
       + ITEM_MAIL.lines.length);
     const cardText = card.textContent;
     // The template is a protocol message, not product copy: a person reading the
@@ -456,10 +456,10 @@ async function scene(kind) {
     check(ITEM_MAIL.lines.every((line) => cardText.includes("#" + line.number)),
       "a line does not name its item: " + cardText);
     // The raw text is behind a disclosure, closed by default.
-    const toggle = card.querySelector(".bot-item-mail-toggle");
+    const toggle = card.querySelector(".bot-wake-toggle");
     check(toggle, "the card has no disclosure for the raw text");
     check(toggle.getAttribute("aria-expanded") === "false", "the raw text starts expanded");
-    check(!card.querySelector(".bot-item-mail-raw"), "the raw text is drawn before it is opened");
+    check(!card.querySelector(".bot-wake-raw"), "the raw text is drawn before it is opened");
     return;
   }
   if (kind === "quiet") {
