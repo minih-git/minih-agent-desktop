@@ -267,7 +267,7 @@ mod tests {
             &db,
             &json!({
                 "sourceSessionId": sender,
-                "pluginId": "builtin:session-messaging",
+                "pluginId": super::super::BUILTIN_OWNER,
                 "content": "Fix the login timeout",
                 "idempotencyKey": "carried",
                 "notifyOnCompletion": false,
@@ -295,7 +295,7 @@ mod tests {
             &db,
             &json!({
                 "sourceSessionId": sender,
-                "pluginId": "builtin:session-messaging",
+                "pluginId": super::super::BUILTIN_OWNER,
                 "content": "Do it",
                 "idempotencyKey": "bad",
                 "mandate": {"version": 1, "permissionMode": "inherit"},
@@ -356,7 +356,7 @@ mod tests {
             &db,
             &json!({
                 "sourceSessionId": sender,
-                "pluginId": "builtin:session-messaging",
+                "pluginId": super::super::BUILTIN_OWNER,
                 "content": "Fix the login timeout",
                 "idempotencyKey": "narrow-card",
                 "mandate": with_mode(&card("task-1"), "ask"),
@@ -412,7 +412,7 @@ mod tests {
             &db,
             &json!({
                 "sourceSessionId": sender,
-                "pluginId": "builtin:session-messaging",
+                "pluginId": super::super::BUILTIN_OWNER,
                 "content": "Fix the login timeout",
                 "idempotencyKey": "wide-card",
                 "mandate": with_mode(&card("task-2"), "auto"),
@@ -503,7 +503,7 @@ mod tests {
     ) -> Result<crate::session_collaboration::Message> {
         let mut payload = json!({
             "sourceSessionId": source,
-            "pluginId": "builtin:session-messaging",
+            "pluginId": super::super::BUILTIN_OWNER,
             "content": "Fix the login timeout",
             "idempotencyKey": key,
             "notifyOnCompletion": false,

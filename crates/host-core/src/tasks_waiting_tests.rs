@@ -511,6 +511,274 @@ fn reassigning_creates_the_work_under_the_other_employee() {
     assert!(after.archived_at.is_none());
 }
 
+/// One employee that runs at a stated permission mode, so a test can hand work
+/// up or down the range the delivery's ceiling has to follow.
+fn employee_at(db: &Database, name: &str, mode: &str) -> String {
+    sessions::create_session_with_options(
+        db,
+        sessions::SessionCreateOptions {
+            title: Some(name.into()),
+            mode: Some("agent".into()),
+            permission_mode: Some(mode.into()),
+            role: Some("bot".into()),
+            bot_profile_json: Some(
+                json!({ "name": name, "permissionMode": mode, "mustAsk": [], "observe": false })
+                    .to_string(),
+            ),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id
+}
+
+/// What a person does before handing the work over: the task reports itself
+/// stuck, which is the only way a blocked card appears.
+fn stuck(db: &Database, task: &tasks::Task) {
+    tasks::report_blocked(
+        db,
+        &json!({
+            "sessionId": task.session_id,
+            "status": "blocked",
+            "where": "缺 staging 凭据",
+            "tried": "问了两次",
+            "suggestion": "换个能拿到凭据的人",
+        }),
+    )
+    .unwrap();
+}
+
+/// The reassignment the person asked for, as the host answers it.
+fn reassign(db: &Database, task: &tasks::Task, employee: &str) -> serde_json::Value {
+    tasks::reassign(
+        db,
+        &json!({ "taskId": task.id, "employeeSessionId": employee }),
+    )
+    .unwrap()
+}
+
+/// How many ledger rows a session has waiting for a turn.
+fn queued_to(db: &Database, session_id: &str) -> i64 {
+    db.conn()
+        .query_row(
+            "SELECT COUNT(*) FROM session_collaboration_messages
+              WHERE target_session_id=?1 AND status='queued'",
+            rusqlite::params![session_id],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+/// A reassignment writes its own delivery, and the ordinary claim starts it.
+///
+/// Before this, Main sent a second `session.collaboration.send` with a fabricated
+/// `sourceTurnId`, which the host refuses as `sending turn is no longer active`:
+/// the new task was created and never ran. The delivery is now written by the
+/// same transaction that creates the task, so the assignee is the requester and
+/// there is nothing to fabricate.
+#[test]
+fn a_reassignment_writes_the_delivery_that_starts_the_new_task() {
+    let (_dir, db) = database();
+    let sender = employee(&db, "调度员");
+    let owner = employee(&db, "Router 后端");
+    let other = employee(&db, "界面");
+    let task = dispatched_task(&db, &sender, &owner, "Fix the login timeout");
+    stuck(&db, &task);
+
+    let reassigned = reassign(&db, &task, &other);
+    let delivery = &reassigned["delivery"];
+    let new_session = reassigned["task"]["sessionId"].as_str().unwrap();
+    let delivery_id = delivery["id"].as_str().unwrap();
+    assert_eq!(delivery["status"], json!("queued"));
+    assert_eq!(delivery["kind"], json!("task"));
+    assert_eq!(delivery["pluginId"], json!("builtin:session-messaging"));
+    assert_eq!(delivery["sourceSessionId"], json!(owner), "还是原来的出处");
+    assert_eq!(delivery["targetSessionId"], json!(new_session));
+    assert_eq!(
+        delivery["content"],
+        json!("Fix the login timeout"),
+        "the goal travels with the work"
+    );
+    assert_eq!(delivery["notifyOnCompletion"], json!(false));
+    assert!(
+        delivery.get("mandate").is_none(),
+        "a reassignment carries no confirmed card"
+    );
+    assert_eq!(reassigned["task"]["deliveryId"], json!(delivery_id));
+
+    // The claim Main performs now succeeds, which is what "the work starts" means.
+    let turn =
+        session_collaboration::begin_turn(&db, new_session, delivery_id, None, None).unwrap();
+    assert!(!turn.is_empty());
+    let moved = tasks::get_task(&db, reassigned["task"]["id"].as_str().unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(stage_of(&db, &moved), "working");
+}
+
+/// The ceiling follows the **new** employee, not the one the work left.
+///
+/// A reassignment is a new dispatch: the person picked an employee, and the new
+/// task runs at that employee's own mode. Reading the departing employee's mode
+/// would let a wider assignee be refused, which is precisely the case a
+/// reassignment exists for.
+#[test]
+fn a_reassigned_delivery_runs_at_the_new_employees_mode() {
+    let (_dir, db) = database();
+    let sender = employee(&db, "调度员");
+    let narrow = employee_at(&db, "Router 后端", "ask");
+    let wide = employee_at(&db, "界面", "accept-edits");
+    let task = dispatched_task(&db, &sender, &narrow, "Fix the login timeout");
+    stuck(&db, &task);
+
+    let reassigned = reassign(&db, &task, &wide);
+    let delivery = &reassigned["delivery"];
+    assert_eq!(delivery["permissionCeiling"], json!("accept-edits"));
+    let turn = session_collaboration::begin_turn(
+        &db,
+        reassigned["task"]["sessionId"].as_str().unwrap(),
+        delivery["id"].as_str().unwrap(),
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(!turn.is_empty());
+}
+
+/// Nobody is woken when reassigned work finishes: the person who handed it over
+/// follows the task card, and the employee it left has nothing to do with it.
+#[test]
+fn finished_reassigned_work_wakes_nobody() {
+    let (_dir, db) = database();
+    let sender = employee(&db, "调度员");
+    let owner = employee(&db, "Router 后端");
+    let other = employee(&db, "界面");
+    let task = dispatched_task(&db, &sender, &owner, "Fix the login timeout");
+    stuck(&db, &task);
+    let reassigned = reassign(&db, &task, &other);
+    let new_session = reassigned["task"]["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let delivery_id = reassigned["delivery"]["id"].as_str().unwrap().to_string();
+
+    let turn =
+        session_collaboration::begin_turn(&db, &new_session, &delivery_id, None, None).unwrap();
+    sessions::end_turn(&db, &turn, "completed", None, None, false).unwrap();
+    let receipt = session_collaboration::settle_turn(&db, &turn).unwrap();
+    assert!(
+        receipt.is_none(),
+        "a receipt would wake the departing employee"
+    );
+    assert_eq!(queued_to(&db, &owner), 0);
+    assert_eq!(queued_to(&db, &task.employee_session_id), 0);
+    let moved = tasks::get_task(&db, reassigned["task"]["id"].as_str().unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(moved.stage, "person/accept");
+}
+
+/// A restart keeps who the work is reported to: reassigned work that was
+/// interrupted and started again still wakes nobody, while a card-dispatched
+/// task keeps reporting its result to its requester.
+#[test]
+fn a_restart_keeps_the_original_notification_choice() {
+    let (_dir, db) = database();
+    let sender = employee(&db, "调度员");
+    let owner = employee(&db, "Router 后端");
+    let other = employee(&db, "界面");
+    // A reassigned task, interrupted while it ran.
+    let task = dispatched_task(&db, &sender, &owner, "Fix the login timeout");
+    stuck(&db, &task);
+    let reassigned = reassign(&db, &task, &other);
+    let reassigned_task = reassigned["task"]["id"].as_str().unwrap().to_string();
+    let reassigned_session = reassigned["task"]["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let reassigned_delivery = reassigned["delivery"]["id"].as_str().unwrap().to_string();
+    session_collaboration::begin_turn(&db, &reassigned_session, &reassigned_delivery, None, None)
+        .unwrap();
+    // A task a confirmed card dispatched, also interrupted: its result is the
+    // requester's business, so it must keep reporting one.
+    let card_task = dispatched_task(
+        &db,
+        &employee(&db, "调度员"),
+        &employee(&db, "Router 后端"),
+        "Fix the cache invalidation",
+    );
+    // A card-dispatched delivery reports its result, so a restart of it must too.
+    db.conn()
+        .execute(
+            "UPDATE session_collaboration_messages SET notify_on_completion=1 WHERE id=?1",
+            rusqlite::params![card_task.delivery_id.as_deref().unwrap()],
+        )
+        .unwrap();
+    session_collaboration::begin_turn(
+        &db,
+        &card_task.session_id,
+        card_task.delivery_id.as_deref().unwrap(),
+        None,
+        None,
+    )
+    .unwrap();
+
+    session_collaboration::recover(&db).unwrap();
+
+    let restarted = session_collaboration::handle_task(
+        &db,
+        "task.restart",
+        &json!({ "taskId": reassigned_task }),
+    )
+    .unwrap();
+    assert_ne!(restarted["delivery"]["id"], json!(reassigned_delivery));
+    assert_eq!(
+        restarted["delivery"]["notifyOnCompletion"],
+        json!(false),
+        "the departing employee is still not the requester"
+    );
+
+    let again =
+        session_collaboration::handle_task(&db, "task.restart", &json!({ "taskId": card_task.id }))
+            .unwrap();
+    assert_eq!(again["delivery"]["notifyOnCompletion"], json!(true));
+}
+
+/// The same reassignment written twice is one delivery: the second write answers
+/// the row the first one made instead of starting the work twice.
+#[test]
+fn a_repeated_reassignment_writes_one_delivery() {
+    let (_dir, db) = database();
+    let sender = employee(&db, "调度员");
+    let owner = employee(&db, "Router 后端");
+    let other = employee(&db, "界面");
+    let task = dispatched_task(&db, &sender, &owner, "Fix the login timeout");
+    stuck(&db, &task);
+    let first = reassign(&db, &task, &other);
+    let new_task = tasks::get_task(&db, first["task"]["id"].as_str().unwrap())
+        .unwrap()
+        .unwrap();
+    // A retried request names the same pair, which is what its idempotency key is.
+    let again = session_collaboration::reassign_delivery_for_test(
+        &db,
+        &task,
+        &new_task,
+        "Fix the login timeout",
+    )
+    .unwrap();
+    assert_eq!(again.id, first["delivery"]["id"].as_str().unwrap());
+    let written: i64 = db
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM session_collaboration_messages
+              WHERE idempotency_key=?1",
+            rusqlite::params![format!("task-reassign:{}:{}", task.id, new_task.id)],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(written, 1);
+}
+
 /// Only an employee's work is a task: a conversation has no stage to move, and a
 /// request in one is not the person's problem.
 #[test]

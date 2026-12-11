@@ -1485,14 +1485,14 @@ and the notification inbox.
   it is deleted once no file can carry that definition.
 
 ### The four gaps the removal opened
-
 1. **Handing a stuck task to another employee.** `task.reassign` no longer
    proposes a card on a dispatcher conversation. It creates a **new task** under
    the employee the person picked, at `origin = direct`, carrying the original
    goal (the mandate's `goal`, else the person's words, else the title) and the
    same repository, and Main starts its first turn. The click that names the
    employee is the authorization, so there is no second confirmation; the
-   original task is left exactly as it was.
+   original task is left exactly as it was. The delivery that starts the new task
+   is written by the same transaction — see "The delivery a click writes" below.
 2. **A fresh installation with zero employees.** The hiring area is standalone:
    a template, a one-sentence draft or a blank form, and no empty state that
    promises a host-created employee.
@@ -1502,6 +1502,29 @@ and the notification inbox.
 4. **Cross-session messaging wording.** `SessionSend` addresses a session, not a
    steward: its description names the target session and the task id when there
    is one.
+
+### The delivery a click writes
+
+A task the host creates for a person's click — a confirmed card, `task.restart`,
+and now `task.reassign` — is created together with the ledger row that starts it,
+in one transaction, and the answer carries that row so Main can dispatch it. Two
+things follow, and both are load-bearing rather than incidental:
+
+- **Main never sends it.** Sent from Main, the row needed a `sourceTurnId`, and
+  the host's hop budget requires that turn to be running in the sender's session.
+  A client has no such turn, so every reassignment was refused with
+  `PERMISSION_DENIED: sending turn is no longer active` and the new task was
+  created and never ran. The host's own write starts from the default budget and
+  needs no turn, which is the same reason `task.restart` already worked.
+- **The row states who the work reports to.** `notify_on_completion` is `false`
+  for a reassignment — the requester is the person, who follows the task card, and
+  a receipt would wake the employee the work left — and its `permission_ceiling`
+  is the new task session's own effective mode, so a wider assignee is not refused
+  for the departing employee's narrower one. A restart copies the choice from the
+  row it replaces instead of assuming either way. Task inspection, the stage
+  notices, the relay reads and settlement all read `tasks.delivery_id`, so a
+  direct task that now carries a delivery is interrupted, restarted and announced
+  exactly like a card-dispatched one.
 
 ### Schema v41 -> v42
 
@@ -1534,6 +1557,8 @@ a task may do; the delegate tool scope and the `mustAsk` gate stay the boundary.
 | A stage change reaches the person at most once | **Yes** — one inbox row under a `(task, stage, stage_seq)` key | `session_collaboration/notices.rs` |
 | The inspection writes one row per finding and nothing when all is well | **Yes** — keyed by `(task, condition, batch)` | `notices::inspection`, `task_inspection.rs` |
 | Reassigning creates a task under the new employee and leaves the old one alone | **Yes** — one transaction, `origin = direct`, no archive | `task_stage::reassign` |
+| Reassignment writes the delivery that starts its new task, and Main only starts it | **Yes** — one transaction, `notify_on_completion=false`, ceiling from the new session, idempotent per task pair | `session_collaboration::reassign`, `tasks_waiting_tests` |
+| A restart keeps who the work reports to | **Yes** — copies `notify_on_completion` from the row it replaces | `session_collaboration::restart` |
 | A v41 file upgrades without losing a session or its profile | **Yes** — one UPDATE, FK delta check, v42 stamp | `db/steward_profile_migration.rs` |
 
 ## Removing the employee settings section (2026-11, D692)

@@ -19,7 +19,7 @@
  */
 
 import type { TaskStage } from "./bot-session.js";
-import type { SessionMessageStatus } from "./session-collaboration.js";
+import type { SessionCollaborationMessage, SessionMessageStatus } from "./session-collaboration.js";
 
 /** Who started the task. */
 export const TASK_ORIGINS = ["steward", "direct"] as const;
@@ -648,8 +648,18 @@ export type TaskReassignRequest = {
   reason?: string;
 };
 
+/**
+ * What the host answers when the work has been handed over.
+ *
+ * `delivery` is the ledger row the host wrote in the same transaction, the way
+ * `task.restart` answers: the new task exists and is `queued`, and Main starts
+ * it by dispatching this row. A reassignment that answered without one would
+ * leave the work queued forever, which is what happened while Main tried to
+ * send that row itself.
+ */
 export type TaskReassignResult = {
   task: TaskView;
+  delivery: SessionCollaborationMessage;
 };
 
 /**

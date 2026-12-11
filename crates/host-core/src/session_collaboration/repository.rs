@@ -164,7 +164,11 @@ pub(super) fn insert(db: &Database, message: &Message, key: &str) -> Result<()> 
 }
 
 /// Same statement, on a connection the caller may already hold in a transaction.
-pub(super) fn insert_on(conn: &rusqlite::Connection, message: &Message, key: &str) -> Result<()> {
+///
+/// Crate visibility, not module: `task.restart` and `task.reassign` each write
+/// the delivery that starts their work inside the transaction that creates or
+/// re-points the task, so the two cannot be half written.
+pub(crate) fn insert_on(conn: &rusqlite::Connection, message: &Message, key: &str) -> Result<()> {
     conn.execute(
         "INSERT INTO session_collaboration_messages
         (id,plugin_id,source_session_id,source_title,target_session_id,target_title,kind,content,
@@ -317,7 +321,7 @@ pub(super) fn remaining_hops(db: &Database, source: &str, turn: Option<&str>) ->
         "SELECT m.remaining_hops FROM session_collaboration_messages m JOIN turns t ON m.turn_id=t.id
          WHERE t.session_id=?1 AND t.status='running' AND (?2 IS NULL OR t.id=?2) LIMIT 1",
         params![source, turn], |row| row.get(0)).optional()?;
-    let budget = remaining.map_or(32, |remaining| remaining - 1);
+    let budget = remaining.map_or(super::DEFAULT_HOPS, |remaining| remaining - 1);
     if budget < 1 {
         return Err(anyhow!(
             "LIMIT_EXCEEDED: autonomous communication limit reached; await user input"

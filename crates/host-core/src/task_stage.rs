@@ -695,6 +695,9 @@ pub fn reassign(db: &Database, input: &Value) -> Result<Value> {
         })
         .unwrap_or_else(|| task.title.clone());
     let tx = db.conn().unchecked_transaction()?;
+    // Two rows, one commit: the task under its new employee and the delivery
+    // that starts it. The goal is cloned because the delivery is the copy that
+    // has to outlive this call — it is what the new employee runs.
     let created = crate::tasks::create_in(
         db,
         &tx,
@@ -704,7 +707,7 @@ pub fn reassign(db: &Database, input: &Value) -> Result<Value> {
             origin: "direct",
             project_path: task.project_path.clone(),
             branch: None,
-            source_utterance: Some(goal),
+            source_utterance: Some(goal.clone()),
             delivery_id: None,
             // The new employee's own mode: no card was confirmed here, so there
             // is nothing narrower to run at.
@@ -718,10 +721,15 @@ pub fn reassign(db: &Database, input: &Value) -> Result<Value> {
             worker_definition: None,
         },
     )?;
+    let delivery =
+        crate::session_collaboration::reassign::write_in(db, &tx, &task, &created, &goal)?;
     tx.commit()?;
+    // Re-read both rows: the delivery the write just made is what re-points the
+    // task, and the answer must show the task as it now stands.
     Ok(json!({
-        "task": created,
-        "reassignedFrom": task,
+        "task": get_task(db, &created.id)?,
+        "reassignedFrom": get_task(db, &task.id)?,
+        "delivery": delivery,
     }))
 }
 
