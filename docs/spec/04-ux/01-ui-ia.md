@@ -360,9 +360,9 @@ because every write emits `botItemsChanged` and an answer also emits
 
 The item detail page replaces the list inside the same tab, with `‹ 全部事项` to
 come back: title, state, `#number` and creation time, what this is, what finishing
-means, where it came from, the work and links hanging off it (a worker shows its
-stage and opens its own conversation; a pull request opens outside), the
-the timeline with four actor marks (bot, you, system, worker), a comment field, and
+means, the work and links hanging off it (a worker shows its stage in the app's
+own word and opens its own conversation; a pull request opens outside), the
+timeline with four actor marks (bot, you, system, worker), a comment field, and
 「取消这件事」behind a second confirmation. An item with a live worker says so
 **before** the click — the guard is a sentence with the worker's name, not an
 error after the attempt.

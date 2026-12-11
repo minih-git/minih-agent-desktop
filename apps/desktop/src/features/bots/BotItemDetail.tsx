@@ -75,16 +75,6 @@ export function BotItemDetail({
           <p className="bot-item-detail-text">{item.doneMeans}</p>
         </section>
       ) : null}
-      <section className="bot-item-detail-section">
-        <h4>{t("bots.items.detailOriginHeading")}</h4>
-        {/* "In the Home Chat" / "From a briefing": a sentence about where it came
-            from, not a repeat of the heading. */}
-        <p className="bot-item-detail-text">
-          {item.originSessionId
-            ? t("bots.items.detailOriginChat")
-            : t("bots.items.detailOriginBriefing")}
-        </p>
-      </section>
 
       {detail.links.length > 0 ? (
         <section className="bot-item-detail-section">
@@ -227,7 +217,9 @@ function LinkRow({
         <span className="bot-item-link-label">
           {t("bots.items.detailLinkWorker")}: {link.taskTitle ?? link.reference}
         </span>
-        <span className="bot-item-link-stage">{link.taskStage ?? ""}</span>
+        <span className="bot-item-link-stage">
+          {stageWord(link.taskStage ?? "", t)}
+        </span>
         {link.taskSessionId && onOpenSession ? (
           <button
             type="button"

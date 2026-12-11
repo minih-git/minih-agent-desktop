@@ -373,3 +373,105 @@ fn an_actor_and_a_link_kind_round_trip() {
     assert_eq!(Actor::parse("system"), None);
     assert_eq!(LinkKind::parse("branch"), None);
 }
+
+// ---- mail: the picture's input is the product's own bytes ----------------
+
+/// Record the item message the screenshots are drawn from.
+///
+/// The card in the panel is only worth a screenshot if the words above it are the
+/// words the product sends. This writes the two facts the scene is about through
+/// the real paths — the worker's stage through `hooks::on_task_stage` (which is
+/// what `task_stage::move_stage` calls, inside its own transaction) and the pull
+/// request through the same `write_event` the `link` action makes — then composes
+/// with the real `mail::compose` and writes the result to
+/// `fixtures/item-mail.fixture.json`.
+///
+/// Ignored on purpose: it rewrites a tracked file, so it runs when a template
+/// changes rather than on every `cargo test`. The integration test below reads
+/// the same file and fails if the two ever disagree, which is what keeps the
+/// recorded bytes honest.
+#[test]
+#[ignore = "rewrites crates/host-core/fixtures/item-mail.fixture.json"]
+fn item_mail_fixture_is_recorded_from_the_real_write_path() {
+    let (_dir, db) = database();
+    let recorded = record_item_mail(&db);
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("fixtures")
+        .join("item-mail.fixture.json");
+    std::fs::write(
+        &path,
+        serde_json::to_string_pretty(&recorded).unwrap() + "\n",
+    )
+    .unwrap();
+}
+
+/// The scene's two facts, written the way the product writes them, then composed.
+///
+/// The item's number is 2 because the picture shows a bot with more than one
+/// promise: a ledger that only ever held `#1` would hide a numbering bug rather
+/// than show it.
+#[allow(dead_code)]
+fn record_item_mail(db: &Database) -> serde_json::Value {
+    bot(db, "bot-shipwatch");
+    store::insert_item(
+        db.conn(),
+        "bot-shipwatch",
+        None,
+        "把偶发超时的测试改成等事件",
+        None,
+        None,
+    )
+    .unwrap();
+    // A second promise, so the item in the picture carries number 2 — the record
+    // has to show the numbering the product would give it.
+    let item = store::insert_item(
+        db.conn(),
+        "bot-shipwatch",
+        None,
+        "把偶发超时的测试改成等事件",
+        None,
+        None,
+    )
+    .unwrap();
+    // The worker the bot dispatched. It was running when the stage moved, so the
+    // hook has a change to announce rather than a row that already says this.
+    let task_id = "task-relay-timeout";
+    task(db, task_id, "bot-shipwatch", "working", Some(&item.id));
+    db.conn()
+        .execute(
+            "UPDATE tasks SET title = '把偶发超时的测试改成等事件' WHERE id = ?1",
+            rusqlite::params![task_id],
+        )
+        .unwrap();
+    super::hooks::on_task_stage(db.conn(), task_id, "person/accept", 1).unwrap();
+    // The pull request the worker attached, through the same `write_event` call.
+    let reference = "https://github.com/minih-git/device-relay/pull/412";
+    store::add_link(db.conn(), &item.id, "pr", reference).unwrap();
+    store::write_event(
+        db.conn(),
+        &item.id,
+        "link",
+        Actor::Bot,
+        &serde_json::json!({ "kind": "pr", "reference": reference }),
+        // Owed, so the bot hears about it: the timeline entry and the delivery are
+        // two facts, and this message carries the second.
+        Some("owed"),
+        None,
+    )
+    .unwrap();
+
+    let events = store::owed_events(db.conn(), 10).unwrap();
+    let batches = super::mail::compose(&events);
+    assert_eq!(batches.len(), 1, "one bot, one message");
+    let batch = &batches[0];
+    serde_json::json!({
+        "_why": "Recorded from the real write path (hooks::on_task_stage + the link \
+                 write_event) and the real mail::compose. `cargo test -p host-core \
+                 item_mail_fixture_is_recorded -- --ignored` rewrites it.",
+        "botSessionId": batch.bot_session_id,
+        "idempotencyKey": batch.idempotency_key,
+        "item": { "number": item.number, "title": item.title },
+        "text": batch.text,
+        "lines": batch.lines,
+    })
+}

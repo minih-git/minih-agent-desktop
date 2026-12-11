@@ -976,8 +976,21 @@
 }
 
 .bot-item-link-stage {
+  flex: 0 0 auto;
   color: var(--ds-text-muted);
   font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+/*
+ * The link row's button keeps its own words on one line: "打开会话" broke in two
+ * at 380px because nothing told it not to, and a two-line button next to a
+ * one-line label reads as a layout accident. The label above gives up width long
+ * before this does.
+ */
+.bot-item-link .bot-item-detail-button {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .bot-item-link-url {

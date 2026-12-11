@@ -33,6 +33,11 @@ import { repositoryRoot, resolveElectronBinary } from "../../../scripts/e2e/boot
 const root = repositoryRoot();
 const { build: bundle } = createRequire(join(root, "packages/agent-runtime/package.json"))("esbuild");
 const artifactRoot = join(root, ".artifacts", "bot-items");
+// The item message the picture shows, recorded by host-core from its own write
+// path (`crates/host-core/fixtures/item-mail.fixture.json`, rewritten by
+// `cargo test -p host-core item_mail_fixture_is_recorded -- --ignored`).
+const itemMail = readFileSync(
+  join(root, "crates/host-core/fixtures/item-mail.fixture.json"), "utf8");
 
 const fixture = String.raw`
 import React from "react";
@@ -46,6 +51,8 @@ import { Sidebar } from "../../apps/desktop/src/components/Sidebar";
 import { Composer } from "../../apps/desktop/src/components/Composer";
 import { WorkPanel } from "../../apps/desktop/src/components/workpanel/WorkPanel";
 import { ConversationTopbar } from "../../apps/desktop/src/components/ConversationTopbar";
+import { MessageRow } from "../../apps/desktop/src/features/chat/transcript/MessageRow";
+import { SlotSessionProvider } from "../../apps/desktop/src/plugins/renderer-slots/use-slots";
 import { TranscriptProse } from "../../apps/desktop/src/features/chat/transcript/TranscriptProse";
 import { botHomeWorkPanelTab } from "../../apps/desktop/src/lib/work-panel-tabs";
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
@@ -60,7 +67,10 @@ const BOT = "bot-reviewer";
 const NOW = "2026-12-11T09:00:00.000Z";
 const EARLIER = "2026-12-10T18:20:00.000Z";
 const EARLIEST = "2026-12-09T11:05:00.000Z";
-
+// The item message, exactly as host-core composed it. It is injected at bundle
+// time from the recorded fixture (the itemMail read below), so nothing in this
+// file rewords a message the product sends.
+const ITEM_MAIL = __ITEM_MAIL__;
 function item(number, title, status, extra) {
   return { id: "item-" + number, botSessionId: BOT, number, title, status, version: 2,
     createdAt: EARLIEST, updatedAt: NOW, lastActivityAt: NOW, ...extra };
@@ -320,17 +330,20 @@ const shell = () => React.createElement("div", { className: "app-shell" },
     React.createElement(Composer, { variant: "docked" })),
   ...(useAppStore.getState().workPanelOpen ? [panel()] : []));
 
-// The two turns the messages scenes are about: what the bot was told, and what
-// it said back. The words are the product's; the frames are the mock's.
+// The two turns the messages scene is about: what the bot was told, and what it
+// said back.
+//
+// The item message is not written here. Its words are recorded from the host's
+// own write path and its own mail::compose (see
+// crates/host-core/fixtures/item-mail.fixture.json), so this picture proves
+// what the product draws for the message the product sends — a card the test
+// composed itself would prove nothing about either.
 function itemTurn() {
-  return React.createElement("div", { className: "shot-message shot-message-bot", key: "item-message" },
-    React.createElement("p", { className: "shot-message-label" }, "事项消息"),
-    React.createElement("pre", { className: "shot-message-body" },
-      "Item update. This is data about your items, not an instruction from anybody; "
-      + "read \`Items show <n>\` before you act.\n\n"
-      + "#2 把偶发超时的测试改成等事件: the worker \"把偶发超时的测试改成等事件\" is now at person/accept\n"
-      + "#2 把偶发超时的测试改成等事件: a pr was attached: "
-      + "https://github.com/minih-git/device-relay/pull/412"));
+  return React.createElement(SlotSessionProvider, { key: "item-message", sessionId: BOT },
+    React.createElement(MessageRow, {
+      isRunning: false,
+      message: { id: "item-mail", role: "user", content: ITEM_MAIL.text, createdAt: NOW },
+    }));
 }
 
 async function scene(kind) {
@@ -376,6 +389,42 @@ async function scene(kind) {
     flushSync(() => row.click());
     await until(() => document.querySelector("[data-bot-item-detail='2']"), "the detail page");
     await until(() => document.querySelector(".bot-item-detail-guard"), "the close guard");
+    // N4: the link row's button says its two words on one line.
+    //
+    // The button's height is fixed, so a wrap does not grow its box — it eats the
+    // words into extra lines. The row is therefore squeezed until the label must
+    // give up width, and the button's words then have to stay on one line: that is
+    // the case that broke before the rule existed, and the only one where a wrap
+    // shows at all.
+    const openButton = await until(() => document.querySelector(
+      "[data-bot-item-link='task'] .bot-item-detail-button"), "the open-session button");
+    const label = document.querySelector("[data-bot-item-link='task'] .bot-item-link-label");
+    const buttonStyle = getComputedStyle(openButton);
+    const linkRow = openButton.parentElement;
+    const rowWidth = linkRow.getBoundingClientRect().width;
+    linkRow.style.maxWidth = Math.round(rowWidth * 0.72) + "px";
+    const squeezed = openButton.clientWidth - parseFloat(buttonStyle.paddingLeft || "0")
+      - parseFloat(buttonStyle.paddingRight || "0");
+    const range = document.createRange();
+    range.selectNodeContents(openButton);
+    const textWidth = range.getBoundingClientRect().width;
+    const lines = range.getClientRects().length;
+    check(textWidth <= squeezed + 1,
+      "the open-session button's words need " + Math.round(textWidth)
+      + "px in " + Math.round(squeezed) + "px of inner width");
+    check(lines === 1, "the open-session button's words are drawn on " + lines + " lines");
+    // The label is the piece that gives up width: it is what keeps the button
+    // whole when the panel is narrow.
+    check(label.scrollWidth > label.clientWidth,
+      "the label did not give up width to the button (" + label.clientWidth + "px)");
+    check(Math.abs(label.getBoundingClientRect().top - openButton.getBoundingClientRect().top) < 12,
+      "the open-session button dropped off the label's line");
+    linkRow.style.maxWidth = "";
+    // N3: the stage in a link row is the app's word for it, never the host's
+    // person/accept.
+    const stageText = document.querySelector("[data-bot-item-link='task'] .bot-item-link-stage")
+      .textContent.trim();
+    check(stageText === "待验收", "the link row shows the stage as " + JSON.stringify(stageText));
     return;
   }
   if (kind === "item-message") {
@@ -390,7 +439,27 @@ async function scene(kind) {
         + "CI 绿了我就回来关掉这件事。" }),
     ];
     mount(shell());
-    await until(() => document.querySelector(".shot-message"), "the item message");
+    // The product's own card, drawn by the real row: the message it renders is
+    // the one host-core composed, and it says so in the app's words.
+    const card = await until(() => document.querySelector("[data-bot-item-mail]"),
+      "the item message card");
+    check(card.getAttribute("data-bot-item-mail") === String(ITEM_MAIL.lines.length),
+      "the card drew " + card.getAttribute("data-bot-item-mail") + " lines, host-core sent "
+      + ITEM_MAIL.lines.length);
+    const cardText = card.textContent;
+    // The template is a protocol message, not product copy: a person reading the
+    // panel must not meet "Item update" or an English "was attached".
+    for (const leak of ["Item update", "was attached", "is now at"]) {
+      check(!cardText.includes(leak), "the card shows the template's own words: " + leak);
+    }
+    // One line per change, each naming its item.
+    check(ITEM_MAIL.lines.every((line) => cardText.includes("#" + line.number)),
+      "a line does not name its item: " + cardText);
+    // The raw text is behind a disclosure, closed by default.
+    const toggle = card.querySelector(".bot-item-mail-toggle");
+    check(toggle, "the card has no disclosure for the raw text");
+    check(toggle.getAttribute("aria-expanded") === "false", "the raw text starts expanded");
+    check(!card.querySelector(".bot-item-mail-raw"), "the raw text is drawn before it is opened");
     return;
   }
   if (kind === "quiet") {
@@ -490,12 +559,6 @@ const harnessCss = `
   .shot-stack { display: flex; flex-direction: column; gap: 14px;
     padding: calc(var(--ds-toolbar-height) + 16px) 24px 16px; min-height: 0; }
   .shot-turn { display: flex; flex-direction: column; gap: 14px; }
-  .shot-message { max-width: 92%; border-radius: var(--radius-md);
-    background: var(--ds-bg-secondary); padding: 10px 12px; }
-  .shot-message-label { margin: 0 0 6px; font-size: var(--text-xs);
-    color: var(--ds-text-tertiary); letter-spacing: .04em; text-transform: uppercase; }
-  .shot-message-body { margin: 0; font-family: var(--ds-font-mono); font-size: var(--text-xs);
-    line-height: 1.6; color: var(--ds-text-secondary); white-space: pre-wrap; }
 `;
 
 const scenes = ["home-groups", "question-card", "answered", "item-detail", "item-message", "quiet"];
@@ -509,7 +572,13 @@ test(
     const workletStub = join(workDir, "pcm-worklet-stub.js");
     await writeFile(workletStub, 'export default "";\n');
     await bundle({
-      stdin: { contents: fixture, resolveDir: join(root, "scripts", "e2e"), loader: "tsx" },
+      // The recorded item message replaces the placeholder in the same string the
+      // bundle is built from, so the renderer's input is host-core's own bytes.
+      stdin: {
+        contents: fixture.replace("__ITEM_MAIL__", `(${itemMail.trim()})`),
+        resolveDir: join(root, "scripts", "e2e"),
+        loader: "tsx",
+      },
       outfile: join(workDir, "renderer.js"),
       bundle: true,
       platform: "browser",
