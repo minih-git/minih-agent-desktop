@@ -137,6 +137,15 @@ function rendererApi(invoke) {
         i18next: { default: i18n },
       }),
     }),
+    // The item ledger has its own module too (slice 2), with the same two
+    // imports the home one has.
+    "./bot-items-api.js": load("../src/lib/bot-items-api.ts", {
+      "@minih-agent/shared": shared,
+      "./remote-ipc-safety.js": load("../src/lib/remote-ipc-safety.ts", {
+        "@minih-agent/shared": shared,
+        i18next: { default: i18n },
+      }),
+    }),
     "./remote-session-safety": load("../src/lib/remote-session-safety.ts", {}),
   }, {
     window: { minihAgent: bridge },

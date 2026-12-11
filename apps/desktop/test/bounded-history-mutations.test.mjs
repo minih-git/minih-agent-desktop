@@ -183,6 +183,9 @@ test("the real store/API/preload/IPC path uploads bounded ids with more than 64 
     // `api` spreads the bot-home module in; these tests never touch a bot, so it
     // gets the same guard stub and the shared contracts.
     "./bot-home-api.js": { botHomeApi: {} },
+    // Slice 2 spreads the item ledger in as well; the same stub applies, for the
+    // same reason.
+    "./bot-items-api.js": { botItemsApi: {} },
   }, { window: { minihAgent: bridge } });
   const h = harness({ state: { messages: huge }, runtime: { loadFullSessionMessages: async () => huge }, api });
   await h.actions.deleteMessage("u2");

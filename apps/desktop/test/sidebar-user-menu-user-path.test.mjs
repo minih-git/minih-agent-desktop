@@ -28,6 +28,7 @@ const requests = [];
 const pending = [];
 const unexpected = [];
 const employeeReads = [];
+const needsYouReads = [];
 const legacyEmployees = ["前端逻辑", "Super Agent"].map((name, index) => ({
   id: "legacy-employee-" + index, sessionId: "legacy-employee-" + index, title: name, role: "bot",
   profile: { name, permissionMode: "ask", mustAsk: ["deploy", "delete", "spend"], observe: true },
@@ -44,6 +45,10 @@ window.minihAgent = { platform: "linux", on() { return () => {}; },
     if (channel === IPC.invoke.botList || channel === IPC.invoke.taskList) {
       employeeReads.push(channel);
       return Promise.resolve({ ok: true, data: channel === IPC.invoke.botList ? { bots: legacyEmployees } : { tasks: [] } });
+    }
+    if (channel === IPC.invoke.botItemsCall && input?.method === "botItems.needsYou") {
+      needsYouReads.push(input);
+      return Promise.resolve({ ok: true, data: { count: 0, bots: [] } });
     }
     unexpected.push(channel);
     return Promise.resolve({ ok: false, error: { code: "TEST_UNEXPECTED", message: "Unexpected fixture request" } });
@@ -104,6 +109,9 @@ window.employeeSidebarProbe = async ({ theme, locale }) => {
   check(document.querySelector('[data-sidebar-session-row="ordinary-chat"]'), "ordinary conversation remains reachable");
   check(document.querySelector('[data-sidebar-section="projects"]'), "project navigation remains reachable");
   check(employeeReads.every((channel) => channel === IPC.invoke.botList), "the sidebar reads only the bot roster, never tasks");
+  // The badge is one read of 等你 for the whole sidebar, not one per bot row.
+  check(needsYouReads.length === 1, "the sidebar badge reads 等你 once, saw " + needsYouReads.length);
+  check(needsYouReads[0].botSessionId === "", "the badge read spans every bot");
   check(useAppStore.getState().sessions.length === 3, "removing the entry preserves stored session summaries");
 };
 window.userMenuProbe = async ({ theme, locale }) => {
