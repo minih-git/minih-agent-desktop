@@ -961,8 +961,11 @@ promised:
 matches nothing is refused with the list of what does, because "dispatch into the
 project that looked close enough" is how a worker ends up in the wrong
 repository. It then makes one `botItems.startWorker` call, and the host computes
+repository. It then makes one `botItems.startWorker` call, and the host computes
 and writes the permission there: the stricter of the request and the bot's own
-mode, hard-capped at `accept-edits`, with `ask` for a turn Main started itself.
+mode, hard-capped at `accept-edits`, with `ask` when the running turn's own
+`turns.origin` says Main started it. Nobody sends that origin: the host reads the
+turn row, and a turn with no row or no origin is treated as the host's.
 The tool narrows nothing on its own — a pre-chewed value would hide which ceiling
 actually applied — and `task.create` refuses an `itemId`, so this dispatch is the
 only path that can attach work to an item.
@@ -971,6 +974,35 @@ Every write it makes is announced as `botItemsChanged`, so the panel that is ope
 right now re-reads instead of showing a copy the bot has already replaced. Text
 that looks like a credential is refused with `MEMORY_CREDENTIAL_DETECTED`, on
 every field the tool can write.
+
+## A bot's waits
+
+`Wait` is the one tool a bot uses to arrange its own wake-up, and — like `Items` —
+it exists only in a bot's Home Chat (ADR bot-home-items-waits §8). The ceiling
+that declares `BotSoul`, `BotMemory` and `Items` declares it too, and an ordinary
+session's ceiling does not.
+
+| Action | What it does | Risk |
+|---|---|---|
+| `list` | read the armed waits, and the ones that ended in the last seven days | low |
+| `create` | arm one wait: a title, the prompt for the moment it fires, and an event or a deadline | low |
+| `cancel` | drop an armed wait | low |
+
+The tool states no rule of its own, for the same reason `Items` does not: the host
+validates the deadline bound, the fifty-wait ceiling, the one event shape that
+exists today, the item the wait names, the credential check and that the session
+really is a bot's. `create` binds the calling session id from the transport, so a
+tool call cannot arm a wait for another bot.
+
+`by` is an ISO instant, and the description tells the model to derive it from the
+current time and to take the target instant's own offset across a daylight-saving
+change — the host compares numbers, and a person's "3pm" is a local fact. A wait
+that fires reaches the bot as one wake-up turn, never as a tool result: the tool
+returns immediately, and a model that wants to be called back arms a wait instead
+of sleeping inside its turn.
+
+Every write announces `botWaitsChanged`, so the 自动运行 group and an open item's
+detail re-read instead of showing a row the bot has already replaced.
 
 ## Learned memory and history recall
 

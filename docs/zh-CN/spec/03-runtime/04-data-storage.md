@@ -1197,6 +1197,47 @@ CREATE INDEX idx_tasks_item ON tasks(item_id) WHERE item_id IS NOT NULL;
   因此账本没有新增通知 kind，也没有重建 CHECK 约束；前缀正是用来把事项的问题与别的
   提问区分开的东西。
 
+### 4.19i bot_waits —— bot 承诺自己回来的等待（架构 v48）
+
+一个等待一行，外加两列让结算能判断沉默的来源：
+
+```sql
+CREATE TABLE bot_waits (
+  id                  TEXT PRIMARY KEY,
+  bot_session_id      TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  item_id             TEXT REFERENCES bot_items(id) ON DELETE SET NULL,
+  title               TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 120),
+  prompt              TEXT NOT NULL CHECK (length(prompt) BETWEEN 1 AND 2000),
+  on_json             TEXT,          -- 事件过滤；纯截止时间的等待为 NULL
+  by_at               INTEGER,       -- 截止时间（毫秒）
+  expires_at          INTEGER NOT NULL,  -- by_at，或创建时间加七天
+  status              TEXT NOT NULL CHECK (status IN ('armed','fired','cancelled')),
+  fired_reason_json   TEXT,          -- {kind:'event'|'deadline'|'expired', at, event?}
+  mail                TEXT CHECK (mail IN ('owed','sent')),
+  created_turn_origin TEXT CHECK (created_turn_origin IN ('owner','host')),
+  created_at          INTEGER NOT NULL,
+  fired_at            INTEGER,
+  cancelled_at        INTEGER,
+  CHECK (on_json IS NOT NULL OR by_at IS NOT NULL)
+);
+CREATE INDEX idx_bot_waits_armed ON bot_waits(expires_at) WHERE status = 'armed';
+CREATE INDEX idx_bot_waits_owed  ON bot_waits(bot_session_id) WHERE mail = 'owed';
+```
+
+- `status` 没有第四种取值，也没有回头路：`fire` 与 `cancel` 都是对 `status = 'armed'`
+  的条件 `UPDATE`，所以由行决定这次触发是否发生，第二个调用方什么也改不了。
+- `mail` 与 `bot_item_events` 用的是同一套 owed/sent 发件箱，因此触发与投递之间崩溃
+  也不会丢掉这次唤醒。`item_id` 是 `ON DELETE SET NULL`：删掉事项永远不会留下一条没人
+  找得到的等待。
+- `on_json` 与 `by_at` 不能同时缺席；`on_json` 的第一种形状是
+  `{"taskStage": {"taskId": …, "stages": […]}}`（ADR bot-home-items-waits §8）。
+- **`turns.origin` 与 `turn_queue.origin`** 是 v48 的另一半：沉默规则与派发读的就是这一
+  列（`turn_quiet::effective_quiet_in`、`bot_items::start_worker::running_turn_origin`）。
+  可空，带 `CHECK (origin IN ('owner','host'))`，并带进队列行，让恢复出来的回合保持入队
+  时的答案。
+- **架构 v47 -> v48。** 一张新表、两个部分索引、两个可空列。不重写、不删除任何行，因此
+  该步骤幂等；只以 v48 打开的库在新库路径上拿到同一套 DDL，两条路径不会漂移。
+
 ### 4.7 messages — 转录索引
 
 脚本本身是每个会话的 JSONL 文件（第 2.1 节）；这张表是它的

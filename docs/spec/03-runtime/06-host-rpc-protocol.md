@@ -690,11 +690,17 @@ to later refresh and inference; the vendor picker does not collect them.
   last archive is lost. When the family is present in the durable transcript,
   the prefix in front of the restored branch is taken from there rather than
   from the caller. Surviving messages keep their owning `turn_id`
-- `session.beginTurn({ sessionId, providerId?, modelId?, sessionMessageId? })` —
-  starts one durable turn. When `sessionMessageId` is present, host-core
-  atomically verifies that the queued collaboration delivery targets this
-  session, rechecks its permission ceiling, claims the delivery, and binds the
-  new turn to its message id. A collaboration turn cannot be started from
+- `session.beginTurn({ sessionId, origin, providerId?, modelId?,
+  sessionMessageId? })` — starts one durable turn and writes `turns.origin`.
+  `origin` is required: `owner` when the person's own words started it, `host`
+  when Main started it (item mail, a wait firing, the greeting, a check-back).
+  Only Main's internal paths may send `host` — the renderer's `agentPrompt`
+  handler discards any origin a client sends and records `owner`, a RACP turn is
+  always `owner`, and a queued turn carries the column into `turn_queue.origin`
+  so a restart restores the same answer. When `sessionMessageId` is present,
+  host-core atomically verifies that the queued collaboration delivery targets
+  this session, rechecks its permission ceiling, claims the delivery, and binds
+  the new turn to its message id. A collaboration turn cannot be started from
   caller-supplied replacement text.
 - `session.queuePush` / `session.queueList` / `session.queueRemove` /
   `session.queuePrioritize` / `session.queueReorder` — the Host-owned turn queue
@@ -705,11 +711,19 @@ to later refresh and inference; the vendor picker does not collect them.
   non-promoted entry with its adjacent non-promoted neighbour and reports
   `{ moved }`. Listing and delivery order is `priority ASC` for promoted entries
   followed by `position ASC` for the rest
-- `session.endTurn` — atomically moves a running turn to its terminal state and
-  conditionally returns the newly created notification for `completed`/`error`;
-  returns no notification when `createNotification=false`, for `aborted`, or
-  for an already-terminal turn. It also settles the session's in-flight reply
-  checkpoint (D299): `completed`/`error` remove it; `recoverInflight: true`
+- `session.endTurn({ ..., quiet? })` — atomically moves a running turn to its
+  terminal state and conditionally returns the newly created notification for
+  `completed`/`error`; returns no notification when `createNotification=false`,
+  for `aborted`, or for an already-terminal turn. `quiet: true` asks for silence
+  and is honoured only when the turn's own `turns.origin` is `host`
+  (`turn_quiet::effective_quiet_in`, read inside the settlement transaction); the
+  answer always carries `quiet` — the effective decision, not the request — and a
+  missing row, a missing origin, an unknown origin or no request all answer
+  `false`, so the person is notified. A quiet `completed`/`error` writes no
+  notification row; Main forwards the answer to the Agent Host, which suppresses
+  the desktop's chime, banner and toast, the sidebar unread count and the RACP
+  `turn.completed` push for that turn. It also settles the session's in-flight
+  reply checkpoint (D299): `completed`/`error` remove it; `recoverInflight: true`
   (sent when the sidecar is gone and no final row can follow) promotes a
   checkpoint whose final row never landed into the transcript as an `aborted`
   assistant message and returns it as `recovered`; a plain `aborted` (user
@@ -1406,11 +1420,15 @@ for), `needs_you` (with a question or a comment), `done`, `canceled`. Only
   reason are sent, which writes a `closed_forced` event by the person.
 - `botItems.mail.owed({ limit? }) -> { batches }` — what Main must deliver:
   `[{ botSessionId, idempotencyKey, text, lines, eventIds }]`, one batch per bot,
-  ordered by bot id. `idempotencyKey` is `item-mail:<newest event id>`. `text` is
-  the fixed English template the bot reads; `lines` is the same facts as data
+  ordered by bot id. `idempotencyKey` is the host's own
+  `item-mail:<newest event id>`; since slice 3 Main no longer sends it — the
+  merged wake-up has its own key (`wake:...`, below) — so the field is the batch's
+  identity, not the turn's. `text` is the fixed English template the host
+  composes; `lines` is the same facts as data
   (`[{ number, title, kind, actor, text?, ask?, stage?, worker?, status?, note?,
   kindOfLink?, reference?, forced? }]`) so the panel can draw the card in the
-  person's own language instead of showing a protocol message.
+  person's own language instead of showing a protocol message. The wake-up reads
+  `lines` and `eventIds` only: the sentence a model reads is Main's composition.
 - `botItems.mail.sent({ eventIds }) -> { settled }` — marks delivered events
   `sent` and answers how many moved. Delivery is at least once: an event left
   `owed` is composed again with identical bytes.
@@ -1421,17 +1439,53 @@ for), `needs_you` (with a question or a comment), `done`, `canceled`. Only
   off no item, so a task with an item is counted once, in the item's row. The
   sidebar badge and the panel tab both read this method.
 - `botItems.startWorker({ botSessionId, number, projectPath, title, spec,
-  definition?, permission?, origin, definitions }) -> { task, permissionMode, item }`
+  definition?, permission?, definitions }) -> { task, permissionMode, item }`
   — the dispatch, in one transaction. In order: the item must belong to this bot
   and not be closed (`ITEM_CLOSED`); `definition`, when given, must be one of the
   names in `definitions` (Main reads the subagent documents and passes the list,
   because only Main can — `NOT_FOUND` otherwise); the permission is computed as
   `min(permission or the bot's own mode, the bot's own mode, accept-edits)`, and
-  pinned to `ask` when `origin` is `host`; the task and its session are created
-  **at that computed mode**; the item gains a `task` link and moves to `working`;
-  the timeline records the link as the host's act. A failure anywhere leaves no
-  task and no link. `origin` says who typed the words: `owner` for a Home Chat
-  message the person wrote, `host` for a turn Main started itself.
+  pinned to `ask` when the **running turn's** `turns.origin` is `host`; the task
+  and its session are created **at that computed mode**; the item gains a `task`
+  link and moves to `working`; the timeline records the link as the host's act. A
+  failure anywhere leaves no task and no link. The caller does not send the
+  origin: `bot_items::start_worker::running_turn_origin` reads the row of the
+  session's running turn, and answers `host` when that turn has no row or no
+  origin — the narrowing direction, because a dispatch nobody can attribute is a
+  dispatch the person did not ask for.
+
+The waits a bot makes to come back by itself (ADR bot-home-items-waits §8):
+
+- `botWaits.create({ botSessionId, title, prompt, on?, by?, itemNumber? }) ->
+  { wait }` — one wait, `armed`. `on` and `by` are both optional but one is
+  required: `by` is milliseconds and must land between one minute and ninety days
+  out; an event-only wait expires after seven days. The first shape of `on` is
+  `{ taskStage: { taskId, stages: [...] } }` for a task under this bot that is
+  not archived; `{ signal: ... }` is reserved for v2.1 and answers
+  `NOT_SUPPORTED`; any other shape is `INVALID_ARGUMENT`. `itemNumber` must name
+  this bot's open item. A bot holds at most fifty armed waits
+  (`LIMIT_EXCEEDED`), and `title`/`prompt` pass the credential check.
+- `botWaits.list({ botSessionId, includeEnded? }) -> { waits }` — armed waits
+  first by `expiresAt`, then the waits that ended in the last seven days.
+- `botWaits.cancel({ botSessionId, id }) -> { wait, cancelled }` —
+  `cancelled: false` is a real answer: the row fired a moment ago.
+- `botWaits.due({ now }) -> { fired, checkedBack, bots }` — **Main's clock**.
+  One transaction fires every armed row whose `expiresAt` has arrived
+  (`fired_reason_json` is `deadline` when the row had a `by`, `expired` when an
+  event-only wait ran out) and writes one `check_back` event for every `waiting`
+  item with no armed wait and no activity for three days, deduped by
+  `check-back:<itemId>:<lastActivityAt>`. `bots` is the ids that now have mail.
+- `botWaits.mail.owed({ limit? }) -> { batches }` — `[{ botSessionId, waits,
+  waitIds }]`, ordered by bot.
+- `botWaits.mail.sent({ ids }) -> { settled }` — marks delivered waits `sent`
+  and answers how many moved.
+
+Main merges this ledger with `botItems.mail.owed` into one wake-up per bot
+(`runtime/bot-wake.ts`): one queued turn with `origin: host`, a `bot-wake` data
+block the card renders, and the idempotency key
+`wake:<botSessionId>:<newest event id>:<newest wait id>`. Each side settles on
+its own. The renderer never reaches these methods: `bot/items/call` forwards a
+named allowlist, and `due` and both `mail.*` methods are not in it.
 
 Item text is refused with `MEMORY_CREDENTIAL_DETECTED` when it looks like a
 credential, on every field that writes: title, description, completion

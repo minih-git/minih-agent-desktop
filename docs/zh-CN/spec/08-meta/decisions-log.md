@@ -6009,3 +6009,42 @@ Markdown 源码，不是 `text/html` 负载；对禁用行内 HTML 的外部编�
   E2E-TASK-reassignment-starts-the-work-it-created，以及 host-core 的
   `tasks_waiting_tests::a_reassignment_writes_the_delivery_that_starts_the_new_task`
   等五条用例与 `apps/desktop/test/bot-dispatch-user-path.test.mjs`。
+
+## 2026-12-11 — 等待是一个带时钟的承诺，沉默由宿主判定（D695）
+
+- bot 无法兑现承诺：「我明天再看看」只是一句话，背后什么都没有，因为没有任何东西能叫醒
+  它，想回来的模型只能在回合里 sleep 或轮询。`bot_waits`（架构 v48）是缺的那一半：一个
+  等待一行，带事件过滤或截止时间，`expires_at` 永远存在（只有事情的等待 7 天），发件箱与
+  事项事件共用同一套 `owed`/`sent`。
+- **触发是行的决定，不是调用方的。** `fire` 与 `cancel` 都是对 `status = 'armed'` 的条件
+  更新，所以无论多少次轮询看到它，唤醒只发生一次；`due` 把整趟放进一个事务，因为一次
+  轮询里触发了四个等待却在中途失败，会让 bot 只被告知其中一部分、其余仍留在 armed。
+- 事件等待在 `bot_items::hooks::on_task_stage` 里触发——也就是 `task_stage::move_stage`
+  已经拥有的那个事务——所以阶段事实与触发一起提交。没有挂事项的任务同样触发，这正是等待与
+  事项消息的区别：等待可以盯着一个没有事项描述的阶段。
+- `waiting` 事项三天没有动静、也没有等待盯着它时，宿主回查一次，键为
+  `check-back:<item>:<lastActivityAt>`，一段沉默只催一次。反过来（每次轮询都催）会让没有
+  新情况的 bot 每个 tick 都被叫醒一次。
+- 每个 bot 一条消息，而不是每本账一条：`composeWake` 把事项行与触发的等待合成一轮排队中的
+  宿主回合，幂等键点名两侧各自的最新事实。两轮同时开，bot 就会回答自己；投递是有意的至少
+  一次，所以同一批行重试不能再开第二轮。
+- 消息带一个 `bot-wake` 数据块，卡片渲染的是它而不是英文。散文是给模型看的；把它解析回来
+  画界面，正是面板一直把模板当数据读的原因。
+- **沉默由宿主判定。** `session.endTurn` 返回 `quiet`，宿主在结算事务内根据 `turns.origin`
+  决定：只有调用方的请求永远不够，读不到行、读不到 origin、origin 未知，一律「通知」。
+  Main 不持立场——它在同一进程里把判决交给 Agent Host，由它按持久回合 id 放进信箱，让先到
+  的结束与后到的判决互相认领；没人认领的判决三十秒后过期，那一轮照常通知。`turn.failed`
+  永远不沉默。
+- origin 本身搬进了数据库（见 ADR bot-home-items-waits 中「切片 2 遗留的缺陷」）：一张按两
+  种 id 之一建键的内存表回落到 `owner`，于是宿主回合的派发跑在 bot 自己的档位上。
+  `session.beginTurn` 现在要求 origin，只有 Main 内部路径能说 `host`，`startWorker` 读正在
+  运行那一轮的行，读不到时按 `host` 处理。
+- 轮询器在排空之前，为每个触发的 bot 发出 `botWaitsChanged`。它是唯一没有 IPC 调用在背后
+  的写入者，少了这个事件，面板打开时触发的等待会一直留着那一行 armed。
+- 见 ADR `bot-home-items-waits` §8 与 §9、`03-runtime/06-host-rpc-protocol.md`
+  （`botWaits.*`、`session.beginTurn`、`session.endTurn`）、
+  `03-runtime/04-data-storage.md` §4.19i、E2E-BOT-wait-wakes-once-at-deadline、
+  E2E-BOT-host-turn-dispatch-is-pinned-to-ask、
+  E2E-BOT-quiet-host-turn-notifies-nobody、
+  E2E-BOT-waiting-item-is-checked-back-once，以及记录字节的
+  `apps/desktop/test/bot-wake-fixture.test.mjs`。

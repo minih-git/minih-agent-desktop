@@ -22446,3 +22446,122 @@ disclosure. They do not introduce completion-prompt navigation or new turn-outco
 - **Milestone:** Super Agent v2, slice 2
 - **Status:** Automated. The panel's confirmation is driven by real clicks; the
   refusal is asserted on the host's own error code.
+
+## E2E-BOT-wait-wakes-once-at-deadline
+
+- **Preconditions:** A bot with one open item and one armed wait whose `by` is a
+  minute out. Nothing else owed to that bot.
+- **Steps:** 1) Open the bot's Home panel and read 「自动运行」. 2) Advance the
+  clock past `by` and let the poller run `botWaits.due` once. 3) Read the Home
+  Chat's transcript and 「自动运行」 again. 4) Run `botWaits.due` once more with the
+  same clock.
+- **Expected:** Step 1 has the wait as an armed row with its title and its trigger
+  in the app's words. Step 2 fires it and opens exactly one wake-up turn with
+  `origin: host`; step 3 shows one wake-up card in the transcript (title line
+  `HH:mm 被唤醒 · 到时间了`, the item section, the wait section) and the row moved
+  to the ended group as 已触发, without any other write. Step 4 delivers nothing:
+  the firing is a conditional update on `armed`, so the second pass finds no row.
+  A deadline and an expiry say which they were, and the idempotency key names the
+  newest fact on each side.
+- **Automation:** `crates/host-core/src/rpc/bot_waits_rpc_tests.rs`
+  (`a_fired_wait_is_delivered_once_and_then_settled`,
+  `two_waits_of_one_bot_are_delivered_in_one_batch`), `apps/desktop/test/bot-wake.test.mjs`
+  ("one message carries both ledgers of one bot", "a deadline and an expiry say
+  which they were", "a drain starts one turn and settles both ledgers"),
+  `apps/desktop/test/bot-wait-runner.test.mjs` ("one event per bot whose wait
+  fired, and nothing when nothing is due"), `apps/desktop/test/bot-waits-ui.test.mjs`
+  ("waits are armed, cancelled and drawn on the surfaces that own them"), and
+  `apps/desktop/test/bot-wake-fixture.test.mjs` ("the wake-up Main sends is the
+  recorded fixture, verbatim").
+- **Specs linked:** `03-runtime/06-host-rpc-protocol.md` (`botWaits.*`),
+  `03-runtime/04-data-storage.md` §4.19i, `03-runtime/03-tools-and-permissions.md`
+  (A bot's waits), `04-ux/01-ui-ia.md` §3.2a, ADR bot-home-items-waits §8
+- **Acceptance:** A (data safety), C (conversation & stream), F (persistence)
+- **Milestone:** Super Agent v2, slice 3
+- **Status:** Automated. The clock is injected; no test waits for a deadline.
+
+## E2E-BOT-host-turn-dispatch-is-pinned-to-ask
+
+- **Preconditions:** A bot running at `auto`, with one item and one existing
+  project. No turn running.
+- **Steps:** 1) A renderer `agentPrompt` sends a message carrying
+  `origin: "host"`; read the turn row. 2) Deliver an item message through the real
+  queue, so Main starts the turn itself; the model calls `Items startWorker` in
+  that turn. 3) Read the created task session's `permission_mode`. 4) Queue a host
+  turn behind a busy session, restart, and let it run.
+- **Expected:** Step 1 records `origin = owner`: a renderer cannot claim the host's
+  turn. Step 2's dispatch is written at `ask`, because the running turn's
+  `turns.origin` is `host` — even though the bot's own mode is `auto` and the
+  request asked for it. Step 3 shows the session created at that computed mode, so
+  the worker actually runs at `ask`. Step 4 keeps `origin = host` after the
+  restart, and a dispatch in that turn is `ask` as well. A turn with no row or no
+  origin is treated as the host's, which is the narrowing direction.
+- **Automation:** `crates/host-core/src/bot_items/tests.rs`
+  (`a_turn_the_host_started_is_pinned_to_ask_whatever_anybody_asked_for`),
+  `crates/host-core/src/rpc/bot_waits_rpc_tests.rs` (the origin column cases), and
+  `apps/desktop/test/bot-turn-origin.test.mjs` ("item mail opens a turn the host
+  records as its own", "a renderer prompt is the owner's turn, whatever the
+  payload claims", "a host turn queued behind a busy session keeps its origin
+  through the queue", "a restored queue keeps the origin it was enqueued with").
+- **Specs linked:** `03-runtime/06-host-rpc-protocol.md` (`session.beginTurn`,
+  `botItems.startWorker`), `03-runtime/04-data-storage.md` §4.19i,
+  ADR bot-home-items-waits §7 and §9
+- **Acceptance:** A (data safety), D (permissions & approval)
+- **Milestone:** Super Agent v2, slice 3
+- **Status:** Automated through the real `agentHost` + queue + `agentPrompt` path,
+  with no preset ids.
+
+## E2E-BOT-quiet-host-turn-notifies-nobody
+
+- **Preconditions:** A bot with one armed wait, and a notification centre whose
+  unread count is readable.
+- **Steps:** 1) Fire the wait and let the bot answer `[[QUIET]]`. 2) Read the
+  transcript, the notification centre, the sidebar badge and the pushed RACP
+  events. 3) Ask the bot a question in the Home Chat and let it answer
+  `[[QUIET]]` too.
+- **Expected:** Step 1 settles the host turn as quiet. Step 2 has one grey line in
+  the transcript (「后台检查了一次，没有新情况，没打扰你」 with a time), no new
+  notification row, no chime, no system banner, no unread dot, and no
+  `turn.completed` push. Step 3 notifies normally and shows the raw `[[QUIET]]`
+  words, because the person asked. A host turn that answers with real content is
+  pushed and charted as usual, and a `turn.failed` is never quiet.
+- **Automation:** `crates/host-core/src/rpc/turn_quiet_rpc_tests.rs`,
+  `apps/desktop/test/bot-quiet-turn.test.mjs` ("1. a quiet host turn pushes
+  nothing and charts no notification", "2. a host turn with real content is pushed
+  and charted", "3. a failed host turn is pushed as turn.failed", "5. the verdict
+  may arrive before the close, or after it", "6. a host turn whose verdict never
+  comes is pushed after the timeout", "7. an owner turn stays loud, whatever the
+  bot answered"), `apps/desktop/test/bot-wake-card.test.mjs` ("a wake-up row draws
+  the card, not the protocol message"), and
+  `apps/desktop/test/bot-items-user-path.test.mjs` ("ledger: the quiet marker is
+  one grey line, never a message").
+- **Specs linked:** `03-runtime/06-host-rpc-protocol.md` (`session.endTurn`),
+  `04-ux/01-ui-ia.md` §3.2a, ADR bot-home-items-waits §9
+- **Acceptance:** C (conversation & stream), D (permissions & approval)
+- **Milestone:** Super Agent v2, slice 3
+- **Status:** Automated at both layers. The verdict timeout is injected, so no
+  test waits thirty seconds.
+
+## E2E-BOT-waiting-item-is-checked-back-once
+
+- **Preconditions:** A bot with one item in `waiting`, no armed wait on it, and a
+  `lastActivityAt` three days back.
+- **Steps:** 1) Run `botWaits.due` with that clock. 2) Run it again a minute
+  later. 3) Arm a wait on a second `waiting` item and run `due` three days later.
+  4) Comment on the first item, then advance three more days without activity.
+- **Expected:** Step 1 writes exactly one `check_back` event by the host, owes the
+  bot one message, and the wake-up card shows the item section only. Step 2 writes
+  nothing: the dedupe key is `check-back:<item>:<lastActivityAt>`, so one silence
+  is called back once. Step 3 calls nothing back, because an item with a wait
+  watching it already has a promise in flight. Step 4 produces one new callback
+  for the new silence — the person's comment starts it — and exactly one.
+- **Automation:** `crates/host-core/src/rpc/bot_waits_rpc_tests.rs`
+  (`a_quiet_waiting_item_is_called_back_once`,
+  `an_item_with_a_wait_watching_it_is_not_checked_back`), `apps/desktop/test/bot-wake.test.mjs`
+  ("a bot the host owes nothing gets no turn"), and
+  `apps/desktop/test/bot-waiting-channel-user-path.test.mjs`.
+- **Specs linked:** `03-runtime/06-host-rpc-protocol.md` (`botWaits.due`),
+  `03-runtime/04-data-storage.md` §4.19i, ADR bot-home-items-waits §8
+- **Acceptance:** A (data safety), F (persistence)
+- **Milestone:** Super Agent v2, slice 3
+- **Status:** Automated. The three days are a parameter, not a sleep.
