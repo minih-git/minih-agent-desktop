@@ -35,9 +35,9 @@ function load(relative, imports = {}) {
 const { createBotItemsWiring } = load("../electron/main/runtime/bot-items-wiring.ts", {
   "@minih-agent/shared": {},
   "../agent-host-bridge": { DESKTOP_PRINCIPAL: { kind: "desktop" } },
-  "./bot-item-mail": {
-    // The mail runner is its own subject; here it only has to exist.
-    createItemMailRunner: () => ({ request: () => undefined, settled: async () => ({}) }),
+  "./bot-wake": {
+    // The wake-up runner is its own subject; here it only has to exist.
+    createWakeRunner: () => ({ request: () => undefined, settled: async () => ({}) }),
   },
 });
 

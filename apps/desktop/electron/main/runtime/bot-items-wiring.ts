@@ -2,7 +2,7 @@ import type { BotItemsChangedEvent } from "@minih-agent/shared";
 import { DESKTOP_PRINCIPAL } from "../agent-host-bridge";
 import type { Logger } from "../logger";
 import type { RuntimeState } from "./context";
-import { createItemMailRunner, type MailBatch } from "./bot-item-mail";
+import { createWakeRunner, type WakeItemBatch, type WakeWaitBatch } from "./bot-wake";
 import type { ItemsProject } from "../services/bot-items-tools";
 
 /**
@@ -69,19 +69,32 @@ export type BotItemsWiring = {
 export function createBotItemsWiring(deps: BotItemsWiringDeps): BotItemsWiring {
   const { runtimeState, logger, host } = deps;
 
-  const mail = createItemMailRunner({
-    owed: async (limit) => {
-      const result = await host.call<{ batches?: MailBatch[] }>("botItems.mail.owed", {
+  const wake = createWakeRunner({
+    owedItems: async (limit) => {
+      const result = await host.call<{ batches?: WakeItemBatch[] }>("botItems.mail.owed", {
         limit,
       });
       return result.batches ?? [];
     },
-    sent: async (eventIds) => {
+    owedWaits: async (limit) => {
+      const result = await host.call<{ batches?: WakeWaitBatch[] }>("botWaits.mail.owed", {
+        limit,
+      });
+      return result.batches ?? [];
+    },
+    sentItems: async (eventIds) => {
       const result = await host.call<{ settled?: number }>("botItems.mail.sent", {
         eventIds,
       });
       return result.settled ?? 0;
     },
+    sentWaits: async (waitIds) => {
+      const result = await host.call<{ settled?: number }>("botWaits.mail.sent", {
+        ids: waitIds,
+      });
+      return result.settled ?? 0;
+    },
+
     startTurn: async ({ sessionId, text, idempotencyKey }) => {
       const bridge = runtimeState.agentHostBridge;
       if (!bridge) throw new Error("Agent runtime unavailable");
@@ -93,7 +106,7 @@ export function createBotItemsWiring(deps: BotItemsWiringDeps): BotItemsWiring {
         admission: "queue",
         idempotencyKey,
         input: { text },
-        context: { requestId: `item-mail-${Date.now().toString(36)}` },
+        context: { requestId: `wake-${Date.now().toString(36)}` },
       });
     },
     announce: deps.announce,
@@ -101,8 +114,8 @@ export function createBotItemsWiring(deps: BotItemsWiringDeps): BotItemsWiring {
   });
 
   return {
-    drainMail: () => mail.request(),
-    mailSettled: () => mail.settled(),
+    drainMail: () => wake.request(),
+    mailSettled: () => wake.settled(),
     call: deps.host.call,
     projects: deps.projects,
     startWorker: async (request) => {

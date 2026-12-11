@@ -126,12 +126,15 @@ function createHost() {
             batches: [
               {
                 botSessionId: BOT,
-                idempotencyKey: "mail:7",
-                text: "Item 3 changed: the relay test passed. Read `Items show 3` before you act.",
+                lines: [{ number: 3, title: "Ship the relay", kind: "task_stage", actor: "host", stage: "person/accept" }],
                 eventIds: [7],
               },
             ],
           };
+        case "botWaits.mail.owed":
+          return { batches: [] };
+        case "botWaits.mail.sent":
+          return { settled: 0 };
         case "botItems.mail.sent":
           sentMail.push(...(params.eventIds ?? []));
           return { settled: (params.eventIds ?? []).length };

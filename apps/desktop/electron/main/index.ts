@@ -860,6 +860,10 @@ const botItems = createBotItemsWiring({
   },
 });
 
+// The waits poller reaches delivery through this one function, so it cannot grow
+// a second way to start a bot's turn (ADR bot-home-items-waits §8).
+runtimeState.drainBotWake = () => botItems.drainMail();
+
 const planRuntime = createPlanRuntime({
   runtimeState,
   planState: planRuntimeState,
@@ -1376,6 +1380,7 @@ registerApplicationStartup({
   modelsDevCatalog,
   plugins,
   isSessionBusy,
+  drainBotWake: () => botItems.drainMail(),
   getHost,
   getMainWindow,
   sendToRenderer,

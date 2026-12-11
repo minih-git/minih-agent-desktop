@@ -17,4 +17,11 @@ export type RuntimeState = {
    * what they believe a chat has already seen.
    */
   botHome?: BotHomeState;
+  /**
+   * Drain whatever a bot is owed, as one host turn (ADR bot-home-items-waits
+   * §8). The waits poller calls it after `botWaits.due` reports a bot with mail;
+   * the composition root supplies the one function that does it, so a poller
+   * cannot grow its own delivery path.
+   */
+  drainBotWake?: () => void;
 };
