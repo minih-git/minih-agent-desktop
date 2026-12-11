@@ -17,6 +17,9 @@ pub(crate) use errors::{
 // Read through `crate::rpc::…` by the sub-dispatchers; the parameter readers a
 // sub-module needs are imported from `params` where it uses them.
 pub(crate) use params::{optional_i64, optional_str, required_str};
+// Visible in the crate so the tests that prove a permission change reached the
+// dispatcher can call the same function the dispatcher does.
+pub(crate) mod bot_home_tools;
 mod memory_rpc;
 mod memory_tools;
 mod notification_ack_rpc;
@@ -1981,6 +1984,13 @@ async fn handle_request(
             let st = state.lock().await;
             crate::session_collaboration::handle(&st.db, method, &params)
                 .map_err(session_collaboration_rpc_err)
+        }
+        // A bot's home folder (`botHome.*`): SOUL.md, MEMORY.md, the topic notes
+        // and their snapshots, all under the data directory and owned by
+        // host-core. Its own arm because nothing here is a session row.
+        method if method.starts_with("botHome.") => {
+            let st = state.lock().await;
+            crate::bot_home::handle(&st, method, &params)
         }
         // Tasks under an employee (ADR bot-sessions-and-steward §7): creating
         // and archiving one also prepares or removes its workspace.
@@ -4560,6 +4570,18 @@ async fn handle_request(
                         }
                         (None, _) => effective_pm,
                     };
+                    // A bot's Home Chat runs no command silently (ADR
+                    // bot-home-items-waits §3): the shell is the owner's grant,
+                    // so every call asks, whatever the profile's mode says. The
+                    // rule lives in `bot_home_tools::effective_mode_for` beside
+                    // the tool it governs, and can only narrow.
+                    let effective_pm = bot_home_tools::effective_mode_for(
+                        &st.db,
+                        &p.session_id,
+                        &p.tool_name,
+                        &effective_pm,
+                    )
+                    .map_err(|e| internal(e.to_string()))?;
                     // Resolve the tool root from the persisted session instead of
                     // the mutable global workspace. This keeps background turns
                     // isolated when the renderer switches between project tabs.
@@ -4593,7 +4615,8 @@ async fn handle_request(
                     // A recall read of every project is not the free read the
                     // tool's registered low risk describes: the argument decides
                     // the risk, the same way an explicit outside path does.
-                    let recall_risk = memory_tools::risk_for(&p.tool_name, &p.args);
+                    let recall_risk = memory_tools::risk_for(&p.tool_name, &p.args)
+                        .or_else(|| bot_home_tools::risk_for(&p.tool_name));
                     // The explicit write carries its own registered medium risk;
                     // naming the reason here keeps the card honest instead of
                     // falling through to the generic high-risk wording.
@@ -4671,6 +4694,8 @@ async fn handle_request(
                     } else {
                         let reason = if external_path_permission {
                             "Accesses a path outside the session workspace"
+                        } else if bot_home_tools::recognizes(&p.tool_name) {
+                            "Changes who this bot is or what it remembers"
                         } else if p.tool_name == "MemoryRemember" {
                             "Keeps a note that applies to future sessions"
                         } else if recall_reason.is_some() {
@@ -5046,6 +5071,12 @@ async fn handle_request(
                 } else if scheduled_tools::recognizes(&p.tool_name) {
                     let st = state.lock().await;
                     scheduled_tools::execute(&st, &p)
+                } else if bot_home_tools::recognizes(&p.tool_name) {
+                    // The bot home tools write the calling session's own folder:
+                    // the session id comes from the transport, never from an
+                    // argument, so one bot cannot name another's home.
+                    let st = state.lock().await;
+                    bot_home_tools::execute(&st, &p)
                 } else if memory_tools::recognizes(&p.tool_name) {
                     // Recall tools read host-owned history and learned memory,
                     // so they run here with the calling session's own scope.
@@ -6144,6 +6175,9 @@ async fn handle_request(
         _ => Err(not_found(format!("method not found: {method}"))),
     }
 }
+
+#[cfg(test)]
+mod bot_home_rpc_tests;
 
 #[cfg(test)]
 mod bot_surface_extras;

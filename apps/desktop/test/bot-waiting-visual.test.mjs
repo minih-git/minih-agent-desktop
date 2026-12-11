@@ -9,7 +9,7 @@ import test from "node:test";
 import { repositoryRoot, resolveElectronBinary } from "../../../scripts/e2e/boot.mjs";
 
 /*
- * The waiting channel's six screens, captured from the real stylesheet
+ * The waiting channel's four screens, captured from the real stylesheet
  * (employee mode 0.5 slice 4a).
  *
  * The pictures are the deliverable this test protects: dark and light, 1440 and
@@ -18,13 +18,11 @@ import { repositoryRoot, resolveElectronBinary } from "../../../scripts/e2e/boot
  * capture calls `finishAnimations()` first, because a route surface fades in over
  * ~200 ms and a mid-fade capture paints everything under a veil.
  *
- * The six screens are the six ways the waiting channel reaches the person:
+ * The four screens are the ways the waiting channel reaches the person:
  *   1. the task session, with its question card and the header saying 等你;
  *   2. the steward's dock row, with the question's own options inline;
  *   3. the task session's blocked card;
- *   4. the steward's dock holding that blocked card;
- *   5. the sidebar's 「等你 N 件」 and the list it opens;
- *   6. the dock when the pending request cannot be read here.
+ *   4. the steward's dock holding that blocked card.
  */
 
 const root = repositoryRoot();
@@ -42,7 +40,7 @@ import { IPC } from "@minih-agent/shared";
 import { ConversationTopbar } from "../../apps/desktop/src/components/ConversationTopbar";
 import { AskToolCard } from "../../apps/desktop/src/components/AskToolCard";
 import { TaskBlockedCardForSession } from "../../apps/desktop/src/features/bots/TaskWaitingDock";
-import { BotSidebarGroup } from "../../apps/desktop/src/features/bots/BotSidebarGroup";
+import { BotHomeGroup } from "../../apps/desktop/src/features/bots/BotHomeGroup";
 import { Composer } from "../../apps/desktop/src/components/Composer";
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 
@@ -249,10 +247,10 @@ function shell({ sessionId, conversation, dock }) {
   return React.createElement("div", { className: "app-shell" },
     React.createElement("aside", { className: "sidebar sidebar-surface" },
       React.createElement("div", { className: "shot-sidebar-body" },
-        React.createElement(BotSidebarGroup, {
+        React.createElement(BotHomeGroup, {
           activeSessionId: sessionId,
           onOpenBot: noop,
-          onOpenTask: noop,
+          onNewBot: noop,
         }))),
     React.createElement("section", { className: "main-pane" },
       React.createElement(ConversationTopbar, {
@@ -308,15 +306,6 @@ async function render(kind) {
       },
       dock: React.createElement(TaskBlockedCardForSession, { sessionId: "sess-blocked" }),
     }),
-    // 3. The sidebar's count and the list it opens.
-    sidebar: () => React.createElement("div", { className: "shot-sidebar" },
-      React.createElement(BotSidebarGroup, {
-        activeSessionId: "sess-question",
-        onOpenBot: noop,
-        onOpenTask: noop,
-        bots: [employee],
-        tasks,
-      })),
   };
   const scene = scenes[kind]();
   // A task's own question is the card the runtime raised, so it rides in the
@@ -335,11 +324,6 @@ async function render(kind) {
   }
   if (kind === "question" || kind === "blocked") {
     await until(() => document.querySelector(".composer-dock"), "the composer slot");
-  }
-  if (kind === "sidebar") {
-    await until(() => document.querySelector("[data-sidebar-waiting]"), "the waiting count");
-    flushSync(() => document.querySelector("[data-sidebar-waiting]").click());
-    await until(() => document.querySelector("[data-testid='sidebar-waiting-list']"), "the list");
   }
   await settle(4);
   finishAnimations();
@@ -403,7 +387,7 @@ const harnessCss = `
 `;
 
 test(
-  "waiting: the six waiting-channel screens, dark and light, at 1440 and 1024",
+  "waiting: the four waiting-channel screens, dark and light, at 1440 and 1024",
   { skip: process.platform === "linux" && !process.env.DISPLAY ? "Electron requires a display" : false, timeout: 300_000 },
   async () => {
     await mkdir(artifactRoot, { recursive: true });
@@ -455,7 +439,7 @@ test(
          <div id="root"></div><script type="module" src="renderer.js"></script>`,
       );
 
-      const scenes = ["question", "blocked", "sidebar"];
+      const scenes = ["question", "blocked"];
       const plan = [];
       for (const theme of ["dark", "light"]) {
         for (const width of [1440, 1024]) {

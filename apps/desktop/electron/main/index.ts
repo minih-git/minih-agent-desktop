@@ -85,6 +85,9 @@ import {
 } from "./runtime/provider-catalog";
 import { createSessionLaunchRuntime } from "./runtime/session-launch";
 import { createSessionKeepWarm } from "./runtime/keep-warm";
+import { createBotHomeState } from "./runtime/bot-home-state";
+import { createBotHomeWiring } from "./runtime/bot-home-wiring";
+import { botHomeHost } from "./runtime/bot-home-host";
 import { createSessionCoordination } from "./runtime/session-coordination";
 import { createScheduledRuntime } from "./runtime/scheduled";
 import { createDesktopServices } from "./services/desktop-services";
@@ -441,6 +444,10 @@ const {
   listRuntimeProviders,
 } = providerCatalogRuntime;
 
+/** What Main remembers about each bot's home between turns (ADR §2.3–2.5). */
+const botHomeState = createBotHomeState(botHomeHost(() => runtimeState.host));
+runtimeState.botHome = botHomeState;
+
 const createdSessionLaunchRuntime = createSessionLaunchRuntime({
   runtimeState,
   logger,
@@ -455,6 +462,9 @@ const createdSessionLaunchRuntime = createSessionLaunchRuntime({
   bindingForModel,
   effectiveSubagentModelConfig,
   normalizeThinkingLevel,
+  // A bot's home folder (ADR bot-home-items-waits §2.2): the read is two host
+  // calls, and the state that remembers what a chat has seen is one module.
+  botHome: botHomeState,
 });
 sessionLaunchRuntime = createdSessionLaunchRuntime;
 keepWarmSessionHolder = createSessionKeepWarm({
@@ -787,6 +797,16 @@ const sessionCollaboration = createSessionCollaborationService({
   log: (message, data) => logger.app("runtime", "warn", message, { data }),
 });
 
+const botHome = createBotHomeWiring({
+  state: botHomeState,
+  runtimeState,
+  logger,
+  resolveLaunch: (id, session, settings) => resolveAgentRuntimeLaunch(id, session, settings),
+  activeTurns,
+  recordTurnStart,
+  settleCollaboration: (sessionId, turnId) => sessionCollaboration.settle(sessionId, turnId),
+});
+
 const planRuntime = createPlanRuntime({
   runtimeState,
   planState: planRuntimeState,
@@ -809,7 +829,7 @@ const planRuntime = createPlanRuntime({
   acquireSessionOperation,
   resolveAgentRuntimeLaunch,
   isQuitting: () => mainState.quitting,
-  onTurnSettled: sessionCollaboration.settle,
+  onTurnSettled: botHome.onTurnSettled,
 });
 const {
   finishTurn,
@@ -840,6 +860,13 @@ const eventPersistence = createEventPersistence({
   transcriptRewrite: sessionCoordination,
   finishApprovedExecution,
   emitAgentEvent: (envelope) => emitAgentEvent(envelope),
+  // A bot's own home write is announced from here, not from IPC.
+  botHomeWrites: {
+    state: botHomeState,
+    read: (id) => botHomeHost(() => runtimeState.host).read(id),
+    announce: (event) => sendToRenderer(IPC.event.botHomeChanged, event),
+    log: (message, data) => logger.app("session", "warn", message, { data }),
+  },
 });
 const { persistAgentEvent } = eventPersistence;
 
@@ -1101,8 +1128,10 @@ const liveCallService = createLiveCallService({
 function registerIpc() {
   return registerIpcHandlers({
     sessionCollaboration,
+    getRuntimeState: () => runtimeState,
     taskChanges,
     generateFollowUpSuggestion,
+    startBotGreeting: botHome.startGreeting,
     announceSessionTitleChanged: (sessionId) => void sessionChangeNotifier.titleChanged(sessionId),
     // The extractor's lifecycle is Main's: a deleted session and a switch that
     // went off both cancel the runs already waiting to start.

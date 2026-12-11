@@ -87,6 +87,23 @@ export type BotProfile = {
    * write" a host rule instead of a sentence in a prompt.
    */
   definition?: string;
+  /**
+   * When the owner's first message was handled (ADR bot-home-items-waits §2.5).
+   *
+   * Its presence is what ends the first run: until it is set, every turn carries
+   * the greeting rules, and a bot with history but no stamp — an employee hired
+   * before this field existed — never goes through a first run at all.
+   */
+  firstRunAt?: string;
+  /**
+   * Whether this bot may run commands in its Home Chat.
+   *
+   * Off by default and the owner's decision: a bot's own work is talking and
+   * remembering, and shell access to the person's machine is a wider grant than
+   * that. When on, `Bash` is declared and every call goes through the normal
+   * approval path.
+   */
+  allowShell?: boolean;
 };
 
 export const MANDATE_VERSION = 1;

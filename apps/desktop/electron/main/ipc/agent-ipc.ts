@@ -14,6 +14,8 @@ import type { HostProcess } from "../host-process";
 import type { Logger } from "../logger";
 import type { PersistenceOutbox } from "../persistence-outbox";
 import { buildTaskSessionBriefing } from "../services/task-status";
+import { createBotHomeTurn } from "../runtime/bot-home-turn.js";
+import type { RuntimeState } from "../runtime/context.js";
 import { closeTaskWaiting, requestTaskStageReconcile } from "../runtime/task-waiting";
 import type { ComposerCommandService } from "./composer-ipc";
 import type { IpcRegistrar } from "./types";
@@ -55,6 +57,14 @@ export type AgentIpcDependencies = {
   loadComposerTemplatesCached: (root: string | null) => Promise<ComposerTemplate[]>;
   /** Metadata-only notification after the user message is durable. */
   announcePromptSent?: (payload: { sessionId: string; turnId: string }) => void;
+  /**
+   * The live runtime state, read per call rather than captured.
+   *
+   * A bot's home state travels with it, and the host handle it reaches is the one
+   * that is up *now*: a restart replaces it, and a captured copy would keep
+   * asking a dead process.
+   */
+  runtimeState?: Pick<RuntimeState, "botHome" | "host">;
 };
 
 function rejectNativeAgentOperation(sessionId: string): void {
@@ -113,6 +123,7 @@ export function registerAgentIpc({
   composerCommandService,
   loadComposerTemplatesCached,
   announcePromptSent,
+  runtimeState,
 }: AgentIpcDependencies): void {
   registerSideNotesIpc({ registrar, getHost, getSidecar, isTurnDispatchable });
   let host: HostProcess | null = null;
@@ -126,6 +137,13 @@ export function registerAgentIpc({
       return fn(...args);
     });
   };
+  // A bot's home: the first-run switch (answered before this turn's message is
+  // stored), the per-turn brief, and the transcript test both rest on.
+  const botTurn = createBotHomeTurn({
+    state: runtimeState?.botHome,
+    host: () => host ?? runtimeState?.host ?? null,
+  });
+
   handle(IPC.invoke.agentSteer, async (req: AgentSteerRequest) => {
     if (!host || !sidecar) throw new Error("backend unavailable");
     if (
@@ -350,6 +368,10 @@ export function registerAgentIpc({
     );
     sidecar.setProjectInstructionRoot(req.sessionId, launch.workspaceRoot ?? launch.projectPath);
 
+    // Read before the message below is persisted: the turn being started is not
+    // evidence that a first run already happened.
+    const firstRunBeforeThisTurn = await botTurn.firstRunBefore(session, req.sessionId);
+
     // Open a durable turn row, then persist the user message under it.
     const turn = await host.call<{ turnId?: string }>("session.beginTurn", {
       sessionId: req.sessionId,
@@ -559,7 +581,9 @@ export function registerAgentIpc({
             (method, params) => briefingHost!.call(method, params),
             session.id,
           )
-        : undefined;
+        : session.role === "bot"
+          ? await botTurn.briefingFor(req.sessionId, firstRunBeforeThisTurn)
+          : undefined;
     try {
       result = await sidecar.call<{ accepted: boolean; turnId: string }>(
         "agent.prompt",

@@ -24,6 +24,7 @@ import {
 } from "../../lib/sidebar-preferences";
 import { sidebarWidthBudget } from "../../lib/sidebar-resize";
 import { commitWorkPanelPresentation } from "../../lib/work-panel-presentation";
+import { botHomeWorkPanelTab } from "../../lib/work-panel-tabs";
 import {
   MAIN_PANE_MIN_WIDTH,
   workPanelRequestedWidth,
@@ -59,7 +60,7 @@ export function useAppShellRuntime() {
   // The employee whose workbench is on screen, if any (ADR
   // bot-sessions-and-steward §7). It is a view of one session, not a page of
   // its own: opening a conversation or a settings page clears it.
-  const workbenchEmployeeId = useAppStore((s) => s.workbenchEmployeeId);
+  const botProfileSessionId = useAppStore((s) => s.botProfileSessionId);
   const activeSessionId = useAppStore((s) => s.activeSessionId);
   const acknowledgeSessionOutcome = useAppStore(
     (s) => s.acknowledgeSessionOutcome,
@@ -77,6 +78,23 @@ export function useAppShellRuntime() {
   const plugins = useAppStore((s) => s.plugins);
   const projectPath = useAppStore((s) => s.workspace?.path ?? null);
   const workPanelVisible = workPanelOpen;
+
+  /*
+   * A Home Chat carries its own panel (ADR bot-home-items-waits §5): opening a
+   * bot puts its Home tab in the dock, because a bot's memory is part of what
+   * that conversation is rather than something the person must remember to ask
+   * for. It opens the tab, never the panel: the dock's own state is the person's
+   * and a bot must not take over their layout.
+   */
+  useEffect(() => {
+    if (!ready || !activeSessionId) return;
+    const session = useAppStore.getState().sessions.find((row) => row.id === activeSessionId);
+    if (session?.role !== "bot") return;
+    useAppStore.getState().openWorkPanelTabForSession(
+      activeSessionId,
+      botHomeWorkPanelTab(activeSessionId),
+    );
+  }, [ready, activeSessionId]);
 
   // A renderer reload detaches presentation; Main keeps the pages. Re-add the
   // tabs this session still owns without opening the panel or replacing the
@@ -1062,7 +1080,7 @@ export function useAppShellRuntime() {
     t,
     ready,
     page,
-    workbenchEmployeeId,
+    botProfileSessionId,
     activeSessionId,
     workPanelOpen,
     searchOpen,

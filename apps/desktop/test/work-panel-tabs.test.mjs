@@ -4,6 +4,7 @@ import test from "node:test";
 const {
   FILE_MANAGER_PLUGIN_TAB,
   activateWorkPanelTabState,
+  botHomeWorkPanelTab,
   browserPluginTab,
   browserPluginTabForReveal,
   closeWorkPanelTabState,
@@ -390,4 +391,21 @@ test("repeated subagent labels gain a strip-order suffix, singletons stay bare",
     ["explorer#1", "reviewer", "explorer#2", "explorer#3"],
   );
   assert.deepEqual(subagentTabDisplayLabels(["explorer"]), ["explorer"]);
+});
+
+/**
+ * Every kind the union declares must survive the sanitizer, or the panel opens
+ * a tab and then drops it. A bot's Home tab was declared, rendered, and filtered
+ * out here, which left the dock open with no panel in it.
+ */
+test("the sanitizer keeps a bot home tab", () => {
+  const tab = botHomeWorkPanelTab("bot-1");
+  assert.equal(isKnownWorkPanelTab(tab), true);
+  const state = { tabs: [tab], activeTabId: tab.id };
+  assert.deepEqual(sanitizeWorkPanelTabsState(state), state);
+  assert.deepEqual(
+    switchWorkPanelContextState({}, "bot-1", { ...state, open: true, fileRequest: null }, "bot-1")
+      .visible.tabs,
+    [tab],
+  );
 });

@@ -53,9 +53,9 @@ const PluginsPage = lazy(() =>
   })),
 );
 const loadChatSurface = () => import("../../components/ChatSurface");
-const loadEmployeeWorkbench = () => import("../bots/EmployeeWorkbench");
-const EmployeeWorkbench = lazy(() =>
-  loadEmployeeWorkbench().then((module) => ({ default: module.EmployeeWorkbench })),
+const loadBotProfilePage = () => import("../bots/BotProfilePage");
+const BotProfilePage = lazy(() =>
+  loadBotProfilePage().then((module) => ({ default: module.BotProfilePage })),
 );
 const ChatSurface = lazy(() =>
   loadChatSurface().then((module) => ({
@@ -72,7 +72,7 @@ export function AppShell() {
     t,
     ready,
     page,
-    workbenchEmployeeId,
+    botProfileSessionId,
     activeSessionId,
     workPanelOpen,
     searchOpen,
@@ -114,12 +114,12 @@ export function AppShell() {
   } = useAppShellRuntime();
   const [toastAnchor, setToastAnchor] = useState<HTMLElement | null>(null);
   const settingsOpen = page === "settings";
-  // An employee's workbench owns the center pane in place of a conversation
-  // (ADR bot-sessions-and-steward §7). It is looked up in the roster rather than
-  // passed as data, so the pane always shows the employee's current profile.
-  const workbench = useBots();
-  const workbenchEmployee = workbenchEmployeeId
-    ? workbench.bots.find((bot) => bot.sessionId === workbenchEmployeeId)
+  // A bot's profile page owns the center pane in place of its conversation (ADR
+  // bot-home-items-waits §5). It is looked up in the roster rather than passed as
+  // data, so the page always shows the bot's current profile.
+  const roster = useBots();
+  const profileBot = botProfileSessionId
+    ? roster.bots.find((bot) => bot.sessionId === botProfileSessionId)
     : undefined;
   useCopyTex();
   useEffect(() => {
@@ -217,7 +217,7 @@ export function AppShell() {
 
             {!workPanelMaximized && (
               <section ref={setToastAnchor} className="main-pane">
-                {page === "chat" && !workbenchEmployee ? (
+                {page === "chat" ? (
                   <ConversationTopbar
                     sidebarCollapsed={sidebarCollapsed}
                     workPanelOpen={presentedWorkPanelOpen}
@@ -225,12 +225,12 @@ export function AppShell() {
                     onNewTask={() => void runMenuCommand("newTask")}
                     onOpenSearch={() => setSearchOpen(true)}
                   />
-                ) : workbenchEmployee ? (
-                  /* The pane is showing this employee's workbench, not a
-                     conversation: the band names the employee instead of
-                     keeping the last session's breadcrumb and controls. */
+                ) : profileBot ? (
+                  /* The pane is showing this bot's profile, not a conversation:
+                     the band names the bot instead of keeping the last
+                     session's breadcrumb and controls. */
                   <EmployeeTitlebar
-                    employee={workbenchEmployee}
+                    employee={profileBot}
                     sidebarCollapsed={sidebarCollapsed}
                     workPanelOpen={presentedWorkPanelOpen}
                     sidebarToggleShortcut={sidebarToggleShortcut}
@@ -258,7 +258,7 @@ export function AppShell() {
                 {/* A task whose workspace could not be prepared says so in the
                     content area, where the words and the retry fit; the band
                     above keeps one red chip. */}
-                {page === "chat" && !workbenchEmployee ? <ActiveTaskWorkspaceBanner /> : null}
+                {page === "chat" ? <ActiveTaskWorkspaceBanner /> : null}
                 {page !== "settings" ? <UpdateBanner /> : null}
 
                 {backendDown && (
@@ -332,15 +332,15 @@ export function AppShell() {
                     <div className="route-surface route-page">
                       <PluginViewPage />
                     </div>
-                  ) : workbenchEmployee ? (
+                  ) : profileBot ? (
                     /* Same page frame as the other destination routes: it owns
-                       the scroll, the side margins and the reading width, so
-                       the workbench does not render flush against the pane. */
+                       the scroll, the side margins and the reading width, so the
+                       profile does not render flush against the pane. */
                     <div className="route-surface route-page">
-                      <EmployeeWorkbench
-                        employee={workbenchEmployee}
-                        onOpenTask={(task) => {
-                          void useAppStore.getState().selectSession(task.sessionId);
+                      <BotProfilePage
+                        bot={profileBot}
+                        onDismissed={() => {
+                          useAppStore.getState().setBotProfile(null);
                         }}
                       />
                     </div>

@@ -867,3 +867,114 @@ fn a_spawned_worker_is_tagged_as_a_plugin_session() {
     assert_eq!(after.origin, crate::session_origin::ORIGIN_PLUGIN);
     assert_eq!(after.origin_session.map(|o| o.available), Some(false));
 }
+
+/// §5: a bot's model can be changed after it is hired.
+///
+/// The profile page offers the same two menus the hire form does, so the update
+/// path has to accept a model and write the columns `session-launch` reads. A
+/// bot whose model could only be chosen at hire time is one the person has to
+/// dismiss and recreate to fix a wrong pick.
+#[test]
+fn a_bot_s_model_can_be_changed_after_it_is_hired() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("pi.sqlite")).unwrap();
+    let bot = employee(&db, "Repo steward", None, false);
+    handle(
+        &db,
+        "bot.update",
+        &json!({
+            "sessionId": bot,
+            "profile": {},
+            "modelKey": "minih-router/gemini-3.8-pro",
+        }),
+    )
+    .unwrap();
+
+    let row = sessions::session_summary(&db, &bot).unwrap().unwrap();
+    assert_eq!(row.provider_id.as_deref(), Some("minih-router"));
+    assert_eq!(row.model_id.as_deref(), Some("gemini-3.8-pro"));
+    // The roster is what the profile page reads back, so it has to agree.
+    let listed = handle(&db, "bot.list", &json!({})).unwrap();
+    let entry = listed["bots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["sessionId"] == json!(bot))
+        .expect("the bot is listed");
+    assert_eq!(entry["modelKey"], json!("minih-router/gemini-3.8-pro"));
+
+    // A patch that says nothing about the model leaves it alone: renaming a bot
+    // must not silently move it back to the default.
+    handle(
+        &db,
+        "bot.update",
+        &json!({ "sessionId": bot, "profile": { "duty": "Watch CI." } }),
+    )
+    .unwrap();
+    let after = sessions::session_summary(&db, &bot).unwrap().unwrap();
+    assert_eq!(after.model_id.as_deref(), Some("gemini-3.8-pro"));
+
+    // And a malformed key is refused rather than stored as half a binding.
+    let refused = handle(
+        &db,
+        "bot.update",
+        &json!({ "sessionId": bot, "profile": {}, "modelKey": "no-model-here" }),
+    );
+    assert!(refused.is_err(), "a model key must be provider/model");
+}
+
+/// The permission mode has two homes: the profile the surfaces render, and the
+/// column the tool dispatcher resolves. Editing one without the other would
+/// show a new mode and keep enforcing the old one, so this asserts both moved —
+/// and that `effective_mode_for` (the function the dispatcher calls) reads the
+/// new value on the very next call.
+#[test]
+fn a_bot_s_permission_mode_can_be_changed_after_it_is_hired() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("pi.sqlite")).unwrap();
+    let bot = employee(&db, "Repo steward", None, false);
+    assert_eq!(
+        sessions::session_permission_mode(&db, &bot)
+            .unwrap()
+            .as_deref(),
+        Some("accept-edits"),
+    );
+
+    handle(
+        &db,
+        "bot.update",
+        &json!({ "sessionId": bot, "profile": { "permissionMode": "ask" } }),
+    )
+    .unwrap();
+
+    assert_eq!(
+        sessions::session_permission_mode(&db, &bot)
+            .unwrap()
+            .as_deref(),
+        Some("ask"),
+        "the dispatcher's column still says the old mode",
+    );
+    let profile = sessions::session_bot_profile(&db, &bot).unwrap().unwrap();
+    assert_eq!(profile["permissionMode"], json!("ask"));
+    // `Bash` is narrowed to `ask` in a Home Chat whatever the profile says, so
+    // the tool that reads the column without that rule is the one that shows the
+    // change actually reached the dispatcher.
+    assert_eq!(
+        crate::rpc::bot_home_tools::effective_mode_for(&db, &bot, "Edit", "ask").unwrap(),
+        "ask",
+    );
+
+    // A patch that says nothing about the mode leaves it alone.
+    handle(
+        &db,
+        "bot.update",
+        &json!({ "sessionId": bot, "profile": { "duty": "Watch CI." } }),
+    )
+    .unwrap();
+    assert_eq!(
+        sessions::session_permission_mode(&db, &bot)
+            .unwrap()
+            .as_deref(),
+        Some("ask"),
+    );
+}

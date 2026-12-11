@@ -70,8 +70,9 @@ do not leave a heading, status dots, task rows or a waiting badge in the shell.
 The sidebar makes no roster/task reads for that entry. Employee identities stay
 excluded from ordinary conversation lists; this removes navigation, not records.
 The stored-data and plugin-interface guarantees above remain unchanged. The
-standalone employee components are retained with their existing coverage; they
-are no longer a built-in sidebar destination.
+standalone employee components were later deleted with the bot home slice
+(ADR bot-home-items-waits), which replaced the employee group with the Bots
+group; the task cards those tests covered now live above the composer.
 
 ## Consequences
 

@@ -16,6 +16,7 @@ mod history_mutations;
 pub use history_mutations::{
     activate_message_revision_canonical, delete_message, retract_pending_prompt,
 };
+mod bot_profile;
 mod model_system;
 mod usage;
 pub use usage::record_usage;
@@ -116,110 +117,8 @@ fn default_session_origin() -> String {
     crate::session_origin::ORIGIN_USER.to_string()
 }
 
-/// Behaviour classes a task card or a bot profile may ask to confirm. The
-/// executing side always adds `deploy`, `delete` and `spend`.
-pub const BOT_MUST_ASK: [&str; 6] = [
-    "push",
-    "merge",
-    "deploy",
-    "delete",
-    "spend",
-    "criteria-change",
-];
-
-/// Actions no card and no profile can switch off.
-pub const ALWAYS_MUST_ASK: [&str; 3] = ["deploy", "delete", "spend"];
-
-/// Derive the authoritative bot profile from what a caller supplied.
-///
-/// `observe` is required and defaults to true; a caller cannot enable a bot by
-/// omitting the flag, and a profile without a `name` or a known
-/// `permissionMode` is refused rather than stored half-formed. Unknown
-/// `mustAsk` entries are dropped because they name no action the executing
-/// side implements.
-pub fn normalize_bot_profile(raw: &Value) -> Result<Value> {
-    let Some(object) = raw.as_object() else {
-        return Err(anyhow!("INVALID_ARGUMENT: botProfile must be an object"));
-    };
-    let name = object
-        .get("name")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .ok_or_else(|| anyhow!("INVALID_ARGUMENT: botProfile.name required"))?;
-    let permission_mode = object
-        .get("permissionMode")
-        .and_then(Value::as_str)
-        .ok_or_else(|| anyhow!("INVALID_ARGUMENT: botProfile.permissionMode required"))?;
-    if !is_valid_permission_mode(permission_mode) {
-        return Err(anyhow!(
-            "INVALID_ARGUMENT: botProfile.permissionMode has unknown mode '{permission_mode}'"
-        ));
-    }
-    let mut must_ask: Vec<String> = ALWAYS_MUST_ASK
-        .iter()
-        .map(|item| item.to_string())
-        .collect();
-    for item in object
-        .get("mustAsk")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default()
-    {
-        let Some(action) = item.as_str() else {
-            return Err(anyhow!(
-                "INVALID_ARGUMENT: botProfile.mustAsk must be strings"
-            ));
-        };
-        if !BOT_MUST_ASK.contains(&action) {
-            return Err(anyhow!(
-                "INVALID_ARGUMENT: botProfile.mustAsk has unknown action '{action}'"
-            ));
-        }
-        if !must_ask.iter().any(|existing| existing == action) {
-            must_ask.push(action.to_string());
-        }
-    }
-    // Keep the canonical order so two profiles that differ only in the order
-    // the person picked the same actions compare equal.
-    let must_ask: Vec<&str> = BOT_MUST_ASK
-        .iter()
-        .copied()
-        .filter(|action| must_ask.iter().any(|existing| existing == action))
-        .collect();
-    let mut profile = serde_json::Map::new();
-    profile.insert("name".into(), Value::String(name.to_string()));
-    // A definition name resolves against the delegate catalog, so it is a plain
-    // id rather than free text (ADR bot-sessions-and-steward §2).
-    for field in ["avatar", "duty", "homeHostId", "definition"] {
-        if let Some(value) = object.get(field).and_then(Value::as_str) {
-            profile.insert(field.into(), Value::String(value.to_string()));
-        }
-    }
-    profile.insert(
-        "permissionMode".into(),
-        Value::String(permission_mode.to_string()),
-    );
-    profile.insert("mustAsk".into(), serde_json::json!(must_ask));
-    profile.insert(
-        "observe".into(),
-        Value::Bool(
-            object
-                .get("observe")
-                .and_then(Value::as_bool)
-                .unwrap_or(true),
-        ),
-    );
-    Ok(Value::Object(profile))
-}
-
-/// Decode a stored profile the same way, so a value written by another build
-/// cannot be trusted more than one written by this one.
-fn read_bot_profile(raw: Option<&str>) -> Option<Value> {
-    let raw = raw?;
-    let value: Value = serde_json::from_str(raw).ok()?;
-    normalize_bot_profile(&value).ok()
-}
+pub(crate) use bot_profile::read_bot_profile;
+pub use bot_profile::{normalize_bot_profile, ALWAYS_MUST_ASK, BOT_MUST_ASK};
 
 fn validate_session_role(role: &str) -> Result<()> {
     if is_valid_session_role(role) {

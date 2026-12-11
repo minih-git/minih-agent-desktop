@@ -26,6 +26,15 @@ describe("host proxy allowlist", () => {
     expect([...HOST_PROXY_ALLOWED].filter((method) => method.startsWith("task."))).toEqual([]);
   });
 
+  it("never exposes a bot's home to the sidecar", () => {
+    // `botHome.soul.replace` accepts `byOwner`, and that flag is the one thing
+    // that lets a bot change its owner's `## Never` floor. Only the renderer's
+    // IPC path may set it, so the prefix must stay off this channel: a sidecar
+    // method that could reach it would be a way to claim the owner's authority
+    // from model-directed code.
+    expect([...HOST_PROXY_ALLOWED].filter((method) => method.startsWith("botHome."))).toEqual([]);
+  });
+
   it("keeps the methods the sidecar does need", () => {
     // A guard against over-tightening: these are the session and tool calls the
     // agent loop makes on every turn.

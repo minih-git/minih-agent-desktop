@@ -1,6 +1,7 @@
 import type { PluginScheduleView } from "../../electron/shared/plugin-schedule";
 import { projectPlanHistory } from "./plan-history";
 import { isTranscriptDensity } from "./transcript-density";
+import { botHomeApi } from "./bot-home-api.js";
 import { guardRemoteInvocation } from "./remote-ipc-safety";
 import { isRemoteSession, safeSessionSummary } from "./remote-session-safety";
 import type {
@@ -740,6 +741,9 @@ function normalizePlansChangedEvent(value: unknown): PlanningStateEvent {
 }
 
 export const api = {
+  // A bot's home folder has its own module: eleven methods and one event are a
+  // boundary of their own, and this file is a hotspot.
+  ...botHomeApi,
   getVersion: () => invoke<AppVersionInfo>(IPC.invoke.appGetVersion),
   health: () => invoke<HostHealth>(IPC.invoke.appHealth),
   getOnboarding: () => invoke<OnboardingState>(IPC.invoke.appGetOnboarding),

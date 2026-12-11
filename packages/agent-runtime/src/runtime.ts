@@ -36,6 +36,12 @@ import { imageGenerationDescription, imageGenerationParameters } from "./image-g
 import { todoWriteDescription, todoWriteParameters } from "./todo-tool.js";
 import { createJevClassifierTool } from "./jev-classifier-tool.js";
 import { scheduledToolParameters, scheduledToolDescriptions } from "./scheduled-tools.js";
+import { personaFingerprint, safeJson } from "./persona-fingerprint.js";
+import {
+  botHomeRuntimeSlice,
+  type BotHomeRuntimeContext,
+  type BotHomeRuntimeSlice,
+} from "./bot-home-tools.js";
 import {
   sessionCreateDescription,
   sessionToolParameters,
@@ -1242,6 +1248,8 @@ export type AgentRuntimeOptions = {
   botPersona?:
     | { definition: SubagentDefinition; taskSession?: boolean }
     | { missingName: string };
+  /** A bot's home folder; see {@link BotHomeRuntimeContext}. */
+  botHome?: BotHomeRuntimeContext;
   /**
    * Whether this session is a **task**'s own session, so it may report that it
    * is stuck (employee mode 0.5 slice 4a).
@@ -1325,6 +1333,8 @@ export type RuntimeMatchConfig = {
   botPersona?:
     | { definition: SubagentDefinition; taskSession?: boolean }
     | { missingName: string };
+  /** The bot home this turn runs with, compared by identity only. */
+  botHome?: BotHomeRuntimeContext;
   /** A task session keeps `TaskReport`; nothing else declares it. */
   taskReporter?: boolean;
 };
@@ -1346,26 +1356,6 @@ function trustedExtensionIds(specs: TrustedExtensionSpec[]): string {
  * from disk on every prompt. A missing definition is its own value, so
  * installing one (or naming a different one) also retires the runtime.
  */
-function personaFingerprint(
-  persona?:
-    | { definition: SubagentDefinition; taskSession?: boolean }
-    | { missingName: string },
-): string {
-  if (!persona) return "none";
-  if ("missingName" in persona) return `missing:${persona.missingName}`;
-  const definition = persona.definition;
-  return safeJson({
-    name: definition.name,
-    tools: definition.tools,
-    inheritTools: definition.inheritTools === true,
-    prompt: definition.prompt,
-    // A definition that began running a task's rules has a wider ceiling than
-    // the same definition running an employee container, so the two are not the
-    // same warm runtime.
-    taskSession: persona.taskSession === true,
-  });
-}
-
 function messageRequestsTools(message: unknown): boolean {
   const content = isRecord(message) ? message.content : undefined;
   return (
@@ -1515,14 +1505,6 @@ function retainedTailForContext(
   if (compactionRetentionMode(details) === "completed_turn") return [];
   const latestUser = messages.at(-1);
   return latestUser ? [latestUser] : [];
-}
-
-function safeJson(value: unknown): string {
-  try {
-    return JSON.stringify(value) ?? String(value);
-  } catch {
-    return String(value);
-  }
 }
 
 const MIN_COMMAND_TIMEOUT_SECONDS = 1;
@@ -2069,6 +2051,7 @@ export class DesktopAgentRuntime {
   private readonly taskReporter: boolean;
   /** That definition's prompt, composed into the system prompt. */
   private personaPrompt?: string;
+  private readonly botHome: BotHomeRuntimeSlice;
   /** The delegate role this session acts in, as stored on the session row. */
   private agentRoleName?: string;
   /** That definition's prompt as a role section, recomposed at every turn start. */
@@ -2388,6 +2371,9 @@ export class DesktopAgentRuntime {
     this.trustedExtensionSpecs = opts.trustedExtensions ?? [];
     this.subagents = opts.subagents ?? [];
     this.personaIdentity = personaFingerprint(opts.botPersona);
+    // A bot's home, resolved in one call: presence, prompt section, reuse
+    // identity, tool ceiling, schemas and descriptions all come from here.
+    this.botHome = botHomeRuntimeSlice(opts.botHome);
     this.taskReporter = opts.taskReporter === true;
     if (opts.botPersona && "missingName" in opts.botPersona) {
       // A named definition that does not resolve must not fall back to the full
@@ -2410,6 +2396,8 @@ export class DesktopAgentRuntime {
       // it belongs in the system prompt rather than in a user turn.
       this.personaPrompt = opts.botPersona.definition.prompt.trim();
     }
+    // A role may only narrow a home chat's own ceiling, never widen it.
+    if (this.botHome.owned) this.personaToolCeiling = this.botHome.ceiling(this.personaToolCeiling);
     // The role section is captured here so the first composed prompt already
     // carries it; every later turn re-resolves it (ADR
     // session-create-model-and-role). A handle that resolves to nothing is not
@@ -2983,6 +2971,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       subagentProviders: this.subagentProviders,
       subagentModelKeys: this.subagentModelKeys,
       persona: this.personaIdentity,
+      botHome: this.botHome.identity,
       trustedExtensions: trustedExtensionIds(this.trustedExtensionSpecs),
       projectPath: this.projectPath,
       workspaceRoot: this.workspaceRoot,
@@ -3137,6 +3126,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         // model's instructions and before the workspace's own rules.
         ...(this.agentRolePrompt ? [this.agentRolePrompt] : []),
         ...(this.personaPrompt ? [this.personaPrompt] : []),
+        // SOUL.md and MEMORY.md come after the role: who does the job.
+        ...(this.botHome.prompt ? [this.botHome.prompt] : []),
         ...(optionalToolsPrompt ? [optionalToolsPrompt] : []),
         ...(projectPrompt ? [projectPrompt] : []),
         ...(memoryPrompt ? [memoryPrompt] : []),
@@ -3462,6 +3453,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       // or not this session is an employee; the persona therefore needs its own
       // item, or becoming a steward would keep the previous turn's toolset.
       ["botPersona", this.personaIdentity === personaFingerprint(config.botPersona)],
+      ["botHome", this.botHome.matches(config.botHome)],
       ["taskReporter", this.taskReporter === (config.taskReporter === true)],
       ["agentRoleName", (this.agentRoleName ?? "") === (config.agentRoleName?.trim() ?? "")],
       ["subagents", safeJson(this.subagents) === safeJson(config.subagents ?? [])],
@@ -4021,6 +4013,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       // `Task` (ADR session-create-model-and-role), so it is composed rather
       // than read from the static table.
       if (toolName === "SessionCreate") return sessionCreateDescription(this.subagents);
+      const botHomeDescription = this.botHome.description(toolName);
+      if (botHomeDescription) return botHomeDescription;
       if (sessionToolDescriptions[toolName]) return sessionToolDescriptions[toolName];
       if (memoryToolDescriptions[toolName]) return memoryToolDescriptions[toolName];
       if (backgroundTaskToolDescriptions[toolName]) return backgroundTaskToolDescriptions[toolName];
@@ -4653,13 +4647,16 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
         name: toolName,
         label: toolName,
         description: describe(toolName),
-        parameters: Type.Object(
-          scheduledToolParameters[toolName] ??
-            memoryToolParameters[toolName] ??
-            backgroundTaskToolParameters[toolName] ??
-            sessionToolParameters[toolName] ??
-            parameters[toolName] ?? { command: Type.String() },
-        ),
+        // A bot's home tools declare a whole schema: `expectedHash` is required
+        // for a write and absent for a read, which a property map cannot say.
+        parameters: (this.botHome.schema(toolName) ??
+          Type.Object(
+            scheduledToolParameters[toolName] ??
+              memoryToolParameters[toolName] ??
+              backgroundTaskToolParameters[toolName] ??
+              sessionToolParameters[toolName] ??
+              parameters[toolName] ?? { command: Type.String() },
+          )) as AgentTool["parameters"],
         // Normalizing here, above the write lock, means every consumer below
         // this line — the lock key, the host call, the transcript record — sees
         // canonical argument names only (D273).
@@ -4755,6 +4752,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       // Plan or Goal turn must not hand work to another Agent.
       tools.push(...Object.keys(sessionToolParameters));
     }
+    // Only a bot has a home to write, so only a bot declares these two tools.
+    if (this.botHome.owned) tools.push(...this.botHome.tools);
     // Recall reads earlier conversations and learned memory, and the remember
     // write stores a note the user asked for. Reading is read-only and
     // on-demand, so every mode may use it: a Plan or Goal turn reads the same

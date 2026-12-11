@@ -86,6 +86,33 @@ test("existing conversations migrate to a newly selected destination without cha
   assert.equal(await readFile(join(next.browser, "Preferences"), "utf8"), '{"fixture":true}');
 });
 
+test("a bot home folder migrates with the rest of the data directory", async () => {
+  // A bot's home is `<data dir>/bots/<botSessionId>/`, so it is part of the data
+  // root the copy walks: SOUL.md, MEMORY.md, the topic notes and `.history` must
+  // survive the move byte for byte, and the old root keeps its own copy.
+  const { source, target } = await fixture();
+  const home = join(source.data, "bots", "bot-1");
+  await mkdir(join(home, "memory"), { recursive: true });
+  await mkdir(join(home, ".history"));
+  const soul = "Own the release train.\n\n## How I work\n\n- Notes live in projects/release.\n\n## Never\n- Never merge a pull request unless asked.\n";
+  await writeFile(join(home, "SOUL.md"), soul);
+  await writeFile(join(home, "MEMORY.md"), "2026-12-10 Rust is 1.95 here.\n");
+  await writeFile(join(home, "memory", "release.md"), "Run the gate first.\n");
+  await writeFile(join(home, ".history", "2026-12-10T10-00-00-000_-SOUL.md"), "earlier soul\n");
+  const selected = await storage.validateTarget(target, source, source.browser);
+  const next = await storage.migrateFiles({
+    source, target: selected, anchor: source.browser, id: randomUUID(),
+    progress: () => {}, relocate: async () => {},
+  });
+  const moved = join(next.data, "bots", "bot-1");
+  assert.equal(await readFile(join(moved, "SOUL.md"), "utf8"), soul);
+  assert.equal(await readFile(join(moved, "MEMORY.md"), "utf8"), "2026-12-10 Rust is 1.95 here.\n");
+  assert.equal(await readFile(join(moved, "memory", "release.md"), "utf8"), "Run the gate first.\n");
+  assert.equal((await stat(join(moved, ".history"))).isDirectory(), true);
+  assert.equal(await readFile(join(moved, ".history", "2026-12-10T10-00-00-000_-SOUL.md"), "utf8"), "earlier soul\n");
+  assert.equal(await readFile(join(source.data, "bots", "bot-1", "SOUL.md"), "utf8"), soul);
+});
+
 test("migration excludes only the browser installation lock, not user files named lockfile", async () => {
   const { source, target } = await fixture();
   await mkdir(source.data);

@@ -128,6 +128,15 @@ function rendererApi(invoke) {
       "@minih-agent/shared": shared,
       i18next: { default: i18n },
     }),
+    // A bot's home folder has its own module, and `api` spreads it in; it
+    // imports only the shared contracts and the remote-IPC guard above.
+    "./bot-home-api.js": load("../src/lib/bot-home-api.ts", {
+      "@minih-agent/shared": shared,
+      "./remote-ipc-safety.js": load("../src/lib/remote-ipc-safety.ts", {
+        "@minih-agent/shared": shared,
+        i18next: { default: i18n },
+      }),
+    }),
     "./remote-session-safety": load("../src/lib/remote-session-safety.ts", {}),
   }, {
     window: { minihAgent: bridge },

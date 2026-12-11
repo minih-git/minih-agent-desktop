@@ -14,6 +14,7 @@ import {
   keybindingDisplayParts,
   projectDisplayName,
   resolveKeybinding,
+  soulPurpose,
   type ShortcutPlatform,
 } from "@minih-agent/shared";
 import { useTranslation } from "react-i18next";
@@ -32,6 +33,9 @@ import {
 } from "./icons";
 import { Button, Input, TooltipButton } from "./ui";
 import { useBots } from "../features/bots/use-bots";
+import { useBotHome } from "../features/bots/use-bot-home";
+import { api } from "../lib/api";
+import { botInitials } from "../features/bots/bot-status";
 import { useTasks } from "../features/bots/use-tasks";
 import { taskStageLabelKey } from "../features/bots/bot-task-stage";
 import { taskStatusTone } from "../features/bots/bot-status";
@@ -119,7 +123,32 @@ export function ConversationTopbar({
   const task = isTaskSession
     ? taskState.tasks.find((row) => row.sessionId === activeSessionId)
     : undefined;
+  // A bot's own session is its Home Chat (ADR bot-home-items-waits §5): the
+  // header names the bot, shows the first line of its SOUL.md, and offers the
+  // two things a person does from here — open the profile, or start over.
+  const botSession = activeSession?.role === "bot";
   const bots = useBots();
+  const homeBot = botSession
+    ? bots.bots.find((bot) => bot.sessionId === activeSessionId)
+    : undefined;
+  const home = useBotHome(botSession ? activeSessionId : null);
+  const [restarting, setRestarting] = useState(false);
+  const setBotProfile = useAppStore((s) => s.setBotProfile);
+  const purpose = home.snapshot ? soulPurpose(home.snapshot.soul) : "";
+  const restart = async () => {
+    if (!activeSessionId) return;
+    setRestarting(true);
+    try {
+      // Starting over keeps the conversation and discards its context: the next
+      // turn re-reads SOUL.md and MEMORY.md through the same launch every turn
+      // uses, so nothing has to be re-created for the bot to know itself again.
+      await api.compact({ sessionId: activeSessionId });
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : String(error), { variant: "error" });
+    } finally {
+      setRestarting(false);
+    }
+  };
   // The task's origin chip names the steward by its current name, which is the
   // employee's own profile name — not a word this build wrote down.
   const taskEmployee = task
@@ -287,8 +316,20 @@ export function ConversationTopbar({
             <span className="ct-back-label">{t("nav.backToScheduled")}</span>
           </button>
         ) : null}
-        {/* The hover tooltip would otherwise keep advertising the old title
-            and the crumb while the title is an editor. */}
+        {botSession && homeBot ? (
+          /* A Home Chat's own header (ADR bot-home-items-waits §5): the bot, its
+             first SOUL.md line, and the two actions a person takes from here. It
+             replaces the crumb rather than adding to it — a bot lives in no
+             project, and "which project" is the question this header must not
+             raise. */
+          <div className="ct-title-wrap bot-home-topbar" data-bot-home-topbar={homeBot.sessionId}>
+            <span className="bot-home-avatar" aria-hidden="true">
+              {botInitials(homeBot.profile.name)}
+            </span>
+            <h1 className="ct-title">{homeBot.profile.name}</h1>
+            {purpose ? <span className="bot-home-purpose">{purpose}</span> : null}
+          </div>
+        ) : (
         <div
           className="ct-title-wrap"
           title={editing ? undefined : breadcrumbTitle}
@@ -392,10 +433,34 @@ export function ConversationTopbar({
             </div>
           ) : null}
         </div>
+        )}
       </div>
 
       <div className="ct-right">
         <div className="ct-actions">
+          {/* The two things a person does from a Home Chat's header: open the
+              profile, or start the conversation over without losing it. */}
+          {botSession && homeBot ? (
+            <>
+              <button
+                type="button"
+                className="bot-home-action"
+                data-action="open-bot-profile"
+                onClick={() => setBotProfile(homeBot.sessionId)}
+              >
+                {t("bots.home.topbarProfile")}
+              </button>
+              <button
+                type="button"
+                className="bot-home-action"
+                data-action="restart-bot-chat"
+                disabled={restarting}
+                onClick={() => void restart()}
+              >
+                {restarting ? t("bots.home.restarting") : t("bots.home.topbarRestart")}
+              </button>
+            </>
+          ) : null}
           {/* Starting an interrupted task again, and archiving a finished one:
               both act on the task, so both sit here instead of in the chip
               row. */}

@@ -6,15 +6,15 @@ import { fileURLToPath } from "node:url";
 import { loadStylesSync } from "./helpers/styles.mjs";
 
 /*
- * Every class the employee surfaces put on an element must be painted by the
+ * Every class the bot surfaces put on an element must be painted by the
  * renderer stylesheet.
  *
- * The failure this guards against actually shipped: `EmployeeWorkbench.tsx`,
- * `BotTaskList.tsx`, `BotSidebarGroup.tsx`, `TaskWorkspaceStatus.tsx` and the
- * task header in `ConversationTopbar.tsx` were reviewed as "styles added", but
- * no stylesheet ever defined their classes, so the workbench rendered as bare
- * stacked elements. Nothing in typecheck, lint, or the behaviour tests can see
- * that — a class name is a string.
+ * The failure this guards against actually shipped: `BotTaskList.tsx`,
+ * `TaskWorkspaceStatus.tsx` and the task header in `ConversationTopbar.tsx`
+ * were reviewed as "styles added", but no stylesheet ever defined their
+ * classes, so the task header rendered as bare stacked elements. Nothing in
+ * typecheck, lint, or the behaviour tests can see that — a class name is a
+ * string.
  *
  * The stylesheet is read through `loadStylesSync`, i.e. the effective cascade
  * `globals.css` actually loads, not every file that happens to sit in
@@ -31,7 +31,13 @@ function scannedFiles() {
   const bots = readdirSync(botsDir)
     .filter((name) => name.endsWith(".tsx"))
     .map((name) => join(botsDir, name));
-  return [...bots, join(srcRoot, "components", "ConversationTopbar.tsx")];
+  return [
+    ...bots,
+    join(srcRoot, "components", "ConversationTopbar.tsx"),
+    // The Home panel is mounted by the work panel, so its classes are audited
+    // from where they are written rather than from the bot feature directory.
+    join(srcRoot, "components", "workpanel", "WorkPanel.tsx"),
+  ];
 }
 
 /**

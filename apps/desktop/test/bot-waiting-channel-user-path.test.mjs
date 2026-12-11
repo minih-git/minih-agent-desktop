@@ -10,9 +10,9 @@ import { repositoryRoot, resolveElectronBinary } from "../../../scripts/e2e/boot
 /*
  * The waiting channel, as a person operates it (employee mode 0.5 slice 4a).
  *
- * One record, four surfaces, and this is the file that proves the three the
- * renderer owns: the steward's dock row a question shows up as, the blocked card
- * a stuck task shows as, and the sidebar's 「等你 N 件」 with the list it opens.
+ * One record, and this is the file that proves the surface the renderer still
+ * owns for it: the blocked card a stuck task shows as, with its retry, its drop
+ * and the click that opens the task's session.
  *
  * Everything runs the production components in a real Electron renderer with the
  * real catalogs and real clicks. The host is stubbed at `window.minihAgent`, the
@@ -32,7 +32,6 @@ import { initReactI18next } from "react-i18next";
 import { catalogs, flattenCatalog } from "@minih-agent/i18n";
 import { IPC } from "@minih-agent/shared";
 import { TaskBlockedCardForSession } from "../../apps/desktop/src/features/bots/TaskWaitingDock";
-import { BotSidebarGroup } from "../../apps/desktop/src/features/bots/BotSidebarGroup";
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
 
 await i18n.use(initReactI18next).init({ lng: "zh-CN", keySeparator: false,
@@ -196,32 +195,6 @@ window.waitingProbe = async () => {
   await until(() => selected.length === 1, "the task to be selected");
   report.selected = selected[0];
 
-  // --- the sidebar: one number for every source, and the list it opens
-  // The fixture is reset first, so the number does not depend on which actions
-  // the steps above happened to perform.
-  tasks = initialTasks.map((task) => ({ ...task }));
-  mount(React.createElement(BotSidebarGroup, {
-    activeSessionId: null,
-    onOpenBot: () => {},
-    onOpenTask: (task) => selected.push("task:" + task.sessionId),
-    bots,
-    tasks,
-  }));
-  await until(() => document.querySelector("[data-sidebar-waiting]"), "the waiting count");
-  const count = document.querySelector("[data-sidebar-waiting]");
-  report.waitingCount = count.getAttribute("data-sidebar-waiting");
-  report.waitingLabel = textOf(count);
-  report.employeeTone = document
-    .querySelector("[data-sidebar-bot-row='router']")?.getAttribute("data-bot-status");
-  flushSync(() => count.click());
-  await until(() => document.querySelector("[data-testid='sidebar-waiting-list']"), "the waiting list");
-  report.waitingRows = [...document.querySelectorAll("[data-sidebar-waiting-row]")].map(
-    (node) => node.getAttribute("data-sidebar-waiting-row"),
-  );
-  flushSync(() => document.querySelector("[data-sidebar-waiting-row='task-2']").click());
-  await settle();
-  report.listOpenedTask = selected[selected.length - 1];
-
   flushSync(() => mounted.unmount());
   mounted = null;
   report.passed = true;
@@ -332,15 +305,4 @@ test("blocked: retry sends one fixed message and drop asks twice", options, asyn
   assert.deepEqual(report.retry, { content: "再试一次。", target: "task-2-session" });
   assert.deepEqual(report.archive, { taskId: "task-2", discard: true });
   assert.equal(report.selected, "task-2-session");
-});
-
-test("sidebar: one number for every source, and every row in its list goes somewhere", options, async () => {
-  const report = await probe();
-  // Two tasks wait on the person (a question and a stuck card); the working one
-  // does not count, and no card is pending in this fixture.
-  assert.equal(report.waitingCount, "3");
-  assert.equal(report.waitingLabel, "等你 3 件");
-  assert.equal(report.employeeTone, "attention");
-  assert.deepEqual(report.waitingRows.sort(), ["task-1", "task-2", "task-3"]);
-  assert.equal(report.listOpenedTask, "task:task-2-session");
 });

@@ -149,6 +149,14 @@ export const IPC = {
     /** Explicit, user-triggered: never runs at startup. */
     botSeedDefaults: "minih-agent-desktop/bot/seedDefaults",
     /**
+     * A bot's home folder (`botHome.*`, ADR bot-home-items-waits §2–§4).
+     *
+     * One invoke carries whichever host method the caller names, so the host's
+     * own dispatcher stays the only list of what exists; a method that appears in
+     * Rust without appearing here is simply not reachable from a page.
+     */
+    botHomeCall: "minih-agent-desktop/bot/home/call",
+    /**
      * Tasks under an employee (ADR bot-sessions-and-steward §7). A task is one
      * piece of work the employee holds; it owns a session, so opening a task is
      * opening a conversation, and archiving one ends it.
@@ -649,6 +657,14 @@ export const IPC = {
     sessionsChanged: "minih-agent-desktop/session/event/changed",
     /** An employee's profile, role or status dot changed. */
     botsChanged: "minih-agent-desktop/bot/event/changed",
+    /**
+     * One bot's home folder was written (`{ botSessionId, file }`).
+     *
+     * Emitted after every write, whoever made it — the bot's own tool call, the
+     * person's editor, or an undo — so a mounted memory panel re-reads instead of
+     * showing a copy that is already stale.
+     */
+    botHomeChanged: "minih-agent-desktop/bot/home/event/changed",
     /** A task under an employee was created, moved, or archived. */
     tasksChanged: "minih-agent-desktop/task/event/changed",
     /**

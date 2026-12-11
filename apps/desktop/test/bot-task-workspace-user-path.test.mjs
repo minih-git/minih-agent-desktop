@@ -11,12 +11,10 @@ import { repositoryRoot, resolveElectronBinary } from "../../../scripts/e2e/boot
  * A task's workspace, as a person operates it (employee mode 0.5 slice 2;
  * ADR 0329 amendment 2026-11).
  *
- * The representative path of the slice: a person types a task into an
- * employee's workbench, the app says it is preparing the workspace instead of
- * looking stuck, and the first message only leaves once the host answers that
- * the folder is ready. A preparation that failed says so, sends nothing, and can
- * be retried from the task's own header. Archiving asks a second time when the
- * folder still holds work.
+ * The representative path of the slice inside a task session: a preparation
+ * that failed says so in the band and in the banner, with the host's own words,
+ * and can be retried from there. Archiving asks a second time when the folder
+ * still holds work.
  *
  * The host is stubbed at `window.minihAgent`, the same seam the renderer uses in
  * production, so the assertions are about what the person sees and what the app
@@ -34,12 +32,9 @@ import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 import { catalogs, flattenCatalog } from "@minih-agent/i18n";
 import { IPC } from "@minih-agent/shared";
-import { EmployeeWorkbench } from "../../apps/desktop/src/features/bots/EmployeeWorkbench";
 import { ConversationTopbar } from "../../apps/desktop/src/components/ConversationTopbar";
 import { ActiveTaskWorkspaceBanner } from "../../apps/desktop/src/features/bots/TaskWorkspaceBanner";
 import { useAppStore } from "../../apps/desktop/src/stores/app-store";
-import { useWorktreeUi } from "../../apps/desktop/src/features/worktree/worktree-ui-store";
-import { BotSidebarGroup } from "../../apps/desktop/src/features/bots/BotSidebarGroup";
 
 await i18n.use(initReactI18next).init({ lng: "en", keySeparator: false,
   resources: { en: { translation: flattenCatalog(catalogs.en) } },
@@ -56,8 +51,7 @@ let refusalCode = "WORKSPACE_HAS_UNSAVED_WORK";
 let refusalMessage =
   "the task's workspace still holds 2 uncommitted file(s) and 1 unpushed commit(s)";
 let selected = null;
-let releaseCreate = null;
-let created = null;
+
 
 function employee(sessionId, name) {
   return {
@@ -108,20 +102,6 @@ window.minihAgent = {
     if (channel === IPC.invoke.botList) return { ok: true, data: { bots } };
     if (channel === IPC.invoke.projectList) return { ok: true, data: { projects: [] } };
     if (channel === IPC.invoke.taskList) return { ok: true, data: { tasks } };
-    if (channel === IPC.invoke.taskCreate) {
-      // The host creates the task and then prepares its workspace; the answer
-      // arrives only when that is done, which is what the person waits for.
-      return await new Promise((resolve) => {
-        releaseCreate = () => {
-          created = task("task-0001", "sess-task-0001", {
-            title: input.title, sourceUtterance: input.sourceUtterance,
-          });
-          tasks = [created];
-          emit(IPC.event.tasksChanged, { employeeSessionId: "router", taskId: created.id, reason: "created" });
-          resolve({ ok: true, data: { task: created, session: { id: "sess-task-0001" } } });
-        };
-      });
-    }
     if (channel === IPC.invoke.taskWorkspaceRetry) {
       tasks = tasks.map((row) => ({ ...row, workspaceStatus: "ready", workspaceError: undefined }));
       // The host announces the new row, so every surface reading the list shows
@@ -200,56 +180,7 @@ const sessionChrome = () => React.createElement(
 window.workspaceProbe = async () => {
   const report = {};
 
-  // 1. Typing a task starts with "preparing the workspace", and nothing is sent
-  //    while the host is still building the folder.
-  mount(React.createElement(EmployeeWorkbench, { employee: bots[0], onOpenTask: () => undefined }));
-  await until(() => document.querySelector("[data-workbench-new-task]"), "the new task field");
-  const input = document.querySelector("[data-workbench-new-task]");
-  const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
-  flushSync(() => {
-    setter.call(input, "修一下登录超时");
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await settle();
-  flushSync(() => {
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-  });
-  await until(() => document.querySelector("[data-workbench-preparing]"), "the preparing line");
-  report.preparing = text(document.querySelector("[data-workbench-preparing]"));
-  check(/Preparing workspace/.test(report.preparing), "the field does not say what it waits for: " + report.preparing);
-  check(sentPrompts.length === 0, "the first message left before the workspace was ready");
-  check(document.querySelectorAll("[data-employee-task]").length === 0, "a task appeared before it was ready");
-
-  // 2. The host answers "ready": the message goes, and the row the host returned
-  //    carries the real branch it prepared (not something the renderer invented).
-  flushSync(() => releaseCreate());
-  await until(() => sentPrompts.length === 1, "the first message");
-  check(selected === "sess-task-0001", "the created task session was not opened");
-  check(sentPrompts[0].target === "sess-task-0001", "the message was sent to the wrong session");
-  await until(() => document.querySelector("[data-employee-task='task-0001']"), "the task row");
-  const row = document.querySelector("[data-employee-task='task-0001']");
-  check(/修一下登录超时/.test(text(row)), "the row does not show the task: " + text(row));
-  check(/minih-agent\/task0001/.test(text(row)), "the row does not show the branch the host created: " + text(row));
-  check(/Workspace ready/.test(text(row)), "the row does not say the workspace is ready: " + text(row));
-  check(/local main/.test(text(row)), "the row does not say where the branch started: " + text(row));
-  report.row = text(row);
-
-  // 2b. The task row carries the same "behind the project" count an isolated
-  //     session does: ADR 0329's marker, read from the store that
-  //     worktree.behindAll fills.
-  useWorktreeUi.setState({ behind: { "sess-task-0001": 3 } });
-  mount(React.createElement(BotSidebarGroup, {
-    bots, tasks, onOpenBot: () => undefined, onOpenTask: () => undefined,
-  }));
-  await until(
-    () => document.querySelector("[data-sidebar-bot-task='task-0001'] [data-worktree-behind]"),
-    "the behind marker on the task row",
-  );
-  const marked = document.querySelector("[data-sidebar-bot-task='task-0001']");
-  check(/↓3/.test(text(marked)), "the task row does not show how far behind it is: " + text(marked));
-  report.behind = text(marked);
-
-  // 3. A preparation that failed sends nothing, says why, and retries.
+  // 1. A preparation that failed says why, in the band and in the banner, sends
   tasks = [task("task-0002", "sess-task-0002", {
     stage: "failed", workspaceStatus: "failed",
     workspaceBranch: undefined, baseRef: undefined,
@@ -282,7 +213,7 @@ window.workspaceProbe = async () => {
   check(!document.querySelector("[data-task-workspace-retry]"), "the retry control stayed after it worked");
   report.retried = text(document.querySelector("[data-task-header]"));
 
-  // 4. Archiving a workspace that still holds work asks once, and only the
+  // 2. Archiving a workspace that still holds work asks once, and only the
   //    person's second click passes discard.
   tasks = [task("task-0003", "sess-task-0003", { stage: "person/accept" })];
   useAppStore.setState({ activeSessionId: "sess-task-0003",
@@ -305,7 +236,7 @@ window.workspaceProbe = async () => {
   check(archiveCalls[1].input.discard === true, "the second archive did not discard");
   report.archiveCalls = archiveCalls.length;
 
-  // 5. Backing out of the confirmation archives nothing.
+  // 3. Backing out of the confirmation archives nothing.
   confirmMessages.length = 0;
   confirmAnswer = false;
   const before = callsTo(IPC.invoke.taskArchive).length;
@@ -320,7 +251,7 @@ window.workspaceProbe = async () => {
   );
   report.archiveCallsAfterCancel = callsTo(IPC.invoke.taskArchive).length;
 
-  // 6. And the same question when the host cannot tell what the folder holds:
+  // 4. And the same question when the host cannot tell what the folder holds:
   //    a failed commit count is not a permission to delete commits.
   refusalCode = "WORKSPACE_UNSAVED_UNKNOWN";
   refusalMessage = "the workspace's unsaved work could not be checked: git rev-list failed";
@@ -423,13 +354,12 @@ app.whenReady().then(async () => {
 const displayMissing = process.platform === "linux" && !process.env.DISPLAY;
 
 test(
-  "workspace: a typed task says it is preparing, sends only when ready, retries a failure, and asks before discarding",
+  "workspace: a failed preparation says why and retries, and archiving asks before discarding",
   { skip: displayMissing ? "Electron requires a display" : false },
   async () => {
     const report = await runProbe("window.workspaceProbe()", "task-workspace");
     assert.equal(report.passed, true);
-    // The row and the header read the host's facts, not a guess.
-    assert.match(report.row, /minih-agent\/task0001/);
+    // The band and the banner read the host's facts, not a guess.
     assert.match(report.failedHeader, /Workspace failed/);
     assert.match(report.retried, /Workspace ready/);
     // One archive call per click, and the confirmation is the only path to a

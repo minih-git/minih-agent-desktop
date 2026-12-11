@@ -22242,3 +22242,65 @@ disclosure. They do not introduce completion-prompt navigation or new turn-outco
   `a_steered_delivery_settles_with_the_turn_that_carried_it`) and in
   `packages/agent-host/src/agent-host.test.ts` (claim after acceptance);
   the end-to-end desktop run still requires a known tested commit and base.
+
+## E2E-BOT-home-chat-first-run-and-memory
+
+- **Preconditions:** Request worktree, reused dependencies, isolated Electron
+  profile and temporary data directory, synthetic provider/model bindings only.
+  No bot exists yet.
+- **Steps:** 1) Open the sidebar's `Bots` group with no bots and confirm it
+  offers one row. 2) Create a bot named "Repo steward" with a purpose, then
+  cancel a second create. 3) Let the created bot's greeting turn run and check
+  the transcript. 4) Send one user message, let the turn settle, and read the
+  bot profile. 5) Send a second message. 6) Open the profile page, edit SOUL.md
+  under `## How I work`, and save. 7) In the Home panel's `Memory` tab, forget
+  one line and undo the change from `Recent changes`. 8) Switch
+  `Allow commands in Home Chat` on and ask the bot to run a command.
+- **Expected:** (1) The group is visible with a single "New bot" row, not hidden.
+  (2) Cancelling leaves no session, no profile and no directory under
+  `bots/`; creating produces the session, the profile and the folder with
+  `SOUL.md` from the purpose and an empty `MEMORY.md`. (3) The greeting turn
+  carries `[You were just created by your owner.]` as its brief, is not stored
+  as a `role: user` row, and leaves `firstRunAt` unset. (4) The turn carries the
+  first-run rules, and after it settles `firstRunAt` is written. (5) The second
+  turn carries no first-run rules. (6) The saved `## Never` block is unchanged
+  byte for byte and the bot's `## How I work` edit is visible after a reload; a
+  save against a stale hash reports a conflict instead of overwriting. (7) The
+  forgotten line disappears, `Recent changes` lists the write, and undo restores
+  the line. (8) The tool catalog gains `Bash` and every command produces an
+  approval card even with the profile set to `auto`.
+- **Automation:** `apps/desktop/test/bot-home-first-run-user-path.test.mjs`
+  drives `agent.prompt` through the real Main handler for the first-run ordering
+  and the stamp; `apps/desktop/test/bot-home-surfaces.test.mjs` renders the
+  sidebar group and the create dialog; `apps/desktop/test/bot-ui-class-styles.test.mjs`
+  proves every new class is painted. Host coverage:
+  `crates/host-core/src/bot_home/tests.rs`,
+  `crates/host-core/src/rpc/bot_home_rpc_tests.rs`,
+  `crates/host-core/src/rpc/bot_home_tools_tests.rs`.
+- **Specs linked:** `03-runtime/06-host-rpc-protocol.md` (Bot home folders),
+  `03-runtime/04-data-storage.md`, ADR bot-home-items-waits,
+  `04-ux/02-i18n-english-first.md`
+- **Acceptance:** C (conversation & stream), F (persistence), B (permission
+  boundaries), accessibility (the group and the dialog are keyboard reachable).
+- **Milestone:** M7
+- **Status:** Draft. Component, Host and Main-path coverage exists; the Electron
+  end-to-end run still requires a known tested commit and base.
+
+## E2E-BOT-home-folder-moves-with-the-data-directory
+
+- **Preconditions:** A bot with a home folder, and a second data directory to
+  move into.
+- **Steps:** Move the data directory through the storage settings path. Open the
+  bot's profile page and its `Memory` tab.
+- **Expected:** `SOUL.md`, `MEMORY.md`, `memory/*.md` and `.history/` all arrive
+  under the new directory; the profile shows the same text and the panel lists
+  the same lines and undo entries. The old directory holds no `bots/` tree.
+- **Automation:** `crates/host-core/src/data_relocation/tests.rs`
+  (`bot_home_folders_travel_with_the_data_directory`) and
+  `apps/desktop/test/storage-directory-migration.test.mjs` ("a bot home folder
+  migrates with the rest of the data directory").
+- **Specs linked:** `03-runtime/04-data-storage.md`, ADR bot-home-items-waits
+- **Acceptance:** F (persistence), A (data safety)
+- **Milestone:** M7
+- **Status:** Draft. Verified at the Host and migration layers; a full installed
+  app move is still an acceptance check.

@@ -10,27 +10,14 @@ import { IPC } from "@minih-agent/shared";
 import { createServer } from "vite";
 
 /*
- * The employee surfaces as a person meets them (ADR bot-sessions-and-steward
- * §5): the sidebar group's status dots, and the profile form's locked actions.
+ * The bot surfaces as a person meets them (ADR bot-sessions-and-steward §5,
+ * ADR bot-home-items-waits §5): the profile form's locked actions.
  *
- * The components are the production ones and i18n is the real catalog. Server
+ * The component is the production one and i18n is the real catalog. Server
  * rendering runs no effects, so a surface reads its roster through the `bots`
  * data seam the components expose; the IPC edge stays mocked so the tests can
  * also prove what a mount does **not** call.
  */
-
-const task = (patch) => ({
-  id: patch.id,
-  employeeSessionId: patch.employeeSessionId,
-  sessionId: `session-${patch.id}`,
-  title: patch.title ?? "Fix the timeout",
-  origin: "direct",
-  stage: patch.stage ?? "queued",
-  projectPath: "/repo/router",
-  createdAt: "2026-11-11T00:00:00.000Z",
-  shortId: patch.id.slice(0, 6),
-  ...patch,
-});
 
 const bot = (patch) => ({
   sessionId: patch.sessionId,
@@ -96,86 +83,6 @@ async function harness(t, { bots: seeded = [], tasks: seededTasks = [] } = {}) {
   };
 }
 
-test("the sidebar group paints every stage and names it for screen readers", async (t) => {
-  const h = await harness(t);
-  const { BotSidebarGroup } = await h.server.ssrLoadModule(
-    "/src/features/bots/BotSidebarGroup.tsx",
-  );
-  const bots = [
-    bot({ sessionId: "waiting", name: "Steward", status: { kind: "stage", stage: "person/accept" } }),
-    bot({ sessionId: "busy", name: "Fixer", status: { kind: "stage", stage: "working" } }),
-    bot({ sessionId: "queued", name: "Runner", status: { kind: "stage", stage: "queued" } }),
-    bot({ sessionId: "blocked", name: "Reviewer", status: { kind: "stage", stage: "failed" } }),
-    bot({ sessionId: "idle", name: "Idler", status: { kind: "idle" } }),
-    bot({ sessionId: "offline", name: "Remote", status: { kind: "offline" } }),
-  ];
-  // The dot now follows the tasks an employee holds (ADR §7), so each employee
-  // below carries the task that puts it in that stage.
-  const tasks = [
-    task({ id: "t-waiting", employeeSessionId: "waiting", stage: "person/accept" }),
-    task({ id: "t-busy", employeeSessionId: "busy", stage: "working" }),
-    task({ id: "t-queued", employeeSessionId: "queued", stage: "queued" }),
-    task({ id: "t-blocked", employeeSessionId: "blocked", stage: "failed" }),
-  ];
-  const html = h.render(
-    createElement(BotSidebarGroup, { bots, tasks, onOpenBot: () => undefined, onOpenTask: () => undefined }),
-  );
-
-  assert.match(html, /data-bot-status="attention"/);
-  assert.match(html, /data-bot-status="busy"/);
-  assert.match(html, /data-bot-status="queued"/);
-  // A failed task is something the person has to act on (slice 4a), so that row
-  // reads as attention too instead of as the employee's own quieter business:
-  // two rows are loud — whoever waits for a click, and whoever got stuck.
-  assert.equal((html.match(/data-bot-status="attention"/g) ?? []).length, 2);
-  assert.match(html, /data-bot-status="idle"/);
-
-  // Every dot is announced, never colour-only.
-  assert.match(html, /aria-label="Waiting for you"/);
-  assert.match(html, /aria-label="Idle"/);
-  // An offline employee still has a row; it is not dropped from the roster.
-  assert.match(html, /data-sidebar-bot-row="offline"/);
-  // Whoever is waiting on the person comes first.
-  assert.ok(
-    html.indexOf('data-sidebar-bot-row="waiting"') < html.indexOf('data-sidebar-bot-row="busy"'),
-  );
-});
-
-test("an employee row names the session it opens", async (t) => {
-  const h = await harness(t);
-  const { BotSidebarGroup } = await h.server.ssrLoadModule(
-    "/src/features/bots/BotSidebarGroup.tsx",
-  );
-  const html = h.render(
-    createElement(BotSidebarGroup, {
-      bots: [bot({ sessionId: "s-1", name: "Steward" })],
-      tasks: [],
-      onOpenBot: () => undefined,
-      onOpenTask: () => undefined,
-    }),
-  );
-  assert.match(html, /data-sidebar-bot-row="s-1"/);
-  assert.match(html, /aria-label="Open Steward"/);
-  assert.match(html, /sidebar-bot-avatar/);
-});
-
-test("the sidebar group renders nothing while there are no employees", async (t) => {
-  const h = await harness(t);
-  const { BotSidebarGroup } = await h.server.ssrLoadModule(
-    "/src/features/bots/BotSidebarGroup.tsx",
-  );
-  assert.equal(
-    h.render(
-      createElement(BotSidebarGroup, {
-        bots: [],
-        tasks: [],
-        onOpenBot: () => undefined,
-        onOpenTask: () => undefined,
-      }),
-    ),
-    "",
-  );
-});
 
 test("the employee form locks the three always-asked actions", async (t) => {
   const h = await harness(t);

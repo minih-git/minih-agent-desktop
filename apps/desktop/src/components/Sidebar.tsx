@@ -45,6 +45,8 @@ import {
   resetProjectSessionPage,
   showMoreProjectSessions,
 } from "../lib/sidebar-project-sessions";
+import { SidebarBotsSection } from "../features/bots/SidebarBotsSection";
+import { OpenProjectRow } from "./OpenProjectRow";
 import { isEmployeeSession } from "../lib/session-origin";
 import { formatRelativeMoment } from "../features/scheduled/scheduled-format.ts";
 import { SessionOriginTag } from "../features/sessions/SessionOriginTag.tsx";
@@ -742,8 +744,7 @@ export function Sidebar({
     // that its row says where it came from (ADR persisted-session-origin); the
     // runs of one task fold into the newest one so a nightly task cannot bury
     // the project group.
-    // Employee identities remain host-owned records, not ordinary chats. Keep
-    // them filtered even though the built-in employee sidebar entry is gone.
+    // A bot is host-owned and belongs to the Bots group, never to a project.
     const candidates = sessions
       .filter((session) => !isEmployeeSession(session))
       .filter((session) => sessionMatchesOrigins(session, sessionOrigins))
@@ -2706,6 +2707,10 @@ export function Sidebar({
               no loaded plugin declares one. */}
           <PluginSidebarDestinations />
         </nav>
+        <SidebarBotsSection
+          activeSessionId={activeSessionId}
+          onOpenSession={(id) => { closeMenus(false); void selectSession(id); }}
+        />
         {activityOpen ? (
           <section
             className="sidebar-activity-panel min-h-0 flex-1"
@@ -2928,15 +2933,10 @@ export function Sidebar({
           onDragLeave={onProjectsAreaDragLeave}
           onDrop={onProjectsAreaDrop}
         >
-          {projectEntries.length > 0 ? projectEntries.map(renderProjectGroup) : (
-            <section className="sidebar-session-group" aria-labelledby="sidebar-project-group-label">
-              <div className="sidebar-session-group-header">
-                <button type="button" id="sidebar-project-group-label" className="sidebar-session-group-title" onClick={() => void openProjectPicker()}>
-                  <IconFolder size={13} />
-                  <span>{t("project.open")}</span>
-                </button>
-              </div>
-            </section>
+          {projectEntries.length > 0 ? (
+            projectEntries.map(renderProjectGroup)
+          ) : (
+            <OpenProjectRow onOpen={() => void openProjectPicker()} label={t("project.open")} />
           )}
           <RemoteProjectGroups groups={remoteProjectGroups}
             renderSessions={(sessions) => renderSessionRows(sessions, { temporary: false })} />

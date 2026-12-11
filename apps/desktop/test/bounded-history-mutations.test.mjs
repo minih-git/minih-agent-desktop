@@ -180,6 +180,9 @@ test("the real store/API/preload/IPC path uploads bounded ids with more than 64 
   const { api } = load("../src/lib/api.ts", {
     "@minih-agent/shared": shared, "./plan-history": {}, "./remote-session-safety": safety,
     "./remote-ipc-safety": { guardRemoteInvocation() {} }, "./transcript-density": { isTranscriptDensity: () => true },
+    // `api` spreads the bot-home module in; these tests never touch a bot, so it
+    // gets the same guard stub and the shared contracts.
+    "./bot-home-api.js": { botHomeApi: {} },
   }, { window: { minihAgent: bridge } });
   const h = harness({ state: { messages: huge }, runtime: { loadFullSessionMessages: async () => huge }, api });
   await h.actions.deleteMessage("u2");

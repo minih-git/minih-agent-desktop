@@ -52,6 +52,12 @@ export type BotProfileInput = {
   observe: boolean;
   /** Subagent definition the bot runs as, e.g. `code-reviewer`. */
   definition?: string;
+  /**
+   * Whether the bot may run commands in its Home Chat (ADR
+   * bot-home-items-waits §3). Absent reads as off; the stored profile is what
+   * the launch reads, so this is how the profile page's switch is written.
+   */
+  allowShell?: boolean;
 };
 
 /**
@@ -70,8 +76,9 @@ export type BotCreateRequest = {
   projectPath?: string;
   /**
    * The model this employee's sessions run on, as `providerId/modelId`
-   * (employee mode 0.5 slice 6). Only a create: the hire form suggests one from
-   * the template and the person may change it; an update keeps the model.
+   * (employee mode 0.5 slice 6). The hire form suggests one per template and
+   * the profile page changes it later, so both `bot.create` and `bot.update`
+   * accept it.
    */
   modelKey?: string;
 };
@@ -79,6 +86,13 @@ export type BotCreateRequest = {
 export type BotUpdateRequest = {
   sessionId: string;
   profile: Partial<BotProfileInput>;
+  /**
+   * The model this employee runs on from now on, as `providerId/modelId`.
+   *
+   * The profile page offers the same menu the hire form does, and omitting the
+   * key keeps the stored model, so a rename never silently moves it.
+   */
+  modelKey?: string;
   /**
    * The repository this employee works in.
    *

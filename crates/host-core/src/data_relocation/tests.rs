@@ -695,3 +695,67 @@ fn encoded_tool_images_remain_lossless_in_all_relocated_file_kinds() {
         );
     }
 }
+
+/// A bot's home folder travels with the data directory and arrives intact.
+///
+/// The copy stage carries every file under the root, and `relocate` rewrites only
+/// known path-bearing fields, so nothing under `bots/` is a relocation target: a
+/// SOUL.md that mentions a path is the person's prose, not a stored key, and must
+/// arrive byte for byte. What the test proves is therefore the pair the product
+/// depends on — the home is still there after the move, and its content was not
+/// reinterpreted on the way.
+#[test]
+fn bot_home_folders_travel_with_the_data_directory() {
+    let temporary = tempfile::tempdir().unwrap();
+    let source = temporary.path().join("old profile");
+    let destination = temporary.path().join("new profile");
+    fs::create_dir_all(&source).unwrap();
+    let database = Database::open_in_dir(&source).unwrap();
+    let bot = sessions::create_session_with_options(
+        &database,
+        sessions::SessionCreateOptions {
+            title: Some("Repo steward".into()),
+            role: Some("bot".into()),
+            bot_profile_json: Some(
+                json!({
+                    "name": "Repo steward",
+                    "duty": "Own the release train.",
+                    "permissionMode": "ask",
+                    "mustAsk": [],
+                    "observe": false,
+                })
+                .to_string(),
+            ),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id;
+    drop(database);
+
+    let home = crate::bot_home::HomePaths::new(&source, &bot);
+    let soul = "Own the release train.\n\n## How I work\n\n- Notes live in projects/release.\n\n## Never\n- Never merge a pull request unless asked.\n";
+    crate::bot_home::files::ensure_home(&home, Some("Own the release train.")).unwrap();
+    crate::bot_home::files::write_file(&home, &crate::bot_home::HomeFile::Soul, soul).unwrap();
+    crate::bot_home::files::write_file(
+        &home,
+        &crate::bot_home::HomeFile::Topic("release".into()),
+        "Run the gate first.\n",
+    )
+    .unwrap();
+
+    copy_directory(&source, &destination);
+    relocate(&source, &destination).unwrap();
+
+    let moved = crate::bot_home::HomePaths::new(&destination, &bot);
+    let read = crate::bot_home::files::read_home(&moved).unwrap();
+    assert_eq!(read.soul, soul, "the soul arrives byte for byte");
+    assert_eq!(read.topics.len(), 1);
+    let topic = fs::read_to_string(moved.path(&crate::bot_home::HomeFile::Topic("release".into())))
+        .unwrap();
+    assert_eq!(topic, "Run the gate first.\n");
+    // The old root still holds its own copy: relocation never reaches back.
+    assert!(crate::bot_home::HomePaths::new(&source, &bot)
+        .path(&crate::bot_home::HomeFile::Soul)
+        .exists());
+}
