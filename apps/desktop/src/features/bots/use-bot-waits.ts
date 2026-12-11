@@ -13,7 +13,10 @@ import { api } from "../../lib/api";
  *   waits an open item lists, so a bot's two surfaces never show two different
  *   answers about the same promise;
  * - a re-read on `botWaitsChanged`, whoever caused it: the bot's own `Wait`
- *   call, the person's cancel, or the poller firing one on its own clock;
+ *   call, the person's cancel, or `bot-wait-runner` announcing the wait it just
+ *   fired or expired on its own clock (the poller is the only writer that runs
+ *   without an IPC call, so that announcement is the reason this hook can be
+ *   trusted to show a firing it did not ask about);
  * - the error in this surface's own words rather than a generic one.
  *
  * A cancel applies no optimistic change. `cancelled: false` is a real answer —

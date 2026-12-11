@@ -35,9 +35,11 @@ function harness({ bots = [], callImpl } = {}) {
   const logs = [];
   const intervals = [];
   const resumeHandlers = [];
+  const announces = [];
   let clock = 1_000;
   let pending = bots;
   const deps = {
+    announce: (botSessionId) => announces.push(botSessionId),
     call: async (method, params) => {
       calls.push({ method, params });
       if (callImpl) return callImpl(method, params, calls.length);
@@ -68,6 +70,7 @@ function harness({ bots = [], callImpl } = {}) {
     logs,
     intervals,
     resumeHandlers,
+    announces,
     advance: (ms) => {
       clock += ms;
     },
@@ -171,4 +174,34 @@ test("dispose stops the timer and the resume subscription", () => {
   assert.equal(h.intervals[0].cleared, true);
   runner.dispose();
   assert.equal(h.intervals[0].cleared, true, "a second dispose is harmless");
+});
+
+test("one event per bot whose wait fired, and nothing when nothing is due", async () => {
+  // The real runner, a controlled clock, and a host that answers `due` the way
+  // host-core does: the ids of the bots whose wait just fired or expired.
+  let due = [];
+  const h = harness({ callImpl: async () => ({ fired: due.length, bots: due }) });
+  const runner = createBotWaitRunner(h.deps);
+
+  await runner.poll();
+  assert.deepEqual(h.announces, [], "a quiet poll tells no panel anything");
+  assert.deepEqual(h.drains, [], "and starts no wake-up");
+
+  due = ["bot-1"];
+  await runner.poll();
+  assert.deepEqual(h.announces, ["bot-1"], "the bot whose wait fired gets exactly one event");
+  assert.equal(h.drains.length, 1, "and its wake-up starts once");
+
+  due = [];
+  h.advance(30_000);
+  await runner.poll();
+  assert.deepEqual(h.announces, ["bot-1"], "the next quiet poll adds nothing");
+});
+
+test("two bots that fired together are announced one by one, then drained once", async () => {
+  const h = harness({ callImpl: async () => ({ bots: ["bot-1", "bot-2"] }) });
+  const runner = createBotWaitRunner(h.deps);
+  await runner.poll();
+  assert.deepEqual(h.announces, ["bot-1", "bot-2"]);
+  assert.equal(h.drains.length, 1, "one drain carries both bots' mail");
 });

@@ -1,6 +1,7 @@
 /**
- * [INPUT]: `botWaits.due` through the host, the one drain the composition root
- *   supplies, a clock, an interval factory and a resume subscription.
+ * [INPUT]: `botWaits.due` through the host, the one drain and the one
+ *   `botWaitsChanged` announcement the composition root supplies, a clock, an
+ *   interval factory and a resume subscription.
  * [OUTPUT]: `createBotWaitRunner` — `start`, `dispose` and `poll`.
  * [POS]: The clock that fires waits and calls a quiet bot back (ADR
  *   bot-home-items-waits §8). Timing is injected rather than imported so a test
@@ -12,6 +13,14 @@ export type BotWaitRunnerDeps = {
   call: <T>(method: string, params?: Record<string, unknown>) => Promise<T>;
   /** The one wake-up drain; runs only when `due` says a bot has mail. */
   drain: () => void;
+  /**
+   * `botWaitsChanged` for one bot, so its 自动运行 group re-reads.
+   *
+   * A fired wait is a row that moved, and this clock is the only writer that runs
+   * without an IPC call behind it: nothing else can tell the panel that a wait
+   * fired while nobody was looking.
+   */
+  announce: (botSessionId: string) => void;
   now: () => number;
   intervalMs?: number;
   setInterval: (handler: () => void, ms: number) => unknown;
@@ -29,6 +38,12 @@ export type BotWaitRunner = {
   /** One poll, for a test or a caller holding its own clock. */
   poll: () => Promise<void>;
 };
+
+/** The bots `botWaits.due` says just had a wait fire or expire. */
+function botIdsOf(result: { bots?: unknown } | undefined): string[] {
+  const bots = Array.isArray(result?.bots) ? result.bots : [];
+  return bots.filter((bot: unknown): bot is string => typeof bot === "string" && bot !== "");
+}
 
 /**
  * Poll `botWaits.due`, and drain when it reports a bot with mail.
@@ -49,8 +64,13 @@ export function createBotWaitRunner(deps: BotWaitRunnerDeps): BotWaitRunner {
     do {
       again = false;
       const result = await deps.call<{ bots?: unknown }>("botWaits.due", { now: deps.now() });
-      const bots = Array.isArray(result?.bots) ? result.bots : [];
-      if (bots.length > 0) deps.drain();
+      const bots = botIdsOf(result);
+      if (!bots.length) continue;
+      // Both surfaces hear about a firing in the same order the product needs:
+      // the ledger's row moved, so the panels re-read, and only then does the
+      // bot get a turn of its own.
+      for (const bot of bots) deps.announce(bot);
+      deps.drain();
     } while (again);
   };
 

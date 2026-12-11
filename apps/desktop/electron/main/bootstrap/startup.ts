@@ -471,6 +471,10 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
         return current.call(method, params as never);
       },
       drain: () => drainBotWake(),
+      // A wait that fired on this clock is a row that moved, and the poll is the
+      // only one who knows: the panel's 自动运行 group moves that row to 已触发
+      // without waiting for anything else to happen.
+      announce: (botSessionId) => sendToRenderer(IPC.event.botWaitsChanged, { botSessionId }),
       now: () => Date.now(),
       setInterval: (handler, ms) => setInterval(handler, ms),
       clearInterval: (handle) => clearInterval(handle as ReturnType<typeof setInterval>),
