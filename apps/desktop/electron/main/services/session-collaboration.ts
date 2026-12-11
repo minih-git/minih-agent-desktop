@@ -678,42 +678,20 @@ export function createSessionCollaborationService(deps: SessionCollaborationDepe
       deps.onChanged();
     },
     /**
-     * Start a delivery a confirmed card produced.
+     * Start a delivery the host wrote for the person's own click.
      *
-     * Confirming a card writes the ledger row inside the host's transaction, and
-     * that is all it does: the row stays `queued` until something starts a turn
-     * in the target session. An ordinary `SessionSend` starts it right after
-     * sending, so a confirmed card must go through the same `dispatch` — not a
-     * second starter — or the work sits queued forever, which is exactly what
-     * happened to the card the user confirmed.
+     * Confirming a card, restarting an interrupted task, and reassigning work
+     * all write the ledger row inside the host's transaction, and that is all
+     * they do: the row stays `queued` until something starts a turn in the
+     * target session. Every one of them goes through the same `dispatch` — never
+     * a second starter — or the work sits queued forever, which is exactly what
+     * happened to the card the user confirmed and to a reassignment that tried
+     * to send its own row.
      *
      * `dispatch` already owns deduplication (`dispatching`), the re-check of the
-     * persisted ceiling, and failed-delivery bookkeeping, so a retried
-     * confirmation and a concurrent drain cannot start the same work twice.
+     * persisted ceiling, and failed-delivery bookkeeping, so a retried click and
+     * a concurrent drain cannot start the same work twice.
      */
-    async dispatchReassignedTask(input: {
-      sourceSessionId: string;
-      targetSessionId: string;
-      content: string;
-      idempotencyKey: string;
-    }): Promise<SessionDelivery> {
-      const host = requireHost();
-      const message = await host.call<{ message: SessionCollaborationMessage }>(
-        "session.collaboration.send",
-        {
-          sourceSessionId: input.sourceSessionId,
-          sourceTurnId: randomUUID(),
-          pluginId: BUILTIN_SESSION_OWNER,
-          sessionId: input.targetSessionId,
-          content: input.content,
-          kind: "task",
-          idempotencyKey: input.idempotencyKey,
-          notifyOnCompletion: true,
-        },
-      );
-      checkCurrent(host);
-      return dispatch(message.message);
-    },
     dispatchConfirmed(
       message: SessionCollaborationMessage,
       signal?: AbortSignal,

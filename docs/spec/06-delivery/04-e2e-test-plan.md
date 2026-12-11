@@ -21837,8 +21837,11 @@ disclosure. They do not introduce completion-prompt navigation or new turn-outco
   `queued` with one new delivery. The card offers **three** decisions, not four:
   since 1.7.0 there is no 「改派给…」 button, because handing work over needed a
   dispatcher to propose the new card. `task.reassign` survives on the host as one
-  transaction that creates the work directly under the employee the caller names
-  (`task_stage::reassign`); no surface calls it.
+  transaction that creates the work directly under the employee the caller names,
+  and it writes the delivery that starts that work in the same transaction
+  (`task_stage::reassign` calling `session_collaboration::reassign`); no surface
+  calls it. See E2E-TASK-reassignment-starts-the-work-it-created.
+
 - **Specs linked**: ADR `bot-sessions-and-steward` ("Waiting channel and blocked
   card"), `03-runtime/06-host-rpc-protocol.md` (`task.report`, `task.reassign`,
   `task.restart`)
@@ -21848,6 +21851,36 @@ disclosure. They do not introduce completion-prompt navigation or new turn-outco
   report, the blocked-stays-blocked settlement and the stop-with-reason;
   `apps/desktop/test/bot-waiting-channel-user-path.test.mjs` clicks every button
   the card still offers in a real Electron window and asserts what reached
+
+#### E2E-TASK-reassignment-starts-the-work-it-created: A reassigned task runs without a second send
+
+- **Preconditions**: A task is stuck (`blocked`) under employee A, and a second
+  employee B exists. `task.reassign` is reached through the host API, since 1.7.0
+  no card offers the button.
+- **Steps**: 1) Call `task.reassign { taskId, employeeSessionId: B }`. 2) Read the
+  answer. 3) Let the ordinary dispatch run. 4) Let the new turn finish.
+  5) Interrupt the application mid-turn and click 「重新开工」 on the new task.
+- **Expected**: Step 2 answers `{ task, reassignedFrom, delivery }` where
+  `delivery` is `queued`, `kind: "task"`, `pluginId: "builtin:session-messaging"`,
+  `notifyOnCompletion: false`, has no `mandate`, targets the new task's session and
+  is the row `tasks.delivery_id` names. Step 3 starts exactly one turn in the new
+  session and **no** `session.collaboration.send` is issued by Main — the host
+  wrote the row, so the claim succeeds instead of failing `PERMISSION_DENIED:
+  sending turn is no longer active`. The delivery's ceiling is the new session's
+  own mode, so an employee wider than the one the work left is not refused. Step 4
+  moves the task to `person/accept` and writes no `completion` receipt to employee
+  A. Step 5's new delivery is still `notifyOnCompletion: false`, while the same
+  restart of a card-dispatched task still reports its result.
+- **Specs linked**: ADR `bot-sessions-and-steward` ("The delivery a click writes"),
+  `03-runtime/06-host-rpc-protocol.md` (`task.reassign`, `task.restart`),
+  decision D694
+- **Acceptance**: F (persistence), Quality
+- **Milestone**: Employee mode 0.5, slice 4a
+- **Status**: Partial. `crates/host-core/src/tasks_waiting_tests.rs` proves the
+  host half (the atomic write, the ceiling, the silent completion, the restart
+  keeping the choice, the idempotency key), and
+  `apps/desktop/test/bot-dispatch-user-path.test.mjs` proves Main dispatches the
+  host's row and sends none of its own.
 
 #### E2E-BOT-direct-task-stage-follows-turns: A task the person started follows its own turns
 

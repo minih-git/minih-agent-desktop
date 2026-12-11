@@ -273,7 +273,10 @@ export function registerBotIpc({
     return { task: result.task, ...(startError ? { startError } : {}) };
   });
 
-
+  // Hand a stuck task's work to another employee. The host writes the new task
+  // and the delivery that starts it in one transaction, exactly as `task.restart`
+  // does, so this handler only starts that delivery: a second `send` from here
+  // would need a turn the client does not have, and the host refuses it.
   handle(IPC.invoke.taskReassign, async (request) => {
     const { taskId, employeeSessionId, reason } = (request ?? {}) as {
       taskId?: string;
@@ -286,18 +289,20 @@ export function registerBotIpc({
       employeeSessionId,
       ...(reason ? { reason } : {}),
     })) as TaskReassignResult & { reassignedFrom?: TaskView };
-    if (!result.task || !result.reassignedFrom) throw new Error("the host returned an incomplete reassignment");
-    const content = result.task.sourceUtterance?.trim() || result.task.title;
+    if (!result.task || !result.reassignedFrom) {
+      throw new Error("the host returned an incomplete reassignment");
+    }
     let startError: string | undefined;
-    try {
-      await sessionCollaboration.dispatchReassignedTask({
-        sourceSessionId: result.reassignedFrom.employeeSessionId,
-        targetSessionId: result.task.sessionId,
-        content,
-        idempotencyKey: `task-reassign:${result.reassignedFrom.id}:${result.task.id}`,
-      });
-    } catch (error) {
-      startError = error instanceof Error ? error.message : String(error);
+    if (result.delivery) {
+      try {
+        await sessionCollaboration.dispatchConfirmed(result.delivery);
+      } catch (error) {
+        startError = error instanceof Error ? error.message : String(error);
+      }
+    } else {
+      // A task without its delivery is a task nobody starts. Saying so is the
+      // whole difference between a person who can retry and a silent no-op.
+      startError = "the host returned no delivery for the reassigned task";
     }
     announceTask(result.task, "created");
     await reconcileTaskStages();

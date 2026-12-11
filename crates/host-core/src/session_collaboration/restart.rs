@@ -27,10 +27,25 @@ use uuid::Uuid;
 
 /// What a restart copies from the delivery it replaces.
 ///
-/// `(source, plugin, mandate, ceiling, hops, status, idempotency key)`: one
-/// tuple, because these seven values are read from one row and handed to one
+/// `(source, plugin, mandate, ceiling, hops, status, idempotency key, notify)`:
+/// one tuple, because these eight values are read from one row and handed to one
 /// insert, and a struct here would only rename them.
-type PreviousDelivery = (String, String, Option<String>, String, i64, String, String);
+///
+/// The notification choice travels with them: a delivery that reports nothing
+/// when it finishes was chosen deliberately by whoever wrote it — a reassignment
+/// reports to the person through the task card, not to the employee the work
+/// left — and a restart is the same work resumed, not a new decision about who
+/// hears about it.
+type PreviousDelivery = (
+    String,
+    String,
+    Option<String>,
+    String,
+    i64,
+    String,
+    String,
+    bool,
+);
 
 pub fn restart(db: &Database, input: &Value) -> Result<Value> {
     let task_id = super::string(input, "taskId", 256)?.to_owned();
@@ -51,7 +66,7 @@ pub fn restart(db: &Database, input: &Value) -> Result<Value> {
     let previous: Option<PreviousDelivery> = tx
         .query_row(
             "SELECT source_session_id, plugin_id, mandate_json, permission_ceiling,
-                    remaining_hops, status, idempotency_key
+                    remaining_hops, status, idempotency_key, notify_on_completion
                FROM session_collaboration_messages WHERE id=?1",
             params![delivery_id],
             |row| {
@@ -63,11 +78,12 @@ pub fn restart(db: &Database, input: &Value) -> Result<Value> {
                     row.get(4)?,
                     row.get(5)?,
                     row.get(6)?,
+                    row.get(7)?,
                 ))
             },
         )
         .optional()?;
-    let Some((source, plugin, mandate, ceiling, hops, status, key_of)) = previous else {
+    let Some((source, plugin, mandate, ceiling, hops, status, key_of, notify)) = previous else {
         return Err(anyhow!("CONFLICT: the delivery bound to this task is gone"));
     };
     // A queued delivery this very operation wrote is the first click's answer:
@@ -106,7 +122,10 @@ pub fn restart(db: &Database, input: &Value) -> Result<Value> {
                 kind: "task".into(),
                 content: goal,
                 status: "queued".into(),
-                notify_on_completion: true,
+                // The choice the interrupted delivery carried: only a restart
+                // that replaces a *reporting* delivery reports, and a
+                // reassignment deliberately does not.
+                notify_on_completion: notify,
                 turn_id: None,
                 host_turn_id: None,
                 reply_to_message_id: Some(delivery_id.clone()),

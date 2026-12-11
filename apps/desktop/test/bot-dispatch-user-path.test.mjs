@@ -85,12 +85,15 @@ function ledgerRow(overrides = {}) {
 }
 
 /** A host that holds one ledger row, like host-core does for a dispatched task. */
-function harness({ startTurnError } = {}) {
+function harness({ startTurnError, reassignDelivery = true } = {}) {
   let row = ledgerRow();
   // What `task.list` reports for the task bound to this delivery. It moves when
   // the delivery settles or fails, exactly as the host's own row would.
   let taskStage = "working";
   let sentTo;
+  // Every `session.collaboration.send` the harness sees. A reassignment must
+  // produce none: its row is the host's, written with the task.
+  const sendCalls = [];
   const failCalls = [];
   const startTurn = async () => {
     if (startTurnError) throw startTurnError;
@@ -124,7 +127,9 @@ function harness({ startTurnError } = {}) {
       }
       if (method === "task.reassign") {
         reassignCalls.push(params);
-        return {
+        // The host writes the row that starts the new task in the same
+        // transaction, exactly as `task.restart` does. Main never sends one.
+        const answer = {
           task: {
             id: "task-2",
             employeeSessionId: "ui-coder",
@@ -135,6 +140,7 @@ function harness({ startTurnError } = {}) {
             createdAt: row.createdAt,
             shortId: "task-2",
             sourceUtterance: row.content,
+            deliveryId: "delivery-reassigned",
           },
           reassignedFrom: {
             id: "task-1",
@@ -146,14 +152,28 @@ function harness({ startTurnError } = {}) {
             createdAt: row.createdAt,
             shortId: "task-1",
           },
+          delivery: {
+            ...row,
+            id: "delivery-reassigned",
+            sourceSessionId: "router-backend",
+            targetSessionId: "task-session-2",
+            notifyOnCompletion: false,
+          },
         };
+        // A host that answers without the row it wrote, to prove Main says so
+        // instead of quietly starting nothing.
+        if (!reassignDelivery) delete answer.delivery;
+        return answer;
       }
-      if (method === "session.collaboration.message") return { message: { ...row } };
+      // A reassignment that reaches this is the defect coming back: the host
+      // refuses it with `PERMISSION_DENIED` and the new task never starts.
       if (method === "session.collaboration.send") {
+        sendCalls.push(params);
         row = { ...row, id: "delivery-2", content: params.content };
         sentTo = params.sessionId;
         return { message: { ...row } };
       }
+      if (method === "session.collaboration.message") return { message: { ...row } };
       // Nothing else waits for a turn: the drain only has this settlement.
       if (method === "session.collaboration.pendingDispatch") return { messages: [] };
       if (method === "session.collaboration.settle") {
@@ -218,6 +238,7 @@ function harness({ startTurnError } = {}) {
     taskChanges,
     settleCalls,
     reassignCalls,
+    sendCalls,
     sentTo: () => sentTo,
     setStage: (stage) => {
       taskStage = stage;
@@ -331,8 +352,23 @@ test("a refusal is recorded as a failure instead of being retried forever", asyn
   assert.equal(h.row().status, "failed");
 });
 
+/**
+ * The person's 「改派给…」 click starts the work, without a second send.
+ *
+ * The host writes the new task and the delivery that starts it in one
+ * transaction; Main's only job is `dispatchConfirmed`. Sending a row from here —
+ * with a `sourceTurnId` the client cannot have — is what the host refused as
+ * `PERMISSION_DENIED: sending turn is no longer active`, so the reassigned task
+ * existed and never ran, and this test passed while it did.
+ */
 test("reassigning a blocked task starts the work under the new employee", async () => {
   const h = harness();
+  const dispatched = [];
+  const dispatchConfirmed = h.service.dispatchConfirmed;
+  h.service.dispatchConfirmed = (message, signal) => {
+    dispatched.push(message.id);
+    return dispatchConfirmed(message, signal);
+  };
 
   const result = await h.reassign({
     taskId: "task-1",
@@ -344,14 +380,37 @@ test("reassigning a blocked task starts the work under the new employee", async 
     { taskId: "task-1", employeeSessionId: "ui-coder", reason: "the router changed hands" },
   ]);
   assert.equal(result.task.id, "task-2");
-  // The new task's work is dispatched through the ordinary delivery path — the
-  // only starter — so the person's click is the authorization that it runs.
-  assert.equal(h.sentTo(), "task-session-2");
+  // The host's own row is what starts the work, through the one starter.
+  assert.deepEqual(dispatched, ["delivery-reassigned"], "the host's delivery is started");
+  assert.deepEqual(h.sendCalls, [], "no reassignment sends a delivery of its own");
+  assert.equal(h.row().status, "running", "the new task's delivery was claimed");
   assert.equal(h.turnStarts(), 1, "the reassigned work must actually start");
   const created = h.emitted.filter(
     (event) => event.channel === shared.IPC.event.tasksChanged && event.payload.reason === "created",
   );
   assert.equal(created.length, 1, "the new task is announced once");
+});
+
+/**
+ * A task the host created without the row that starts it is a task nobody runs.
+ *
+ * That is a contract violation, not a transient failure, so it must reach the
+ * person as `startError` — a silent no-op would look exactly like work that
+ * started and hung.
+ */
+test("a reassignment with no delivery to start reports it instead of going quiet", async () => {
+  const h = harness({ reassignDelivery: false });
+
+  const result = await h.reassign({
+    taskId: "task-1",
+    employeeSessionId: "ui-coder",
+    reason: "the router changed hands",
+  });
+
+  assert.match(result.startError ?? "", /no delivery for the reassigned task/);
+  assert.equal(h.turnStarts(), 0, "nothing was started");
+  assert.deepEqual(h.sendCalls, [], "and Main did not invent a delivery");
+  assert.equal(h.reassignCalls.length, 1, "the reassignment itself still happened");
 });
 
 /**
