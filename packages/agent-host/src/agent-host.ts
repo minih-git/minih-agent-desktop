@@ -284,6 +284,29 @@ const QUIET_VERDICT_WAIT_MS = 30 * 1000;
 const QUIET_VERDICT_TTL_MS = 5 * 60 * 1000;
 
 /**
+ * A host-started turn that closed before its verdict arrived.
+ *
+ * One turn answers to two ids — the durable `turns.id` and this Host's record id
+ * — and the verdict may name either, so the record is registered under both and
+ * carries its own key set. Consuming or abandoning it must drop *every* alias:
+ * a leftover key holds a dead timer and would later answer for a turn that is
+ * long gone.
+ */
+type QuietWait = {
+  sessionId: string;
+  kind: RacpNotifyKind;
+  keys: string[];
+  cancel: () => void;
+};
+
+/** A verdict that arrived before its turn closed, with the timer that drops it. */
+type QuietVerdict = {
+  sessionId: string;
+  quiet: boolean;
+  cancel: () => void;
+};
+
+/**
  * The headless Agent Host module (rollout R1, D374/D375). It owns session
  * and turn admission, the per-session turn queue, the approval broker, the
  * in-memory event log with epochs, and the snapshot builder, and it has no
@@ -328,18 +351,25 @@ export class AgentHost {
    * Verdicts that arrived before their turn closed, by durable turn id, each
    * with the timer that drops it if the turn never does.
    */
-  private readonly quietVerdicts = new Map<
-    string,
-    { sessionId: string; quiet: boolean; cancel: () => void }
-  >();
+  private readonly quietVerdicts = new Map<string, QuietVerdict>();
   /**
    * Host-started turns that closed before their verdict, by durable turn id,
    * each with the timer that pushes if the verdict never comes.
    */
-  private readonly settledWithoutVerdict = new Map<
-    string,
-    { sessionId: string; kind: RacpNotifyKind; cancel: () => void }
-  >();
+  private readonly settledWithoutVerdict = new Map<string, QuietWait>();
+
+  /**
+   * Drop every alias of one waiting turn, and cancel its single timer.
+   *
+   * It removes only the aliases that still point at this record: a newer turn
+   * may already own one of the same names.
+   */
+  private forgetQuietWait(waiting: QuietWait): void {
+    waiting.cancel();
+    for (const key of waiting.keys) {
+      if (this.settledWithoutVerdict.get(key) === waiting) this.settledWithoutVerdict.delete(key);
+    }
+  }
   private readonly draining = new Set<string>();
   /** A pass that arrived while one was running: the queue must be looked at again. */
   private readonly drainPending = new Set<string>();
@@ -1386,28 +1416,73 @@ export class AgentHost {
   settleTurnVerdict(turnId: string, quiet: boolean): void {
     const id = String(turnId ?? "").trim();
     if (!id) return;
-    // A failure is never quiet: the person must hear about it whatever the
-    // settlement declared, and the durable host refuses the request anyway.
     const effective = quiet === true;
+
+    // The close may already be waiting for this verdict under either of its two
+    // names. Consuming the record drops both, so the other alias cannot linger
+    // with a dead timer and answer for a later turn.
     const waiting = this.settledWithoutVerdict.get(id);
     if (waiting) {
-      this.settledWithoutVerdict.delete(id);
-      waiting.cancel();
+      this.forgetQuietWait(waiting);
       if (!effective) {
         this.notifyEvent({ kind: waiting.kind, sessionId: waiting.sessionId });
       }
       return;
     }
+
+    // A verdict is only meaningful while its turn is waiting to close.
+    //   - an owner turn can never be quiet, so its verdict would hold a timer
+    //     and an id nobody reads;
+    //   - a turn that already closed has been reported, and parking its verdict
+    //     would let a late or repeated call re-open a turn that is over.
+    // Neither parks. An unknown turn keeps the current behavior: a close for it
+    // may be one tick behind.
+    const known = this.turnAuthority(id);
+    if (known?.origin === "owner") return;
+    if (known && known.status !== "running" && known.status !== "queued") return;
+
     // The close has not happened yet. Park the verdict until it does, or until
     // the wait says nobody is coming.
+    const sessionId = known?.sessionId ?? this.turnIndex.get(id) ?? "";
     const cancel = this.delay(QUIET_VERDICT_TTL_MS, () => {
       this.quietVerdicts.delete(id);
     });
-    this.quietVerdicts.set(id, {
-      sessionId: this.turnIndex.get(id) ?? "",
-      quiet: effective,
-      cancel,
-    });
+    this.quietVerdicts.set(id, { sessionId, quiet: effective, cancel });
+  }
+
+  /**
+   * What this Host knows about a turn's authority, looked up by either of the
+   * names a caller may hold.
+   *
+   * `turnIndex` only maps a record id to its session, so a durable
+   * `runtimeTurnId` is found by scanning the sessions this Host is holding —
+   * which it does only when asked, never on the ordinary reporting path.
+   */
+  private turnAuthority(turnId: string):
+    | { sessionId: string; origin?: "owner" | "host"; status: TurnRecord["status"] }
+    | undefined {
+    const indexed = this.turnIndex.get(turnId);
+    if (indexed) {
+      const turn = this.states.get(indexed)?.turns.get(turnId);
+      if (turn) {
+        return {
+          sessionId: indexed,
+          status: turn.status,
+          ...(turn.origin ? { origin: turn.origin } : {}),
+        };
+      }
+    }
+    for (const [sessionId, state] of this.states) {
+      for (const turn of state.turns.values()) {
+        if (turn.runtimeTurnId !== turnId) continue;
+        return {
+          sessionId,
+          status: turn.status,
+          ...(turn.origin ? { origin: turn.origin } : {}),
+        };
+      }
+    }
+    return undefined;
   }
 
   /**
@@ -1428,15 +1503,20 @@ export class AgentHost {
     // One turn answers to two names: the durable `turns.id` Main settles it by
     // (`runtimeTurnId` once the runtime reported one) and this Host's own
     // record id. The verdict may arrive under either, so both are looked up and
-    // both are registered.
+    // both are registered on one record.
     const keys = [turn?.runtimeTurnId, turn?.id].filter(
       (key): key is string => typeof key === "string" && key.length > 0,
     );
 
     if (kind === "turn.failed") {
       // A failure is never quiet, so nothing can suppress it — and any claim
-      // parked for this turn is spent.
-      for (const key of keys) this.forgetQuietVerdict(key);
+      // parked for this turn is spent, under every name it holds.
+      for (const key of keys) {
+        const parked = this.quietVerdicts.get(key);
+        if (parked) this.forgetQuietVerdict(key);
+        const waiting = this.settledWithoutVerdict.get(key);
+        if (waiting) this.forgetQuietWait(waiting);
+      }
       this.notifyEvent({ kind, sessionId: state.id });
       return;
     }
@@ -1452,17 +1532,22 @@ export class AgentHost {
     }
 
     if (turn?.origin === "host" && keys.length > 0) {
-      // Close first: wait for the verdict, and push if it never arrives.
-      const cancel = this.delay(QUIET_VERDICT_WAIT_MS, () => {
-        for (const key of keys) {
-          if (!this.settledWithoutVerdict.delete(key)) continue;
-          this.notifyEvent({ kind, sessionId: state.id });
-          return;
-        }
+      // Close first: wait for the verdict, and push if it never arrives. The one
+      // record is registered under both names and removed by itself.
+      const waiting: QuietWait = {
+        sessionId: state.id,
+        kind,
+        keys,
+        cancel: () => {},
+      };
+      waiting.cancel = this.delay(QUIET_VERDICT_WAIT_MS, () => {
+        // Still waiting means the verdict never came: push, then clean up. A
+        // record already consumed by a verdict has nothing to say here.
+        const stillWaiting = keys.some((key) => this.settledWithoutVerdict.get(key) === waiting);
+        this.forgetQuietWait(waiting);
+        if (stillWaiting) this.notifyEvent({ kind, sessionId: state.id });
       });
-      for (const key of keys) {
-        this.settledWithoutVerdict.set(key, { sessionId: state.id, kind, cancel });
-      }
+      for (const key of keys) this.settledWithoutVerdict.set(key, waiting);
       return;
     }
     this.notifyEvent({ kind, sessionId: state.id });

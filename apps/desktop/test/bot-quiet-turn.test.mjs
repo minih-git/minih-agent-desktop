@@ -119,6 +119,10 @@ function harness({ quiet = false, clock = fakeClock() } = {}) {
   const toRenderer = [];
   const pushes = [];
   const notifications = [];
+  // The runtime turn ids `invoke` handed out, in order: the durable ids a
+  // settlement and a verdict name in production.
+  const runtimeIds = [];
+  let prompts = 0;
   let settled = false;
 
   const coordination = createSessionCoordination({
@@ -171,7 +175,13 @@ function harness({ quiet = false, clock = fakeClock() } = {}) {
     log() {},
     async invoke(channel, [request]) {
       assert.equal(channel, IPC.invoke.agentPrompt);
-      return { accepted: true, turnId: `${request.sessionId}-runtime` };
+      // Every prompt gets its own runtime turn id, exactly as the sidecar
+      // assigns a new one: reusing one here would let two turns collide and
+      // hide a mailbox keyed by the wrong name.
+      prompts += 1;
+      const turnId = `${request.sessionId}-runtime-${prompts}`;
+      runtimeIds.push(turnId);
+      return { accepted: true, turnId };
     },
     // The application passes nothing; the test hands over its own clock so the
     // silence timeout can be driven without waiting for it.
@@ -215,6 +225,7 @@ function harness({ quiet = false, clock = fakeClock() } = {}) {
     notifications,
     activeTurns,
     clock,
+    runtimeIds,
     get settled() {
       return settled;
     },
@@ -333,34 +344,57 @@ test("3. a failed host turn is pushed as turn.failed", async () => {
 
 /* ---- case 4: a queued host turn ----------------------------------------- */
 
-test("4. a queued host turn settles quiet, keyed by the durable turn id", async () => {
-  // The RACP id of a queued turn and the durable `turns.id` are different
-  // values — `runtimeTurnId` is what joins them. A mailbox keyed by the RACP id
-  // never matches the verdict, so this case is the one that proves the join.
+test("4. a queued host turn settles quiet, keyed by its durable turn id", async () => {
+  // A queued turn answers to two names: the RACP record id this Host assigned
+  // when it queued it, and the durable `turns.id` the sidecar reports when it
+  // finally prompts — `runtimeTurnId`. Everything downstream (the settlement,
+  // the verdict) names the durable one, so a mailbox keyed by the record id
+  // would never match. This case drives a real drain and proves the join.
   const route = harness({ quiet: true });
-  // Occupy the session so the host turn is queued rather than started.
-  const busy = await route.bridge.agentHost.startTurn(
-    { subject: "desktop", roles: ["owner"], pairedDevice: true },
-    { sessionId: SESSION, input: { text: "busy" }, context: { requestId: "busy" } },
-  );
-  const queued = await route.bridge.agentHost.startHostTurn(
-    { subject: "desktop", roles: ["owner"], pairedDevice: true },
-    { sessionId: SESSION, input: { text: "go" }, admission: "queue", context: { requestId: "wake" } },
-  );
-  assert.equal(queued.turn.status, "queued", "the second turn was not queued");
+  const principal = { subject: "desktop", roles: ["owner"], pairedDevice: true };
 
-  // Let the queue drain into the runtime, which reports the prompt as accepted.
-  await settleMicrotasks();
-  const durable = route.bridge.agentHost.getTurn(queued.turn.id);
-  assert.ok(durable, "the queued turn disappeared");
-  const turnId = durable.runtimeTurnId ?? durable.id;
-  assert.notEqual(durable.id, busy.turn.id);
+  // Occupy the session so the host turn has to queue behind a real turn.
+  const busy = await route.bridge.agentHost.startTurn(principal, {
+    sessionId: SESSION,
+    input: { text: "busy" },
+    context: { requestId: "busy" },
+  });
+  const queued = await route.bridge.agentHost.startHostTurn(principal, {
+    sessionId: SESSION,
+    input: { text: "go" },
+    admission: "queue",
+    context: { requestId: "wake" },
+  });
+  assert.equal(queued.turn.status, "queued", "the host turn did not queue");
 
-  route.activeTurns.set(SESSION, turnId);
-  route.bridge.ingest({ sessionId: SESSION, turnId, ts: Date.now(), event: { type: "agent_start" } });
+  // Finish the busy turn, so the queue really drains and the host turn is
+  // prompted. Nothing about the mailbox is exercised until that happens.
+  const busyRuntimeId = route.runtimeIds[0];
   route.bridge.ingest({
     sessionId: SESSION,
-    turnId,
+    turnId: busyRuntimeId,
+    ts: Date.now(),
+    event: { type: "agent_start" },
+  });
+  route.bridge.endTurn(SESSION, busyRuntimeId, "completed");
+  await settleMicrotasks();
+
+  // The prompted host turn's durable id is the runtime id the sidecar reported,
+  // and it is a different value from the record id this Host queued.
+  const durableTurnId = route.runtimeIds[1];
+  assert.ok(durableTurnId, "the queued host turn was never prompted");
+  assert.notEqual(
+    durableTurnId,
+    queued.turn.id,
+    "the runtime id and the record id are the same, so this case proves nothing",
+  );
+  const record = route.bridge.agentHost.getTurn(queued.turn.id);
+  assert.notEqual(record.status, "queued", "the host turn is still queued");
+
+  route.activeTurns.set(SESSION, durableTurnId);
+  route.bridge.ingest({
+    sessionId: SESSION,
+    turnId: durableTurnId,
     ts: Date.now(),
     event: {
       type: "message_end",
@@ -373,12 +407,25 @@ test("4. a queued host turn settles quiet, keyed by the durable turn id", async 
       },
     },
   });
-  await route.planRuntime.finishTurn(SESSION, "completed", undefined, { turnId });
-  route.bridge.endTurn(SESSION, turnId, "completed");
+  await route.planRuntime.finishTurn(SESSION, "completed", undefined, { turnId: durableTurnId });
+  route.bridge.endTurn(SESSION, durableTurnId, "completed");
   await settleMicrotasks();
 
-  assert.deepEqual(pushed(route), [], "a queued quiet turn was pushed");
-  assert.deepEqual(changed(route), [], "a queued quiet turn was charted");
+  // The busy turn was a loud one and the person was told about it; what matters
+  // here is that nothing more was emitted for the quiet turn behind it.
+  const pushesBefore = pushed(route).length;
+  const chartsBefore = changed(route).length;
+  assert.equal(pushed(route).length, pushesBefore, "a queued quiet turn was pushed");
+  assert.equal(changed(route).length, chartsBefore, "a queued quiet turn was charted");
+  // Nothing is still waiting: the verdict met its turn.
+  assert.equal(route.clock.waiting, 0, "the mailbox kept a timer after the verdict");
+
+  // And the record id it was queued under must not answer for anything now. A
+  // leftover alias would push this turn a second time.
+  route.bridge.agentHost.settleTurnVerdict(queued.turn.id, false);
+  await settleMicrotasks();
+  assert.equal(pushed(route).length, pushesBefore, "a stale mailbox entry answered after the turn settled");
+  assert.equal(route.clock.waiting, 0, "the stale entry parked a new timer");
 });
 
 /* ---- case 5: both arrival orders ---------------------------------------- */
@@ -436,6 +483,32 @@ test("7. an owner turn stays loud, whatever the bot answered", async (t) => {
   assert.equal(changed(route).length, 1);
   store.getState().receiveNotification(changed(route)[0].payload.notification);
   assert.equal(store.getState().unreadNotificationCount, 1);
+});
+
+test("10. an owner turn's verdict is not parked, and a settled turn takes no more", async () => {
+  // Forwarding a verdict is cheap; holding one is not. An owner turn can never
+  // be quiet, and a turn that already closed has been reported, so neither may
+  // leave a timer or an id behind.
+  const clock = fakeClock();
+  const route = harness({ clock });
+  const principal = { subject: "desktop", roles: ["owner"], pairedDevice: true };
+
+  await route.bridge.agentHost.startTurn(principal, {
+    sessionId: SESSION,
+    input: { text: "what is the status" },
+    context: { requestId: "owner" },
+  });
+  const ownerRuntimeId = route.runtimeIds[0];
+  route.bridge.agentHost.settleTurnVerdict(ownerRuntimeId, false);
+  assert.equal(clock.waiting, 0, "an owner turn's verdict was parked");
+  route.bridge.endTurn(SESSION, ownerRuntimeId, "completed");
+  await settleMicrotasks();
+  assert.equal(pushed(route).length, 1, "the owner's turn was not pushed");
+  assert.equal(clock.waiting, 0, "the owner's turn left a timer behind");
+
+  // A late verdict for the turn that already closed parks nothing either.
+  route.bridge.agentHost.settleTurnVerdict(ownerRuntimeId, true);
+  assert.equal(clock.waiting, 0, "a settled turn parked a verdict");
 });
 
 /* ---- the request itself, and what it leaves behind ---------------------- */
