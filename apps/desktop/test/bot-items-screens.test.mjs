@@ -427,6 +427,21 @@ window.shot = {
       ]) {
         if (!document.querySelector(selector)) throw new Error(label + " is not on screen");
       }
+      // Two strings a person reads on every one of these screens, and which both
+      // silently fell back to their generic copy before this change: the panel's
+      // outer tab names the bot, and the composer says who the message is for.
+      const tabText = [...document.querySelectorAll(".work-panel-tab-label")]
+        .map((node) => node.textContent.trim()).join(" ");
+      if (!tabText.includes("发布看护")) {
+        throw new Error("the panel's tab does not name the bot: " + tabText);
+      }
+      // The composer is a contenteditable, so its placeholder is a node rather
+      // than an attribute.
+      const field = document.querySelector(".main-pane .composer-stack [role='textbox']");
+      const placeholder = field?.getAttribute("aria-placeholder") ?? "";
+      if (!placeholder.includes("发布看护")) {
+        throw new Error("the composer does not name the bot: " + placeholder);
+      }
       finishAnimations();
       await settle(2);
       return { ok: true };
