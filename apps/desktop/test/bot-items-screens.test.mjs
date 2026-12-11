@@ -33,11 +33,12 @@ import { repositoryRoot, resolveElectronBinary } from "../../../scripts/e2e/boot
 const root = repositoryRoot();
 const { build: bundle } = createRequire(join(root, "packages/agent-runtime/package.json"))("esbuild");
 const artifactRoot = join(root, ".artifacts", "bot-items");
-// The item message the picture shows, recorded by host-core from its own write
-// path (`crates/host-core/fixtures/item-mail.fixture.json`, rewritten by
-// `cargo test -p host-core item_mail_fixture_is_recorded -- --ignored`).
-const itemMail = readFileSync(
-  join(root, "crates/host-core/fixtures/item-mail.fixture.json"), "utf8");
+// The wake-up the picture shows, recorded from its two producers
+// (`crates/host-core/fixtures/bot-wake.fixture.json`): the host writes the item
+// lines and the fired wait, Main's `composeWake` writes the message. Re-record
+// with the two commands the fixture's `_why` names.
+const wake = JSON.parse(readFileSync(
+  join(root, "crates/host-core/fixtures/bot-wake.fixture.json"), "utf8"));
 
 const fixture = String.raw`
 import React from "react";
@@ -67,10 +68,10 @@ const BOT = "bot-reviewer";
 const NOW = "2026-12-11T09:00:00.000Z";
 const EARLIER = "2026-12-10T18:20:00.000Z";
 const EARLIEST = "2026-12-09T11:05:00.000Z";
-// The item message, exactly as host-core composed it. It is injected at bundle
-// time from the recorded fixture (the itemMail read below), so nothing in this
-// file rewords a message the product sends.
-const ITEM_MAIL = __ITEM_MAIL__;
+// The wake-up, exactly as its producers wrote it. It is injected at bundle time
+// from the recorded fixture (the wake read above), so nothing in this file
+// rewords a message the product sends.
+const WAKE = __BOT_WAKE__;
 function item(number, title, status, extra) {
   return { id: "item-" + number, botSessionId: BOT, number, title, status, version: 2,
     createdAt: EARLIEST, updatedAt: NOW, lastActivityAt: NOW, ...extra };
@@ -333,16 +334,16 @@ const shell = () => React.createElement("div", { className: "app-shell" },
 // The two turns the messages scene is about: what the bot was told, and what it
 // said back.
 //
-// The item message is not written here. Its words are recorded from the host's
-// own write path and its own mail::compose (see
-// crates/host-core/fixtures/item-mail.fixture.json), so this picture proves
+// The wake-up is not written here. Its rows are recorded from the host's own
+// write paths and its words from Main's composeWake (see
+// crates/host-core/fixtures/bot-wake.fixture.json), so this picture proves
 // what the product draws for the message the product sends — a card the test
 // composed itself would prove nothing about either.
 function itemTurn() {
   return React.createElement(SlotSessionProvider, { key: "item-message", sessionId: BOT },
     React.createElement(MessageRow, {
       isRunning: false,
-      message: { id: "item-mail", role: "user", content: ITEM_MAIL.text, createdAt: NOW },
+      message: { id: "bot-wake", role: "user", content: WAKE.message.text, createdAt: NOW },
     }));
 }
 
@@ -443,9 +444,12 @@ async function scene(kind) {
     // the one host-core composed, and it says so in the app's words.
     const card = await until(() => document.querySelector("[data-bot-wake]"),
       "the item message card");
-    check(card.getAttribute("data-bot-wake") === String(ITEM_MAIL.lines.length),
-      "the card drew " + card.getAttribute("data-bot-wake") + " lines, host-core sent "
-      + ITEM_MAIL.lines.length);
+    // One row per thing the message carried: the item's two changes, then the
+    // fired wait — what the host owed, drawn by the card this file does not build.
+    check(card.getAttribute("data-bot-wake")
+      === String(WAKE.message.data.items.length + WAKE.message.data.waits.length),
+      "the card drew " + card.getAttribute("data-bot-wake") + " lines, Main sent "
+      + (WAKE.message.data.items.length + WAKE.message.data.waits.length));
     const cardText = card.textContent;
     // The template is a protocol message, not product copy: a person reading the
     // panel must not meet "Item update" or an English "was attached".
@@ -453,7 +457,7 @@ async function scene(kind) {
       check(!cardText.includes(leak), "the card shows the template's own words: " + leak);
     }
     // One line per change, each naming its item.
-    check(ITEM_MAIL.lines.every((line) => cardText.includes("#" + line.number)),
+    check(WAKE.message.data.items.every((line) => cardText.includes("#" + line.number)),
       "a line does not name its item: " + cardText);
     // The raw text is behind a disclosure, closed by default.
     const toggle = card.querySelector(".bot-wake-toggle");
@@ -575,7 +579,7 @@ test(
       // The recorded item message replaces the placeholder in the same string the
       // bundle is built from, so the renderer's input is host-core's own bytes.
       stdin: {
-        contents: fixture.replace("__ITEM_MAIL__", `(${itemMail.trim()})`),
+        contents: fixture.replace("__BOT_WAKE__", `(${JSON.stringify(wake).trim()})`),
         resolveDir: join(root, "scripts", "e2e"),
         loader: "tsx",
       },

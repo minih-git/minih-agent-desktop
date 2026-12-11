@@ -374,44 +374,72 @@ fn an_actor_and_a_link_kind_round_trip() {
     assert_eq!(LinkKind::parse("branch"), None);
 }
 
-// ---- mail: the picture's input is the product's own bytes ----------------
+// ---- the wake-up: the picture's input is the product's own bytes ----------
 
-/// Record the item message the screenshots are drawn from.
+/// The fixture the wake-up card, the screenshot and the verbatim test read.
+const WAKE_FIXTURE: &str = "bot-wake.fixture.json";
+/// The scene's instant, fixed: a fixture whose bytes move with the wall clock
+/// cannot be diffed, and the two halves have to be recorded against each other.
+const WAKE_NOW: i64 = 1_766_000_000_000;
+/// The deadline the wait was given, and the instant it fired.
+const WAKE_DUE_AT: i64 = WAKE_NOW + 3_600_000;
+/// A stable wait id. `bot_waits::store::insert` mints a UUID, and the id travels
+/// in the wake-up's idempotency key and its data block, so a random one would
+/// rewrite both on every re-recording.
+const WAKE_WAIT_ID: &str = "w-shipwatch-pr-412";
+
+/// Record the host's half of the wake-up: the owed item lines and the fired wait.
 ///
-/// The card in the panel is only worth a screenshot if the words above it are the
-/// words the product sends. This writes the two facts the scene is about through
-/// the real paths — the worker's stage through `hooks::on_task_stage` (which is
-/// what `task_stage::move_stage` calls, inside its own transaction) and the pull
-/// request through the same `write_event` the `link` action makes — then composes
-/// with the real `mail::compose` and writes the result to
-/// `fixtures/item-mail.fixture.json`.
+/// Both are what the two `mail.owed` calls answer, written the way the product
+/// writes them: the item's two facts go through the real paths — the worker's
+/// stage through `hooks::on_task_stage` (which is what `task_stage::move_stage`
+/// calls, inside its own transaction) and the pull request through the same
+/// `write_event` the `link` action makes — and the wait through the same
+/// `bot_waits::store` rows `botWaits.mail.owed` serialises.
+///
+/// The sentence a model reads is *not* recorded here. Since slice 3 Main's
+/// `composeWake` builds it from exactly these rows (`apps/desktop/electron/main/
+/// runtime/bot-wake.ts`), and a copy of that composition in a Rust test would be
+/// the second implementation this fixture exists to prevent. The desktop test
+/// `apps/desktop/test/bot-wake-fixture.test.mjs` records `message` from
+/// `composeWake` and compares it back, byte for byte.
 ///
 /// Ignored on purpose: it rewrites a tracked file, so it runs when a template
-/// changes rather than on every `cargo test`. The integration test below reads
-/// the same file and fails if the two ever disagree, which is what keeps the
-/// recorded bytes honest.
+/// changes rather than on every `cargo test`.
 #[test]
-#[ignore = "rewrites crates/host-core/fixtures/item-mail.fixture.json"]
-fn item_mail_fixture_is_recorded_from_the_real_write_path() {
+#[ignore = "rewrites crates/host-core/fixtures/bot-wake.fixture.json"]
+fn bot_wake_fixture_is_recorded_from_the_real_write_paths() {
     let (_dir, db) = database();
-    let recorded = record_item_mail(&db);
+    let recorded = record_bot_wake(&db);
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("fixtures")
-        .join("item-mail.fixture.json");
+        .join(WAKE_FIXTURE);
+    // Merged, not overwritten: `message` is the desktop recorder's key, and
+    // re-recording the host's half must not delete the bytes a test compares.
+    let mut fixture: serde_json::Value = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    let object = fixture
+        .as_object_mut()
+        .expect("the fixture is a JSON object");
+    for (key, value) in recorded.as_object().expect("so is the recording") {
+        object.insert(key.clone(), value.clone());
+    }
     std::fs::write(
         &path,
-        serde_json::to_string_pretty(&recorded).unwrap() + "\n",
+        serde_json::to_string_pretty(&fixture).unwrap() + "\n",
     )
     .unwrap();
 }
 
-/// The scene's two facts, written the way the product writes them, then composed.
+/// The scene, written the way the product writes it, as the shapes Main reads.
 ///
 /// The item's number is 2 because the picture shows a bot with more than one
 /// promise: a ledger that only ever held `#1` would hide a numbering bug rather
 /// than show it.
 #[allow(dead_code)]
-fn record_item_mail(db: &Database) -> serde_json::Value {
+fn record_bot_wake(db: &Database) -> serde_json::Value {
     bot(db, "bot-shipwatch");
     store::insert_item(
         db.conn(),
@@ -422,8 +450,6 @@ fn record_item_mail(db: &Database) -> serde_json::Value {
         None,
     )
     .unwrap();
-    // A second promise, so the item in the picture carries number 2 — the record
-    // has to show the numbering the product would give it.
     let item = store::insert_item(
         db.conn(),
         "bot-shipwatch",
@@ -443,7 +469,7 @@ fn record_item_mail(db: &Database) -> serde_json::Value {
             rusqlite::params![task_id],
         )
         .unwrap();
-    super::hooks::on_task_stage(db.conn(), task_id, "person/accept", 1).unwrap();
+    super::hooks::on_task_stage(db.conn(), task_id, "person/accept", WAKE_NOW).unwrap();
     // The pull request the worker attached, through the same `write_event` call.
     let reference = "https://github.com/minih-git/device-relay/pull/412";
     store::add_link(db.conn(), &item.id, "pr", reference).unwrap();
@@ -460,18 +486,71 @@ fn record_item_mail(db: &Database) -> serde_json::Value {
     )
     .unwrap();
 
+    // One wait that ran out of time: the second reason a bot is woken, and the
+    // only one whose reason is a clock rather than a write.
+    let wait = crate::bot_waits::store::insert(
+        db.conn(),
+        "bot-shipwatch",
+        &crate::bot_waits::rules::NewWait {
+            title: "PR #412 的 CI 结束".into(),
+            prompt: "CI 绿了就合并并关掉这个事项；红了就把失败贴回来，再说清卡在哪。".into(),
+            on_json: None,
+            by_at: Some(WAKE_DUE_AT),
+            expires_at: WAKE_DUE_AT,
+            item_id: Some(item.id.clone()),
+        },
+        Some("host"),
+        WAKE_NOW,
+    )
+    .unwrap();
+    db.conn()
+        .execute(
+            "UPDATE bot_waits SET id = ?1 WHERE id = ?2",
+            rusqlite::params![WAKE_WAIT_ID, wait.id],
+        )
+        .unwrap();
+    let fired = crate::bot_waits::store::fire(
+        db.conn(),
+        WAKE_WAIT_ID,
+        &serde_json::json!({ "kind": "deadline", "at": WAKE_DUE_AT }).to_string(),
+        WAKE_DUE_AT,
+    )
+    .unwrap();
+    assert!(fired, "the recorded wait has to be one that fired");
+
     let events = store::owed_events(db.conn(), 10).unwrap();
     let batches = super::mail::compose(&events);
-    assert_eq!(batches.len(), 1, "one bot, one message");
+    assert_eq!(batches.len(), 1, "one bot, one batch");
     let batch = &batches[0];
+    let owed = crate::bot_waits::store::owed(db.conn(), 10).unwrap();
+    assert_eq!(owed.len(), 1, "one fired wait, and it is owed");
+    let owed = &owed[0];
     serde_json::json!({
-        "_why": "Recorded from the real write path (hooks::on_task_stage + the link \
-                 write_event) and the real mail::compose. `cargo test -p host-core \
-                 item_mail_fixture_is_recorded -- --ignored` rewrites it.",
+        "_why": "Recorded from the producers themselves. The item lines and the fired wait \
+                 are host-core's: `cargo test -p host-core \
+                 bot_wake_fixture_is_recorded_from_the_real_write_paths -- --ignored` \
+                 rewrites them. The message is Main's `composeWake`: \
+                 `RECORD_BOT_WAKE=1 node --test \
+                 apps/desktop/test/bot-wake-fixture.test.mjs` rewrites it, and that same test \
+                 compares it back verbatim on every run.",
         "botSessionId": batch.bot_session_id,
-        "idempotencyKey": batch.idempotency_key,
-        "item": { "number": item.number, "title": item.title },
-        "text": batch.text,
-        "lines": batch.lines,
+        // The two shapes Main hands `composeWake`, as `botItems.mail.owed` and
+        // `botWaits.mail.owed` answer them.
+        "items": {
+            "botSessionId": batch.bot_session_id,
+            "lines": batch.lines,
+            "eventIds": batch.event_ids,
+        },
+        "waits": {
+            "botSessionId": owed.bot_session_id,
+            "waits": [{
+                "id": owed.id,
+                "title": owed.title,
+                "prompt": owed.prompt,
+                "firedReasonJson": owed.fired_reason_json,
+                "itemNumber": owed.item_number,
+            }],
+            "waitIds": [owed.id],
+        },
     })
 }
