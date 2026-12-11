@@ -52,7 +52,7 @@ fn settle(db: &Database, turn: &str) {
 /// Append one message inside its own turn and settle that turn, which is the
 /// shape the input rule accepts.
 fn append_in_turn(db: &Database, session_id: &str, role: &str, content: &str) -> String {
-    let turn = sessions::begin_turn(db, session_id, None, None).unwrap();
+    let turn = sessions::begin_turn(db, session_id, None, None, "owner").unwrap();
     sessions::append_message(db, session_id, &ui(role, content), Some(&turn)).unwrap();
     settle(db, &turn);
     db.conn()

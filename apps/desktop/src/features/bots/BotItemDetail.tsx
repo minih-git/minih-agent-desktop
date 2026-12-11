@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { BotItemDetail, BotItemEvent, BotItemLink, TaskStage } from "@minih-agent/shared";
+import type { BotItemDetail, BotItemEvent, BotItemLink, BotWait, TaskStage } from "@minih-agent/shared";
+import { botWaitResult } from "@minih-agent/shared";
+import { botWaitResultText, botWaitTriggerText } from "./bot-wait-text";
 import { taskStageLabelKey } from "./bot-task-stage";
 import { api } from "../../lib/api";
 
@@ -18,6 +20,7 @@ import { api } from "../../lib/api";
 export function BotItemDetail({
   detail,
   answered,
+  waits,
   onBack,
   onAnswer,
   onComment,
@@ -26,6 +29,8 @@ export function BotItemDetail({
 }: {
   detail: BotItemDetail;
   answered: Record<string, string>;
+  /** The waits hanging on this item, already read by the panel's own hook. */
+  waits: BotWait[];
   onBack: () => void;
   onAnswer: (questionId: string, text: string, optionIndex?: number) => void;
   onComment: (number: number, text: string) => void;
@@ -76,11 +81,29 @@ export function BotItemDetail({
         </section>
       ) : null}
 
-      {detail.links.length > 0 ? (
+      {detail.links.length > 0 || waits.length > 0 ? (
         <section className="bot-item-detail-section">
           <h4>{t("bots.items.detailLinks")}</h4>
           {detail.links.map((link) => (
             <LinkRow key={`${link.kind}:${link.reference}`} link={link} onOpenSession={onOpenSession} />
+          ))}
+          {/* A wait is part of what hangs off an item: the bot said it would
+              come back to this one, and that promise belongs beside the worker
+              and the pull request rather than only in the panel's own group. */}
+          {waits.map((wait) => (
+            <div
+              className="bot-item-wait"
+              key={wait.id}
+              data-bot-item-wait={wait.id}
+              data-bot-item-wait-state={botWaitResult(wait) ?? "armed"}
+            >
+              <span className="bot-item-wait-title">{wait.title}</span>
+              <span className="bot-item-wait-trigger">
+                {botWaitResult(wait) === null
+                  ? botWaitTriggerText(wait, t, i18n.language)
+                  : botWaitResultText(wait, t)}
+              </span>
+            </div>
           ))}
         </section>
       ) : null}
@@ -328,6 +351,11 @@ function describeEvent(
     }
     case "created":
       return t("bots.items.timelineCreated");
+    // The host writes this when an item sat in `waiting` for three days with
+    // nothing watching it: the bot is being called back, and the row says so in
+    // the person's words rather than naming the event.
+    case "check_back":
+      return t("bots.items.timelineCheckBack");
     default:
       return "";
   }
@@ -375,6 +403,7 @@ function eventKindKey(kind: string): string {
     task_stage: "TaskStage",
     closed: "Closed",
     closed_forced: "ClosedForced",
+    check_back: "CheckBack",
   };
   return known[kind] ?? "Other";
 }

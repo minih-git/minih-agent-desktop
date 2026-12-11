@@ -12,12 +12,18 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 /// Claim the delivery and create its actual turn in the same transaction.
+///
+/// `origin` is required for the same reason it is on `sessions::begin_turn`: a
+/// default would widen every caller that forgot it. A delivery the person sent
+/// carries `owner`; one Main started on its own carries `host`, which is what
+/// pins a dispatch inside the turn to `ask` (ADR bot-home-items-waits §7).
 pub fn begin_turn(
     db: &Database,
     session_id: &str,
     message_id: &str,
     provider: Option<&str>,
     model: Option<&str>,
+    origin: &str,
 ) -> Result<String> {
     let tx = db.conn().unchecked_transaction()?;
     let message =
@@ -33,7 +39,7 @@ pub fn begin_turn(
         ));
     }
     super::permissions::check_target(db, session_id, &message.permission_ceiling)?;
-    let turn = sessions::begin_turn(db, session_id, provider, model)?;
+    let turn = sessions::begin_turn(db, session_id, provider, model, origin)?;
     let claimed = db.conn().execute("UPDATE session_collaboration_messages SET status='running',turn_id=?2,updated_at=?3 WHERE id=?1 AND status='queued'",
         params![message_id,turn,now_ms()])?;
     if claimed == 0 {

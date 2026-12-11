@@ -8773,3 +8773,56 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   `03-runtime/06-host-rpc-protocol.md` (`task.reassign`, `task.restart`),
   E2E-TASK-reassignment-starts-the-work-it-created, the five new cases in
   `tasks_waiting_tests`, and `apps/desktop/test/bot-dispatch-user-path.test.mjs`.
+
+## 2026-12-11 — A wait is a promise with a clock, and silence is the host's call (D695)
+
+- A bot could not keep a promise: "I will check again tomorrow" was a sentence
+  with nothing behind it, because nothing could wake it, and a model that wanted
+  to come back had to sleep inside its turn or poll. `bot_waits` (schema v48) is
+  the missing half: one row per wait, with an event filter or a deadline, an
+  `expires_at` that always exists (seven days for an event-only wait), and the
+  same `owed`/`sent` outbox the item events use.
+- **Firing is the row's decision, not a caller's.** `fire` and `cancel` are
+  conditional updates on `status = 'armed'`, so a wake-up fires once however many
+  passes see it; `due` does the whole pass in one transaction, because a poll that
+  fired four waits and then failed halfway would leave a bot told about some of
+  them and the others still armed.
+- An event wait fires inside `bot_items::hooks::on_task_stage` — the transaction
+  `task_stage::move_stage` already owns — so the stage fact and the firing commit
+  together. A task that hangs off no item fires too, which is what separates a
+  wait from item mail: a wait can watch a stage no item describes.
+- Three days of silence on a `waiting` item with no wait watching it is one
+  `check_back` from the host, keyed `check-back:<item>:<lastActivityAt>` so one
+  silence produces one nudge. The alternative — nudging on every poll — would
+  wake a bot that has nothing new to say, once per tick.
+- One message per bot, not one per ledger: `composeWake` merges the item lines and
+  the fired waits into a single queued host turn whose idempotency key names the
+  newest fact on each side. Two turns at the same moment would have the bot
+  answering itself, and the delivery is at least once on purpose, so a retry of
+  the same rows must not open a second turn.
+- The message carries a `bot-wake` data block and the card renders that, not the
+  English. The prose is for the model; parsing it back to draw a person's UI is
+  how the panel kept reading a template as if it were data.
+- **Silence is the host's call.** `session.endTurn` answers `quiet`, and the host
+  decides it inside the settlement transaction from `turns.origin`: a caller's
+  request alone is never enough, and a missing row, a missing origin or an unknown
+  origin all mean "notify". Main holds no opinion — it forwards the verdict to the
+  Agent Host in the same process, which parks it in a mailbox keyed by the durable
+  turn id so a close before or after the verdict finds the other half; a verdict
+  nobody claims expires after thirty seconds and the turn notifies anyway.
+  `turn.failed` is never quiet.
+- The origin itself moved into the database (§ the slice-2 defect in ADR
+  bot-home-items-waits): an in-memory map keyed by one of two ids fell back to
+  `owner`, so a host turn dispatched at the bot's own mode. `session.beginTurn`
+  now requires an origin, only Main's own paths can say `host`, and
+  `startWorker` reads the running turn's row, answering `host` when it is absent.
+- The poller announces `botWaitsChanged` for each bot it fired, before the drain.
+  It is the only writer that runs without an IPC call behind it, so without that
+  event a wait that fired while the panel was open kept its armed row.
+- See ADR `bot-home-items-waits` §8 and §9, `03-runtime/06-host-rpc-protocol.md`
+  (`botWaits.*`, `session.beginTurn`, `session.endTurn`),
+  `03-runtime/04-data-storage.md` §4.19i, E2E-BOT-wait-wakes-once-at-deadline,
+  E2E-BOT-host-turn-dispatch-is-pinned-to-ask,
+  E2E-BOT-quiet-host-turn-notifies-nobody,
+  E2E-BOT-waiting-item-is-checked-back-once, and
+  `apps/desktop/test/bot-wake-fixture.test.mjs` for the recorded bytes.

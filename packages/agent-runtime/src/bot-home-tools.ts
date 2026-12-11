@@ -29,6 +29,8 @@ export const BOT_HOME_TOOL_NAMES = ["BotSoul", "BotMemory"] as const;
  * only over IPC.
  */
 export const ITEMS_TOOL_NAME = "Items";
+/** The tool a bot arms waits with (ADR bot-home-items-waits §9). */
+export const WAIT_TOOL_NAME = "Wait";
 
 /**
  * What a Home Chat may do with tools (ADR bot-home-items-waits §3).
@@ -50,6 +52,7 @@ export const ITEMS_TOOL_NAME = "Items";
 export const BOT_HOME_TOOL_CEILING: readonly string[] = [
   ...BOT_HOME_TOOL_NAMES,
   ITEMS_TOOL_NAME,
+  WAIT_TOOL_NAME,
   "SessionList",
   "SessionSend",
   "SessionResult",
@@ -191,7 +194,29 @@ const botHomeToolSchemasWithItems: Record<string, unknown> = {
   }),
 };
 
+/** `Wait` takes one action plus the arguments that action needs. */
+const waitProperties: Parameters<typeof Type.Object>[0] = {
+  action: Type.Union(
+    [Type.Literal("create"), Type.Literal("list"), Type.Literal("cancel")],
+    { description: "create arms a wait; list shows the armed ones; cancel drops one by id." },
+  ),
+  id: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+  title: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
+  prompt: Type.Optional(Type.String({ minLength: 1, maxLength: 2_000 })),
+  by: Type.Optional(
+    Type.String({
+      minLength: 1,
+      maxLength: 64,
+      description:
+        "An ISO-8601 time with an explicit offset, at least a minute and at most ninety days away. Compute it from the current time; do not send a bare local time.",
+    }),
+  ),
+  on: Type.Optional(Type.Unknown()),
+  item: Type.Optional(Type.Number({ minimum: 1, description: "The item this wait watches, if any." })),
+};
+
 export const botHomeToolSchemas: Record<string, unknown> = {
+  [WAIT_TOOL_NAME]: Type.Object(waitProperties),
   BotSoul: Type.Object(soulProperties, {
     allOf: [
       {
@@ -239,6 +264,9 @@ export const botHomeToolSchemas: Record<string, unknown> = {
 export const botHomeToolDescriptions: Record<string, string> = {
   Items:
     "Your promise ledger: one item per deliverable or per decision you owe your owner. `add` opens one (title, doneMeans, description); `set` moves it — `status` of planned/working/waiting/needs_you, a `comment`, and `asks` when you need a decision; `show` reads one before you change it, and `set` needs the `version` that read returned. `startWorker` hands code work to a task in an existing `project` (name or path) with a `spec`, and moves the item to working; message that worker with SessionSend rather than starting a second one for the same job. `done` and `cancel` close an item, and a live worker refuses the close until it is finished or you pass `force` with a `reason`.",
+
+  Wait:
+    "One promise to come back: `create` arms it, `list` shows what is armed, `cancel` drops one. Name the moment with `on` (an event — today only a task reaching person/accept, failed or blocked) or `by` (an ISO-8601 time with an offset), and write a `prompt` that says what to do if it happens and what to do if the time simply arrives. Compute `by` from the current time yourself, and keep the offset explicit: across a daylight-saving change the offset is what the moment means. Do not sleep or poll — arming a wait is how you come back by yourself. Before you set an item to `waiting`, arm a wait that watches it.",
 
   BotSoul:
     "Read and replace your own SOUL.md: one sentence saying what you are for, then `## How I work` describing where you look and where you report, then `## Never`. Always `read` first and send its `hash` with `replace`, so a change your owner made meanwhile is never overwritten. The `## Never` section is your owner's and must come back unchanged; only they can edit it, in the app. Write it when you learn what your job is, not on every turn.",

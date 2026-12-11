@@ -805,18 +805,17 @@ const botHome = createBotHomeWiring({
   resolveLaunch: (id, session, settings) => resolveAgentRuntimeLaunch(id, session, settings),
   activeTurns,
   recordTurnStart,
-  recordTurnOrigin: sessionCoordination.recordTurnOrigin,
   settleCollaboration: (sessionId, turnId) => sessionCollaboration.settle(sessionId, turnId),
 });
 
 /**
- * The item ledger's Main side (ADR bot-home-items-waits §7): the mail drain, the
- * worker dispatch, and who typed the words of the turn a tool call arrived in.
+ * The item ledger's Main side (ADR bot-home-items-waits §7): the mail drain and
+ * the worker dispatch.
  *
  * It computes no permission. The ceiling needs the bot's own mode and the task
- * session's row, so `botItems.startWorker` computes it inside the transaction that
- * writes both; Main's job is the two facts only it has — the role names this
- * project offers, and whether the turn was the owner's.
+ * session's row, so `botItems.startWorker` computes it inside the transaction
+ * that writes both; Main's job is the one fact only it has — the role names
+ * this project offers.
  */
 
 const botItems = createBotItemsWiring({
@@ -853,12 +852,6 @@ const botItems = createBotItemsWiring({
     );
     return definitions.map((definition) => definition.name);
   },
-  // Who typed the words of the turn this tool call arrived in. A turn Main started
-  // itself — item mail, the greeting, a wake-up — is `host`, and the host pins a
-  // dispatch from inside it to `ask`.
-  turnOrigin: (botSessionId, turnId) => sessionCoordination.turnOriginOf(botSessionId, turnId),
-  recordHostTurn: (botSessionId, turnId) =>
-    sessionCoordination.recordTurnOrigin(botSessionId, turnId, "host"),
   announce: (event) => {
     sendToRenderer(IPC.event.botItemsChanged, event);
     // A write may have marked an event owed, so the same moment is when the mail
@@ -866,6 +859,10 @@ const botItems = createBotItemsWiring({
     botItems.drainMail();
   },
 });
+
+// The waits poller reaches delivery through this one function, so it cannot grow
+// a second way to start a bot's turn (ADR bot-home-items-waits §8).
+runtimeState.drainBotWake = () => botItems.drainMail();
 
 const planRuntime = createPlanRuntime({
   runtimeState,
@@ -1383,6 +1380,7 @@ registerApplicationStartup({
   modelsDevCatalog,
   plugins,
   isSessionBusy,
+  drainBotWake: () => botItems.drainMail(),
   getHost,
   getMainWindow,
   sendToRenderer,

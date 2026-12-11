@@ -39,6 +39,9 @@ pub struct QueuedTurnInput {
     pub voice_origin: Option<VoiceOrigin>,
     pub attachments: Option<Value>,
     pub permission_mode: String,
+    /// Who typed the words of the turn this entry will start. Persisted so a
+    /// turn restored after a restart keeps it (ADR bot-home-items-waits §7).
+    pub origin: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -66,6 +69,9 @@ pub struct QueuedTurn {
     /// order they were clicked. `None` means the entry was never promoted.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub priority: Option<i64>,
+    /// `owner` or `host`, or `None` for a row written before v48.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
     pub created_at: String,
 }
 
@@ -98,12 +104,13 @@ fn row_to_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<QueuedTurn> {
         user_message_id: row.get(12)?,
         voice_origin,
         created_at: ms_to_ts(row.get::<_, i64>(9)?),
+        origin: row.get(14)?,
     })
 }
 
 const SELECT: &str = "SELECT id, session_id, principal, idempotency_key, input_hash, content,
         attachments_json, permission_mode, position, created_at, session_message_id, priority,
-        user_message_id, voice_origin_json
+        user_message_id, voice_origin_json, origin
  FROM turn_queue";
 
 /// Delivery order: promoted entries first in click order (ascending
@@ -183,8 +190,8 @@ pub fn push(db: &Database, input: QueuedTurnInput) -> Result<QueuedTurn> {
         "INSERT INTO turn_queue (
             id, session_id, principal, idempotency_key, input_hash, content,
             attachments_json, permission_mode, position, created_at, session_message_id,
-            user_message_id, voice_origin_json
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            user_message_id, voice_origin_json, origin
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         params![
             id,
             input.session_id,
@@ -198,7 +205,8 @@ pub fn push(db: &Database, input: QueuedTurnInput) -> Result<QueuedTurn> {
             created_at,
             input.session_message_id,
             input.user_message_id,
-            voice_origin_json
+            voice_origin_json,
+            input.origin
         ],
     )?;
     tx.commit()?;
@@ -216,6 +224,7 @@ pub fn push(db: &Database, input: QueuedTurnInput) -> Result<QueuedTurn> {
         permission_mode: input.permission_mode,
         position: max_position + 1,
         priority: None,
+        origin: input.origin,
         created_at: ms_to_ts(created_at),
     })
 }
@@ -387,6 +396,7 @@ mod tests {
             voice_origin: None,
             attachments: None,
             permission_mode: "ask".into(),
+            origin: None,
         }
     }
 
@@ -698,5 +708,37 @@ mod tests {
             .execute("DELETE FROM sessions WHERE id = ?1", params![session_id])
             .unwrap();
         assert!(list(&db, None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn origin_survives_a_reopen_and_reaches_the_turn_row() {
+        // The restart case (ADR bot-home-items-waits §7): a host turn that was
+        // still queued when the app went away keeps `host` on disk, and the turn
+        // it finally opens is the host's as well.
+        let (dir, db, session_id) = open_with_session();
+        let mut queued = input(&session_id, "Item 3 changed", None);
+        queued.origin = Some("host".into());
+        push(&db, queued).unwrap();
+        drop(db);
+
+        let reopened = Database::open_in_dir(dir.path()).unwrap();
+        let restored = list(&reopened, Some(&session_id)).unwrap();
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored[0].origin.as_deref(), Some("host"));
+
+        let kept = restored[0]
+            .origin
+            .clone()
+            .expect("the queue row kept its origin across the reopen");
+        let turn = sessions::begin_turn(&reopened, &session_id, None, None, &kept).unwrap();
+        let origin: Option<String> = reopened
+            .conn()
+            .query_row(
+                "SELECT origin FROM turns WHERE id = ?1",
+                params![turn],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(origin.as_deref(), Some("host"));
     }
 }

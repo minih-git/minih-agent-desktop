@@ -11144,3 +11144,105 @@ host-created files. The full app's file-preview viewer is covered separately.
 - **验收**：A（数据安全）、C（对话与流）
 - **里程碑**：Super Agent v2，切片 2
 - **状态**：已自动化。面板上的确认由真实点击驱动，拒绝断言的是主机自己的错误码。
+
+## E2E-BOT-wait-wakes-once-at-deadline
+
+- **前置条件**：一个 bot，一件未关闭的事项，以及一个 `by` 在一分钟后的 armed 等待。
+  该 bot 没有别的待投消息。
+- **步骤**：1) 打开 bot 的 Home 面板，读「自动运行」。2) 把时钟推过 `by`，让轮询器跑一次
+  `botWaits.due`。3) 再读 Home Chat 的转录和「自动运行」。4) 用同一时刻再跑一次
+  `botWaits.due`。
+- **预期**：步骤 1 里该等待是一行「已武装」，带标题和用应用自己的话说出的触发条件。
+  步骤 2 触发它，并只开一轮 `origin: host` 的唤醒；步骤 3 的转录里有一张唤醒卡（标题行
+  `HH:mm 被唤醒 · 到时间了`、事项段、等待段），那一行已经移入已结束分组并标为「已触发」，
+  期间没有别的写入。步骤 4 什么也不投：触发是对 `armed` 的条件更新，第二遍找不到行。
+  截止与到期各自说明自己是哪一种，幂等键点名两侧各自的最新事实。
+- **自动化**：`crates/host-core/src/rpc/bot_waits_rpc_tests.rs`
+  （`a_fired_wait_is_delivered_once_and_then_settled`、
+  `two_waits_of_one_bot_are_delivered_in_one_batch`）、`apps/desktop/test/bot-wake.test.mjs`
+  （「one message carries both ledgers of one bot」、「a deadline and an expiry say
+  which they were」、「a drain starts one turn and settles both ledgers」）、
+  `apps/desktop/test/bot-wait-runner.test.mjs`（「one event per bot whose wait fired,
+  and nothing when nothing is due」）、`apps/desktop/test/bot-waits-ui.test.mjs`
+  （「waits are armed, cancelled and drawn on the surfaces that own them」）与
+  `apps/desktop/test/bot-wake-fixture.test.mjs`（「the wake-up Main sends is the
+  recorded fixture, verbatim」）。
+- **关联规格**：`03-runtime/06-host-rpc-protocol.md`（`botWaits.*`）、
+  `03-runtime/04-data-storage.md` §4.19i、`03-runtime/03-tools-and-permissions.md`
+  （Bot 的等待）、`04-ux/01-ui-ia.md` §3.2a、ADR bot-home-items-waits §8
+- **验收**：A（数据安全）、C（对话与流）、F（持久化）
+- **里程碑**：Super Agent v2，切片 3
+- **状态**：已自动化。时钟是注入的，没有测试真等一个截止时间。
+
+## E2E-BOT-host-turn-dispatch-is-pinned-to-ask
+
+- **前置条件**：一个跑在 `auto` 的 bot，一件事项，一个已存在的项目。没有正在跑的回合。
+- **步骤**：1) 渲染层的 `agentPrompt` 发一条带着 `origin: "host"` 的消息，读回合行。
+  2) 经真实队列投一条事项消息，让 Main 自己起这一轮；模型在这一轮调用
+  `Items startWorker`。3) 读新建任务会话的 `permission_mode`。4) 在一个忙碌会话后面排一个
+  宿主回合，重启，再让它跑。
+- **预期**：步骤 1 记下 `origin = owner`：渲染层冒充不了宿主的回合。步骤 2 的派发写成
+  `ask`，因为正在运行那一轮的 `turns.origin` 是 `host`——即使 bot 自己是 `auto`、请求也
+  这么要。步骤 3 的会话就是按这个算出的档位创建的，worker 实际跑在 `ask`。步骤 4 重启后
+  `origin` 仍是 `host`，那一轮里的派发同样是 `ask`。没有回合行或没有 origin 的按宿主处理，
+  这是收紧的方向。
+- **自动化**：`crates/host-core/src/bot_items/tests.rs`
+  （`a_turn_the_host_started_is_pinned_to_ask_whatever_anybody_asked_for`）、
+  `crates/host-core/src/rpc/bot_waits_rpc_tests.rs`（origin 列的几种情形）与
+  `apps/desktop/test/bot-turn-origin.test.mjs`（「item mail opens a turn the host
+  records as its own」、「a renderer prompt is the owner's turn, whatever the payload
+  claims」、「a host turn queued behind a busy session keeps its origin through the
+  queue」、「a restored queue keeps the origin it was enqueued with」）。
+- **关联规格**：`03-runtime/06-host-rpc-protocol.md`（`session.beginTurn`、
+  `botItems.startWorker`）、`03-runtime/04-data-storage.md` §4.19i、
+  ADR bot-home-items-waits §7 与 §9
+- **验收**：A（数据安全）、D（权限与审批）
+- **里程碑**：Super Agent v2，切片 3
+- **状态**：已自动化，走真实的 `agentHost` + 队列 + `agentPrompt` 路径，不预置 id。
+
+## E2E-BOT-quiet-host-turn-notifies-nobody
+
+- **前置条件**：一个带 armed 等待的 bot，以及一个未读数可读的通知中心。
+- **步骤**：1) 触发该等待，让 bot 回 `[[QUIET]]`。2) 读转录、通知中心、侧栏角标与推出去的
+  RACP 事件。3) 在 Home Chat 里问 bot 一句，也让它回 `[[QUIET]]`。
+- **预期**：步骤 1 把这一宿主回合结算为沉默。步骤 2 的转录里只有一行灰字
+  （「后台检查了一次，没有新情况，没打扰你」，带时间），没有新的通知行、没有提示音、没有
+  系统横幅、没有未读点，也没有 `turn.completed` 推送。步骤 3 照常通知并显示原始的
+  `[[QUIET]]` 字样，因为那是人在提问。有真实内容的宿主回合照常推送并进通知中心，
+  `turn.failed` 永远不沉默。
+- **自动化**：`crates/host-core/src/rpc/turn_quiet_rpc_tests.rs`、
+  `apps/desktop/test/bot-quiet-turn.test.mjs`（「1. a quiet host turn pushes nothing and
+  charts no notification」、「2. a host turn with real content is pushed and charted」、
+  「3. a failed host turn is pushed as turn.failed」、「5. the verdict may arrive before
+  the close, or after it」、「6. a host turn whose verdict never comes is pushed after
+  the timeout」、「7. an owner turn stays loud, whatever the bot answered」）、
+  `apps/desktop/test/bot-wake-card.test.mjs`（「a wake-up row draws the card, not the
+  protocol message」）与 `apps/desktop/test/bot-items-user-path.test.mjs`
+  （「ledger: the quiet marker is one grey line, never a message」）。
+- **关联规格**：`03-runtime/06-host-rpc-protocol.md`（`session.endTurn`）、
+  `04-ux/01-ui-ia.md` §3.2a、ADR bot-home-items-waits §9
+- **验收**：C（对话与流）、D（权限与审批）
+- **里程碑**：Super Agent v2，切片 3
+- **状态**：两层均已自动化。判决超时是注入的，没有测试真等三十秒。
+
+## E2E-BOT-waiting-item-is-checked-back-once
+
+- **前置条件**：一个 bot，一件处于 `waiting` 的事项，它身上没有 armed 等待，`lastActivityAt`
+  在三天前。
+- **步骤**：1) 用这个时钟跑一次 `botWaits.due`。2) 一分钟后 再跑一次。3) 给第二件
+  `waiting` 事项武装一个等待，三天后跑 `due`。4) 在第一件事项上留一条评论，再无活动地推进
+  三天。
+- **预期**：步骤 1 只写一条系统身份的 `check_back` 事件，欠 bot 一条消息，唤醒卡只显示事项
+  段。步骤 2 什么也不写：去重键是 `check-back:<item>:<lastActivityAt>`，一段沉默只回查
+  一次。步骤 3 不回查，因为已经有等待盯着的事项本身就有一个在途的承诺。步骤 4 为新的沉默
+  产生一次新的回查——人的评论开启了它——而且只有一次。
+- **自动化**：`crates/host-core/src/rpc/bot_waits_rpc_tests.rs`
+  （`a_quiet_waiting_item_is_called_back_once`、
+  `an_item_with_a_wait_watching_it_is_not_checked_back`）、`apps/desktop/test/bot-wake.test.mjs`
+  （「a bot the host owes nothing gets no turn」）与
+  `apps/desktop/test/bot-waiting-channel-user-path.test.mjs`。
+- **关联规格**：`03-runtime/06-host-rpc-protocol.md`（`botWaits.due`）、
+  `03-runtime/04-data-storage.md` §4.19i、ADR bot-home-items-waits §8
+- **验收**：A（数据安全）、F（持久化）
+- **里程碑**：Super Agent v2，切片 3
+- **状态**：已自动化。三天是参数，不是 sleep。

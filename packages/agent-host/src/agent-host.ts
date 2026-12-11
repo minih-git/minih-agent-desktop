@@ -62,6 +62,7 @@ import {
   type RuntimePort,
   type SessionPort,
   type SessionSummary,
+  type TurnOrigin,
 } from "./ports.js";
 import { TurnQueue } from "./turn-queue.js";
 
@@ -108,6 +109,15 @@ export type AgentHostOptions = {
    * would keep its task `person/answer` until the turn ended.
    */
   onInteractiveResolved?: (event: { sessionId: string; requestId: string }) => void;
+  /**
+   * Schedule one delayed callback, returning its cancel function. Defaults to
+   * `setTimeout`/`clearTimeout`.
+   *
+   * It exists so the silence timeout can be driven by a test's own clock instead
+   * of by sleeping: the wait is real time in the application and virtual time in
+   * a test, and the code between them is the same code.
+   */
+  delay?: (ms: number, run: () => void) => () => void;
   /**
    * Claim the durable ledger row of a delivery that a running turn accepted as
    * steering input (schema v46). Without it the row stays `queued` although its
@@ -211,6 +221,13 @@ type TurnRecord = RacpTurn & {
   /** The runtime's own turn id when it differs from the RACP id (queued turns). */
   runtimeTurnId?: string;
   principalSubject?: string;
+  /**
+   * Who typed this turn's words: the person (`owner`) or the Host itself
+   * (`host`). Kept beside the turn so a push can say whether silence was even
+   * possible; whether a settlement *is* quiet remains the durable host's own
+   * answer (`session.endTurn`), never this flag.
+   */
+  origin?: "owner" | "host";
 };
 
 type SessionState = {
@@ -248,6 +265,48 @@ const DEFAULT_IDLE_SESSION_RELEASE_MS = 30 * 60 * 1000;
 const DEFAULT_IDLE_SWEEP_INTERVAL_MS = 60 * 1000;
 
 /**
+ * How long a host-started turn waits for the durable verdict before it is pushed
+ * anyway (ADR bot-home-items-waits §9).
+ *
+ * The settlement lands in the same process — Main forwards it the moment
+ * `session.endTurn` answers — so this only bounds a broken or restarted host. It
+ * fails toward notifying: silence is the exception, and an answer the person is
+ * never told about is the worse error.
+ */
+const QUIET_VERDICT_WAIT_MS = 30 * 1000;
+
+/**
+ * How long a verdict that arrived before its turn closed is kept.
+ *
+ * A verdict with no close behind it is a turn that died between the two steps;
+ * holding it forever would be a leak keyed by an id nobody will mention again.
+ */
+const QUIET_VERDICT_TTL_MS = 5 * 60 * 1000;
+
+/**
+ * A host-started turn that closed before its verdict arrived.
+ *
+ * One turn answers to two ids — the durable `turns.id` and this Host's record id
+ * — and the verdict may name either, so the record is registered under both and
+ * carries its own key set. Consuming or abandoning it must drop *every* alias:
+ * a leftover key holds a dead timer and would later answer for a turn that is
+ * long gone.
+ */
+type QuietWait = {
+  sessionId: string;
+  kind: RacpNotifyKind;
+  keys: string[];
+  cancel: () => void;
+};
+
+/** A verdict that arrived before its turn closed, with the timer that drops it. */
+type QuietVerdict = {
+  sessionId: string;
+  quiet: boolean;
+  cancel: () => void;
+};
+
+/**
  * The headless Agent Host module (rollout R1, D374/D375). It owns session
  * and turn admission, the per-session turn queue, the approval broker, the
  * in-memory event log with epochs, and the snapshot builder, and it has no
@@ -271,6 +330,8 @@ export class AgentHost {
   private readonly onQueueChange?: (sessionId: string, entries: QueueEntryView[]) => void;
   /** The §11.6 notification hook; see `AgentHostOptions.onNotifyEvent`. */
   private readonly onNotifyEvent?: (event: NotifyEvent) => void;
+  /** The one delay implementation; see `AgentHostOptions.delay`. */
+  private readonly delay: (ms: number, run: () => void) => () => void;
   private readonly onInteractiveResolved?: (event: {
     sessionId: string;
     requestId: string;
@@ -286,6 +347,29 @@ export class AgentHost {
   /** The dequeued turn whose runtime prompt acknowledgement is still pending. */
   private readonly startingQueuedTurns = new Map<string, TurnRecord>();
   private readonly idempotency = new Map<string, IdempotencyEntry>();
+  /**
+   * Verdicts that arrived before their turn closed, by durable turn id, each
+   * with the timer that drops it if the turn never does.
+   */
+  private readonly quietVerdicts = new Map<string, QuietVerdict>();
+  /**
+   * Host-started turns that closed before their verdict, by durable turn id,
+   * each with the timer that pushes if the verdict never comes.
+   */
+  private readonly settledWithoutVerdict = new Map<string, QuietWait>();
+
+  /**
+   * Drop every alias of one waiting turn, and cancel its single timer.
+   *
+   * It removes only the aliases that still point at this record: a newer turn
+   * may already own one of the same names.
+   */
+  private forgetQuietWait(waiting: QuietWait): void {
+    waiting.cancel();
+    for (const key of waiting.keys) {
+      if (this.settledWithoutVerdict.get(key) === waiting) this.settledWithoutVerdict.delete(key);
+    }
+  }
   private readonly draining = new Set<string>();
   /** A pass that arrived while one was running: the queue must be looked at again. */
   private readonly drainPending = new Set<string>();
@@ -316,6 +400,14 @@ export class AgentHost {
     this.onQueueChange = options.onQueueChange;
     this.onNotifyEvent = options.onNotifyEvent;
     this.onInteractiveResolved = options.onInteractiveResolved;
+    this.delay =
+      options.delay ??
+      ((ms, run) => {
+        const timer = setTimeout(run, ms);
+        // Never keep the process alive only for a safety net.
+        timer.unref?.();
+        return () => clearTimeout(timer);
+      });
     this.onDeliverySteered = options.onDeliverySteered;
     this.hub = new EventHub({ clock: this.clock, ids: this.ids, limits: this.limits });
     this.queue = new TurnQueue(options.queueStore ?? new MemoryQueueStore(), this.limits.maxQueuedTurnsPerSession);
@@ -341,9 +433,36 @@ export class AgentHost {
 
   /** Stop the sweep timer. The Host is unusable for sweeps afterwards. */
   dispose(): void {
+    // A pending silence verdict must not outlive the Host: its timer holds the
+    // process open and its map holds ids nobody will ask about again.
+    for (const [turnId] of [...this.quietVerdicts]) this.forgetQuietVerdict(turnId);
+    for (const [turnId, waiting] of [...this.settledWithoutVerdict]) {
+      waiting.cancel();
+      this.settledWithoutVerdict.delete(turnId);
+    }
     if (!this.sweepTimer) return;
     clearInterval(this.sweepTimer);
     this.sweepTimer = undefined;
+  }
+
+  /** Drop one parked verdict and its timer. */
+  private forgetQuietVerdict(turnId: string): void {
+    const parked = this.quietVerdicts.get(turnId);
+    if (!parked) return;
+    parked.cancel();
+    this.quietVerdicts.delete(turnId);
+  }
+
+  /** Drop every silence entry that belongs to one session, both directions. */
+  private forgetQuietVerdicts(sessionId: string): void {
+    for (const [turnId, parked] of [...this.quietVerdicts]) {
+      if (parked.sessionId === sessionId) this.forgetQuietVerdict(turnId);
+    }
+    for (const [turnId, waiting] of [...this.settledWithoutVerdict]) {
+      if (waiting.sessionId !== sessionId) continue;
+      waiting.cancel();
+      this.settledWithoutVerdict.delete(turnId);
+    }
   }
 
   /**
@@ -384,6 +503,7 @@ export class AgentHost {
       for (const turn of state.turns.values()) this.turnIndex.delete(turn.id);
       this.states.delete(sessionId);
     }
+    this.forgetQuietVerdicts(sessionId);
     this.runtimeAliases.delete(sessionId);
     this.startingQueuedTurns.delete(sessionId);
     for (const [key, entry] of [...this.idempotency]) {
@@ -712,6 +832,21 @@ export class AgentHost {
     return this.withAdmission(params.sessionId, () => this.startTurnAdmitted(principal, params));
   }
 
+  /**
+   * Start a turn Main is writing itself — item mail, the greeting, a wake-up.
+   *
+   * The origin is a parameter of this method and not of `StartTurnParams` on
+   * purpose: the RACP `turn/start` operation is decoded into that type, so a
+   * field there would let any protocol client claim the person typed words
+   * nobody typed. Only Main holds this class.
+   */
+  async startHostTurn(principal: Principal, params: StartTurnParams): Promise<StartTurnResult> {
+    this.requireRole(principal, "turn/start");
+    return this.withAdmission(params.sessionId, () =>
+      this.startTurnAdmitted(principal, params, false, "host"),
+    );
+  }
+
   /** Append to the shared Host queue even when no turn is currently running. */
   async enqueueTurn(principal: Principal, params: StartTurnParams): Promise<StartTurnResult> {
     this.requireRole(principal, "turn/start");
@@ -728,6 +863,7 @@ export class AgentHost {
     principal: Principal,
     params: StartTurnParams,
     forceQueue = false,
+    origin: TurnOrigin = "owner",
   ): Promise<StartTurnResult> {
     const summary = await this.requireSession(params.sessionId);
     if (
@@ -785,6 +921,7 @@ export class AgentHost {
         ...(params.input.voiceOrigin ? { voiceOrigin: params.input.voiceOrigin } : {}),
         ...(params.input.attachments ? { attachments: params.input.attachments } : {}),
         effectivePermissionMode,
+        origin,
         ...(idempotencyKey ? { idempotencyKey } : {}),
         inputHash,
         createdAt: this.clock.now(),
@@ -797,6 +934,7 @@ export class AgentHost {
       turn.effectivePermissionMode = effectivePermissionMode;
       turn.idempotencyKey = idempotencyKey;
       turn.principalSubject = principal.subject;
+      turn.origin = origin;
       this.emit(state, "turn.queued", { turn: this.toRacpTurn(state, turn) }, { turnId: turn.id });
       this.notifyQueue(state.id);
     } else {
@@ -810,6 +948,7 @@ export class AgentHost {
         effectivePermissionMode,
         ...(idempotencyKey ? { idempotencyKey } : {}),
         principal,
+        origin,
       });
       turn = this.ensureTurn(state, started.turnId);
       if (!isTerminal(turn.status) && !isActive(turn.status)) turn.status = "running";
@@ -817,6 +956,7 @@ export class AgentHost {
       turn.effectivePermissionMode = effectivePermissionMode;
       turn.idempotencyKey = idempotencyKey;
       turn.principalSubject = principal.subject;
+      turn.origin = origin;
       state.activeTurnId = turn.id;
       state.status = "running";
     }
@@ -1245,8 +1385,8 @@ export class AgentHost {
     // two the operator asked for: `turn.completed` and `turn.failed`. An
     // interrupted or canceled turn is the user's own action — they are looking
     // at the client — so it is not a notification (protocol §11.6).
-    if (outcome.status === "completed") this.notifyEvent({ kind: "turn.completed", sessionId: state.id });
-    else if (outcome.status === "failed") this.notifyEvent({ kind: "turn.failed", sessionId: state.id });
+    if (outcome.status === "completed") this.reportSettledTurn(state, turn, "turn.completed");
+    else if (outcome.status === "failed") this.reportSettledTurn(state, turn, "turn.failed");
     void this.drain(state.id);
   }
 
@@ -1259,6 +1399,158 @@ export class AgentHost {
   private resolvedInteractively(sessionId: string, requestId: string): void {
     if (!this.onInteractiveResolved || !requestId) return;
     this.onInteractiveResolved({ sessionId, requestId });
+  }
+
+  /**
+   * Take the durable host's verdict on one turn (ADR bot-home-items-waits §9).
+   *
+   * Called by Main with the value `session.endTurn` returned — Main forwards it
+   * and decides nothing. The verdict belongs to the *durable* turn, while this
+   * Host may close its own record of that turn either before or after it
+   * arrives, so the two halves meet in `quietVerdicts` instead of at a call.
+   *
+   * `settledTurnId` is the durable `turns.id` (`TurnRecord.runtimeTurnId` for a
+   * turn this Host queued, its own id otherwise). An unknown turn still parks
+   * its verdict briefly: a close for it may be one tick behind.
+   */
+  settleTurnVerdict(turnId: string, quiet: boolean): void {
+    const id = String(turnId ?? "").trim();
+    if (!id) return;
+    const effective = quiet === true;
+
+    // The close may already be waiting for this verdict under either of its two
+    // names. Consuming the record drops both, so the other alias cannot linger
+    // with a dead timer and answer for a later turn.
+    const waiting = this.settledWithoutVerdict.get(id);
+    if (waiting) {
+      this.forgetQuietWait(waiting);
+      if (!effective) {
+        this.notifyEvent({ kind: waiting.kind, sessionId: waiting.sessionId });
+      }
+      return;
+    }
+
+    // A verdict is only meaningful while its turn is waiting to close.
+    //   - an owner turn can never be quiet, so its verdict would hold a timer
+    //     and an id nobody reads;
+    //   - a turn that already closed has been reported, and parking its verdict
+    //     would let a late or repeated call re-open a turn that is over.
+    // Neither parks. An unknown turn keeps the current behavior: a close for it
+    // may be one tick behind.
+    const known = this.turnAuthority(id);
+    if (known?.origin === "owner") return;
+    if (known && known.status !== "running" && known.status !== "queued") return;
+
+    // The close has not happened yet. Park the verdict until it does, or until
+    // the wait says nobody is coming.
+    const sessionId = known?.sessionId ?? this.turnIndex.get(id) ?? "";
+    const cancel = this.delay(QUIET_VERDICT_TTL_MS, () => {
+      this.quietVerdicts.delete(id);
+    });
+    this.quietVerdicts.set(id, { sessionId, quiet: effective, cancel });
+  }
+
+  /**
+   * What this Host knows about a turn's authority, looked up by either of the
+   * names a caller may hold.
+   *
+   * `turnIndex` only maps a record id to its session, so a durable
+   * `runtimeTurnId` is found by scanning the sessions this Host is holding —
+   * which it does only when asked, never on the ordinary reporting path.
+   */
+  private turnAuthority(turnId: string):
+    | { sessionId: string; origin?: "owner" | "host"; status: TurnRecord["status"] }
+    | undefined {
+    const indexed = this.turnIndex.get(turnId);
+    if (indexed) {
+      const turn = this.states.get(indexed)?.turns.get(turnId);
+      if (turn) {
+        return {
+          sessionId: indexed,
+          status: turn.status,
+          ...(turn.origin ? { origin: turn.origin } : {}),
+        };
+      }
+    }
+    for (const [sessionId, state] of this.states) {
+      for (const turn of state.turns.values()) {
+        if (turn.runtimeTurnId !== turnId) continue;
+        return {
+          sessionId,
+          status: turn.status,
+          ...(turn.origin ? { origin: turn.origin } : {}),
+        };
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Report one settled turn, unless the verdict that belongs to it says the bot
+   * found nothing worth saying.
+   *
+   * Only a turn the Host itself started can be quiet, and only an explicit
+   * verdict suppresses it. An owner turn, a failure, or a settlement whose
+   * verdict never arrives is pushed: every uncertain case fails toward telling
+   * the person, because a push nobody needed costs less than an answer nobody
+   * heard.
+   */
+  private reportSettledTurn(
+    state: SessionState,
+    turn: TurnRecord | undefined,
+    kind: RacpNotifyKind,
+  ): void {
+    // One turn answers to two names: the durable `turns.id` Main settles it by
+    // (`runtimeTurnId` once the runtime reported one) and this Host's own
+    // record id. The verdict may arrive under either, so both are looked up and
+    // both are registered on one record.
+    const keys = [turn?.runtimeTurnId, turn?.id].filter(
+      (key): key is string => typeof key === "string" && key.length > 0,
+    );
+
+    if (kind === "turn.failed") {
+      // A failure is never quiet, so nothing can suppress it — and any claim
+      // parked for this turn is spent, under every name it holds.
+      for (const key of keys) {
+        const parked = this.quietVerdicts.get(key);
+        if (parked) this.forgetQuietVerdict(key);
+        const waiting = this.settledWithoutVerdict.get(key);
+        if (waiting) this.forgetQuietWait(waiting);
+      }
+      this.notifyEvent({ kind, sessionId: state.id });
+      return;
+    }
+
+    const answered = keys.find((key) => this.quietVerdicts.has(key));
+    if (answered) {
+      // Verdict first: consume it, and push only if it was not quiet. The
+      // verdict is read before it is dropped for exactly this reason.
+      const parked = this.quietVerdicts.get(answered);
+      this.forgetQuietVerdict(answered);
+      if (!parked?.quiet) this.notifyEvent({ kind, sessionId: state.id });
+      return;
+    }
+
+    if (turn?.origin === "host" && keys.length > 0) {
+      // Close first: wait for the verdict, and push if it never arrives. The one
+      // record is registered under both names and removed by itself.
+      const waiting: QuietWait = {
+        sessionId: state.id,
+        kind,
+        keys,
+        cancel: () => {},
+      };
+      waiting.cancel = this.delay(QUIET_VERDICT_WAIT_MS, () => {
+        // Still waiting means the verdict never came: push, then clean up. A
+        // record already consumed by a verdict has nothing to say here.
+        const stillWaiting = keys.some((key) => this.settledWithoutVerdict.get(key) === waiting);
+        this.forgetQuietWait(waiting);
+        if (stillWaiting) this.notifyEvent({ kind, sessionId: state.id });
+      });
+      for (const key of keys) this.settledWithoutVerdict.set(key, waiting);
+      return;
+    }
+    this.notifyEvent({ kind, sessionId: state.id });
   }
 
   private notifyEvent(event: { kind: RacpNotifyKind; sessionId: string; approvalId?: string }): void {
@@ -1309,6 +1601,7 @@ export class AgentHost {
             ...(record.attachments ? { attachments: record.attachments } : {}),
             effectivePermissionMode: record.effectivePermissionMode,
             ...(record.idempotencyKey ? { idempotencyKey: record.idempotencyKey } : {}),
+            ...(record.origin === "host" ? { origin: "host" as const } : {}),
             principal: { subject: record.principalSubject, roles: ["controller"] },
           });
           turn.runtimeTurnId = started.turnId;

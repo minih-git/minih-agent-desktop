@@ -33,11 +33,14 @@ import { repositoryRoot, resolveElectronBinary } from "../../../scripts/e2e/boot
 const root = repositoryRoot();
 const { build: bundle } = createRequire(join(root, "packages/agent-runtime/package.json"))("esbuild");
 const artifactRoot = join(root, ".artifacts", "bot-items");
-// The item message the picture shows, recorded by host-core from its own write
-// path (`crates/host-core/fixtures/item-mail.fixture.json`, rewritten by
-// `cargo test -p host-core item_mail_fixture_is_recorded -- --ignored`).
-const itemMail = readFileSync(
-  join(root, "crates/host-core/fixtures/item-mail.fixture.json"), "utf8");
+// The wait surfaces are slice 3's own pictures, so they land in their own folder.
+const waitArtifactRoot = join(root, ".artifacts", "bot-waits");
+// The wake-up the picture shows, recorded from its two producers
+// (`crates/host-core/fixtures/bot-wake.fixture.json`): the host writes the item
+// lines and the fired wait, Main's `composeWake` writes the message. Re-record
+// with the two commands the fixture's `_why` names.
+const wake = JSON.parse(readFileSync(
+  join(root, "crates/host-core/fixtures/bot-wake.fixture.json"), "utf8"));
 
 const fixture = String.raw`
 import React from "react";
@@ -67,10 +70,10 @@ const BOT = "bot-reviewer";
 const NOW = "2026-12-11T09:00:00.000Z";
 const EARLIER = "2026-12-10T18:20:00.000Z";
 const EARLIEST = "2026-12-09T11:05:00.000Z";
-// The item message, exactly as host-core composed it. It is injected at bundle
-// time from the recorded fixture (the itemMail read below), so nothing in this
-// file rewords a message the product sends.
-const ITEM_MAIL = __ITEM_MAIL__;
+// The wake-up, exactly as its producers wrote it. It is injected at bundle time
+// from the recorded fixture (the wake read above), so nothing in this file
+// rewords a message the product sends.
+const WAKE = __BOT_WAKE__;
 function item(number, title, status, extra) {
   return { id: "item-" + number, botSessionId: BOT, number, title, status, version: 2,
     createdAt: EARLIEST, updatedAt: NOW, lastActivityAt: NOW, ...extra };
@@ -125,6 +128,21 @@ const tasks = [{ id: "task-1", employeeSessionId: BOT, sessionId: "task-session-
   title: "把偶发超时的测试改成等事件", origin: "direct", stage: "person/accept",
   createdAt: EARLIER, shortId: "task-1" }];
 
+// The waits the 自动运行 group draws: two armed promises and two that ended, so
+// the picture shows both what is coming and what came of the last ones.
+const WAITS = [
+  { id: "w-ci", botSessionId: BOT, itemNumber: 2, title: "PR #412 的 CI 结束",
+    prompt: "绿的合并，红的把失败贴回来", byAt: Date.parse("2026-12-12T16:30:00.000Z"),
+    expiresAt: Date.parse("2026-12-12T16:30:00.000Z"), status: "armed", createdAt: NOW },
+  { id: "w-stage", botSessionId: BOT, itemNumber: 1, title: "worker 进入待验收",
+    prompt: "看一眼验收结论再关", onJson: JSON.stringify({ taskStage: { taskId: "task-relay", stages: ["person/accept"] } }),
+    expiresAt: NOW + 7 * 86400000, status: "armed", createdAt: NOW },
+  { id: "w-done", botSessionId: BOT, title: "等 registry 同步", prompt: "确认镜像已推",
+    firedReasonJson: JSON.stringify({ kind: "deadline", at: NOW - 3600000 }),
+    expiresAt: NOW, status: "fired", createdAt: NOW - 86400000, firedAt: NOW - 3600000 },
+  { id: "w-dropped", botSessionId: BOT, title: "等评审回话", prompt: "评审不回就别等",
+    expiresAt: NOW + 86400000, status: "cancelled", createdAt: NOW - 86400000, cancelledAt: NOW - 7200000 },
+];
 const STATE = { asked: true, answered: null };
 function emit(channel, payload) {
   for (const listener of listeners.get(channel) ?? []) listener(payload);
@@ -182,6 +200,10 @@ window.minihAgent = {
     }
     if (channel === IPC.invoke.botHomeHistoryList) return { ok: true, data: { snapshots: [] } };
     if (channel === IPC.invoke.botItemsCall) {
+      if (input?.method === "botWaits.list") {
+        return { ok: true, data: { waits: WAITS.map((wait) => ({ ...wait })) } };
+      }
+
       const params = input?.params ?? {};
       switch (input?.method) {
         case "botItems.list":
@@ -333,16 +355,16 @@ const shell = () => React.createElement("div", { className: "app-shell" },
 // The two turns the messages scene is about: what the bot was told, and what it
 // said back.
 //
-// The item message is not written here. Its words are recorded from the host's
-// own write path and its own mail::compose (see
-// crates/host-core/fixtures/item-mail.fixture.json), so this picture proves
+// The wake-up is not written here. Its rows are recorded from the host's own
+// write paths and its words from Main's composeWake (see
+// crates/host-core/fixtures/bot-wake.fixture.json), so this picture proves
 // what the product draws for the message the product sends — a card the test
 // composed itself would prove nothing about either.
 function itemTurn() {
   return React.createElement(SlotSessionProvider, { key: "item-message", sessionId: BOT },
     React.createElement(MessageRow, {
       isRunning: false,
-      message: { id: "item-mail", role: "user", content: ITEM_MAIL.text, createdAt: NOW },
+      message: { id: "bot-wake", role: "user", content: WAKE.message.text, createdAt: NOW },
     }));
 }
 
@@ -441,11 +463,14 @@ async function scene(kind) {
     mount(shell());
     // The product's own card, drawn by the real row: the message it renders is
     // the one host-core composed, and it says so in the app's words.
-    const card = await until(() => document.querySelector("[data-bot-item-mail]"),
+    const card = await until(() => document.querySelector("[data-bot-wake]"),
       "the item message card");
-    check(card.getAttribute("data-bot-item-mail") === String(ITEM_MAIL.lines.length),
-      "the card drew " + card.getAttribute("data-bot-item-mail") + " lines, host-core sent "
-      + ITEM_MAIL.lines.length);
+    // One row per thing the message carried: the item's two changes, then the
+    // fired wait — what the host owed, drawn by the card this file does not build.
+    check(card.getAttribute("data-bot-wake")
+      === String(WAKE.message.data.items.length + WAKE.message.data.waits.length),
+      "the card drew " + card.getAttribute("data-bot-wake") + " lines, Main sent "
+      + (WAKE.message.data.items.length + WAKE.message.data.waits.length));
     const cardText = card.textContent;
     // The template is a protocol message, not product copy: a person reading the
     // panel must not meet "Item update" or an English "was attached".
@@ -453,13 +478,13 @@ async function scene(kind) {
       check(!cardText.includes(leak), "the card shows the template's own words: " + leak);
     }
     // One line per change, each naming its item.
-    check(ITEM_MAIL.lines.every((line) => cardText.includes("#" + line.number)),
+    check(WAKE.message.data.items.every((line) => cardText.includes("#" + line.number)),
       "a line does not name its item: " + cardText);
     // The raw text is behind a disclosure, closed by default.
-    const toggle = card.querySelector(".bot-item-mail-toggle");
+    const toggle = card.querySelector(".bot-wake-toggle");
     check(toggle, "the card has no disclosure for the raw text");
     check(toggle.getAttribute("aria-expanded") === "false", "the raw text starts expanded");
-    check(!card.querySelector(".bot-item-mail-raw"), "the raw text is drawn before it is opened");
+    check(!card.querySelector(".bot-wake-raw"), "the raw text is drawn before it is opened");
     return;
   }
   if (kind === "quiet") {
@@ -470,6 +495,43 @@ async function scene(kind) {
     ];
     mount(shell());
     await until(() => document.querySelector("[data-transcript-quiet='true']"), "the quiet line");
+    return;
+  }
+  if (kind === "auto-run") {
+    // The 自动运行 group is the last thing in the Home tab, and a picture of it is
+    // the whole shell scrolled to where the promises are: two armed waits, and the
+    // ones that ended with the result the host gave them.
+    ledger[0].status = "working";
+    transcript = [];
+    mount(shell());
+    const group = await until(() => document.querySelector("[data-bot-autorun]"),
+      "the automatic-run group");
+    check(group.getAttribute("data-bot-autorun") === "2",
+      "the group drew " + group.getAttribute("data-bot-autorun") + " armed waits, the host holds 2");
+    // Armed rows name their trigger in the app's words, never the host's shape.
+    const trigger = document.querySelector("[data-bot-autorun-wait='w-stage'] .bot-autorun-trigger");
+    check(trigger && trigger.textContent.includes("待验收"),
+      "the event wait's trigger is not the app's words: " + (trigger && trigger.textContent));
+    for (const leak of ["taskStage", "person/accept", "byAt"]) {
+      check(!group.textContent.includes(leak), "the group shows the host's shape: " + leak);
+    }
+    // The ended rows are folded away; the picture opens them, because a result
+    // nobody can see is the one thing this group exists to show.
+    const toggle = await until(() => document.querySelector(".bot-autorun-ended-toggle"),
+      "the ended toggle");
+    flushSync(() => toggle.click());
+    await until(() => document.querySelector("[data-bot-autorun-result='fired']"),
+      "an ended row with its result");
+    check(document.querySelector("[data-bot-autorun-result='cancelled']"),
+      "the cancelled wait is missing from the ended rows");
+    group.scrollIntoView({ block: "end" });
+    await settle(2);
+    // And the group has to be inside the picture: a scrolled-away section is the
+    // one way a screenshot can assert everything and show nothing.
+    const box = group.getBoundingClientRect();
+    check(box.top >= 0 && box.bottom <= window.innerHeight + 1,
+      "the automatic-run group is outside the picture: " + Math.round(box.top)
+      + "–" + Math.round(box.bottom) + " of " + window.innerHeight);
     return;
   }
   throw new Error("unknown scene " + kind);
@@ -564,10 +626,11 @@ const harnessCss = `
 const scenes = ["home-groups", "question-card", "answered", "item-detail", "item-message", "quiet"];
 
 test(
-  "the item ledger's six screens, dark and light, at 1440 and 1024",
+  "the ledger's six screens and slice 3's two wait surfaces, dark and light",
   { skip: process.platform === "linux" && !process.env.DISPLAY ? "Electron requires a display" : false, timeout: 300_000 },
   async () => {
     await mkdir(artifactRoot, { recursive: true });
+    await mkdir(waitArtifactRoot, { recursive: true });
     const workDir = await mkdtemp(join(tmpdir(), "pi-bot-items-shot-"));
     const workletStub = join(workDir, "pcm-worklet-stub.js");
     await writeFile(workletStub, 'export default "";\n');
@@ -575,7 +638,7 @@ test(
       // The recorded item message replaces the placeholder in the same string the
       // bundle is built from, so the renderer's input is host-core's own bytes.
       stdin: {
-        contents: fixture.replace("__ITEM_MAIL__", `(${itemMail.trim()})`),
+        contents: fixture.replace("__BOT_WAKE__", `(${JSON.stringify(wake).trim()})`),
         resolveDir: join(root, "scripts", "e2e"),
         loader: "tsx",
       },
@@ -617,8 +680,18 @@ test(
     const plan = [];
     for (const theme of ["dark", "light"]) {
       for (const width of [1440, 1024]) {
-        for (const scene of scenes) plan.push({ theme, width, scene });
+        for (const scene of scenes) {
+          plan.push({ theme, width, scene, name: scene, dir: artifactRoot });
+        }
       }
+    }
+    // The two wait surfaces (brief slice 3 §7) write to their own folder. The
+    // 自动运行 group needs the wide shell to show the panel beside the
+    // conversation; the wake card is a transcript surface, so the narrow pane is
+    // the case worth checking. Both palettes, one width each: four pictures.
+    for (const theme of ["dark", "light"]) {
+      plan.push({ theme, width: 1440, scene: "auto-run", name: "auto-run", dir: waitArtifactRoot });
+      plan.push({ theme, width: 1024, scene: "item-message", name: "wake-card", dir: waitArtifactRoot });
     }
 
     const mainSource = [
@@ -626,7 +699,6 @@ test(
       'const path = require("node:path");',
       'app.setPath("userData", path.join(__dirname, "profile"));',
       "const plan = " + JSON.stringify(plan) + ";",
-      "const outDir = " + JSON.stringify(artifactRoot) + ";",
       "app.whenReady().then(async () => {",
       "  const win = new BrowserWindow({ show: false, width: 1440, height: 900, useContentSize: true,",
       "    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });",
@@ -642,7 +714,7 @@ test(
       '      if (!rendered || rendered.ok !== true) throw new Error("scene " + entry.scene + " did not render: " + JSON.stringify(rendered));',
       "      await new Promise((resolve) => setTimeout(resolve, 150));",
       "      const image = await win.webContents.capturePage();",
-      '      require("node:fs").writeFileSync(path.join(outDir, entry.scene + "-" + entry.theme + "-" + entry.width + ".png"), image.toPNG());',
+      '      require("node:fs").writeFileSync(path.join(entry.dir, entry.name + "-" + entry.theme + "-" + entry.width + ".png"), image.toPNG());',
       "    }",
       "  } catch (error) {",
       "    failure = error;",
@@ -663,7 +735,7 @@ test(
     const code = await new Promise((resolve) => child.on("exit", (value) => resolve(value ?? 1)));
     assert.equal(code, 0, "the item ledger screenshot run failed; see stderr above");
     for (const entry of plan) {
-      const file = join(artifactRoot, `${entry.scene}-${entry.theme}-${entry.width}.png`);
+      const file = join(entry.dir, `${entry.name}-${entry.theme}-${entry.width}.png`);
       assert.ok(readFileSync(file).length > 1000, `${entry.scene} ${entry.theme} ${entry.width} was not captured`);
     }
     await rm(workDir, { recursive: true, force: true });

@@ -20,7 +20,7 @@ fn plan_session(db: &Database, workspace: &Path) -> sessions::SessionSummary {
 }
 
 fn live_turn(db: &Database, session_id: &str) -> String {
-    sessions::begin_turn(db, session_id, None, None).unwrap()
+    sessions::begin_turn(db, session_id, None, None, "owner").unwrap()
 }
 
 fn submit(manager: &PlanManager, db: &Database, root: &Path, call: &str) -> PlanProposal {
@@ -641,7 +641,7 @@ fn configure_gate_blocks_changes_while_a_turn_is_running() {
         Some(root.to_string_lossy().into_owned()),
     )
     .unwrap();
-    let turn = sessions::begin_turn(&db, &session.id, None, None).unwrap();
+    let turn = sessions::begin_turn(&db, &session.id, None, None, "owner").unwrap();
     assert_eq!(
         gate_session_configure(
             &db,

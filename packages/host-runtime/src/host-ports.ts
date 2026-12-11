@@ -237,6 +237,8 @@ export type HostQueueEntry = {
   permissionMode: string;
   position: number;
   priority?: number;
+  /** `owner` or `host`; absent for a row written before schema v48. */
+  origin?: string;
   createdAt: string;
 };
 
@@ -256,6 +258,7 @@ export function fromHostQueueEntry(entry: HostQueueEntry): QueuedTurnRecord {
     ...(entry.idempotencyKey ? { idempotencyKey: entry.idempotencyKey } : {}),
     inputHash: entry.inputHash,
     ...(entry.priority !== undefined ? { priority: entry.priority } : {}),
+    ...(entry.origin === "host" || entry.origin === "owner" ? { origin: entry.origin } : {}),
     createdAt: Date.parse(entry.createdAt) || 0,
   };
 }
@@ -282,6 +285,7 @@ export function createHostQueueStore(getHost: () => HostRpc | null): QueueStore 
         ...(record.voiceOrigin ? { voiceOrigin: record.voiceOrigin } : {}),
         ...(record.attachments ? { attachments: record.attachments } : {}),
         permissionMode: record.effectivePermissionMode,
+        ...(record.origin ? { origin: record.origin } : {}),
       });
     },
     async remove(id) {

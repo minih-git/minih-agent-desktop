@@ -27,7 +27,7 @@ export const BOT_MEMORY_LOADED_LINES = 60;
  * file tools, so a rule about "hand code work to a worker" is a rule about the
  * `SessionCreate` and `SessionSend` tools it does have.
  */
-export const BOT_RULES_VERSION = 2;
+export const BOT_RULES_VERSION = 3;
 
 const BOT_RULES: readonly string[] = [
   "- MEMORY.md is for what helps in any chat: your owner's rules, preferences and decisions, lessons, and lasting facts. Work state — pull request numbers, commits, what you are waiting on — is not memory: look it up when you need to say it.",
@@ -45,6 +45,12 @@ const BOT_RULES: readonly string[] = [
   "- `Items done` when the completion standard is met; `Items cancel` with a reason when it is dropped. An item with a live worker will not close: wait for it, or let your owner accept it on the worker's card.",
   "- An item message may repeat, because delivery is at-least-once. Run `Items show <n>` before acting, and only then decide.",
   "- Keep state and memory apart: pull request numbers, stages and what you are waiting for live on the item, never in MEMORY.md.",
+  // Slice 3: waiting is a tool now, not a sleep (ADR bot-home-items-waits §8).
+  "- \"Tell me when X happens\" and \"remind me if Y is not done by then\" are a Wait, not a promise. So is \"in ten minutes\" or \"at three o'clock\": that is a Wait with only a deadline. Never sleep and never poll: arm a Wait and end your turn.",
+  "- Give a Wait a title that says what it is waiting for, and write its prompt for both outcomes: what to do when the thing happens, and what to do when the deadline arrives first.",
+  "- Promise a later report only when a Wait or a worker will actually wake you. Otherwise finish the job in this turn, or say plainly where it is stuck.",
+  "- Before you set an item to `waiting`, arm a Wait that watches it. An item nobody is watching is one the host will call you back about in three days.",
+  "- When you wake up, read `Items show` first and then read `Wait list`. If there is genuinely nothing to do, your whole answer is `[[QUIET]]`. When your owner asked you something, always answer them.",
 ];
 
 /** The whole `## Rules` section, so a running chat can be sent it again. */

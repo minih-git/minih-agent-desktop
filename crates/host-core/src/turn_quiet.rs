@@ -1,0 +1,157 @@
+//! [INPUT]: the `turns` row a settlement names — its `origin` — and whether the
+//!   caller asked for quiet. Nothing else: the reply's text is the caller's
+//!   business, because the host never reads a model's answer.
+//! [OUTPUT]: `effective_quiet_in` — the one decision the four outlets obey, plus
+//!   a record of what was asked and what the turn's row allowed.
+//! [POS]: the quiet half of a turn settlement (ADR bot-home-items-waits §9). It
+//!   sits between `sessions::end_turn_settling` and the four places a finished
+//!   turn becomes visible: the notification row, the desktop's chime and native
+//!   banner, the RACP push, and the unread badge.
+//!
+//! The rule is one sentence — a quiet turn is a turn the **host** started whose
+//! answer the caller declared quiet — and it is here rather than in each outlet
+//! because four copies of a security rule is four chances to disagree. The
+//! origin is read from the turn row, which only the host writes: Main cannot
+//! assert that a turn was the host's, and a renderer cannot reach this at all.
+//!
+//! Failing closed is the whole of it. A turn with no origin, an unknown origin,
+//! no turn row, or a caller who did not ask for quiet yields `quiet == false`,
+//! which is the old behavior: the person is notified. The reverse — treating an
+//! unrecognized state as quiet — would silently swallow the answer to something
+//! they asked for.
+//! [PROTOCOL]: 变更时更新此头部，然后检查 AGENTS.md
+
+use crate::db::{params, Database, OptionalExtension, Result};
+use serde::{Deserialize, Serialize};
+
+/// The one turn origin that may be quiet. `owner` is the person themselves.
+pub const ORIGIN_HOST: &str = "host";
+
+/// What the caller asked for, and what the turn's own row allowed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuietDecision {
+    /// The effective answer: the four outlets skip only when this is `true`.
+    pub quiet: bool,
+    /// What the caller asked for, recorded so a refusal is visible in a log
+    /// rather than merely absent.
+    pub requested: bool,
+    /// The turn row's origin, or `None` when the turn or its origin is absent.
+    pub origin: Option<String>,
+}
+
+/// Whether this settlement may be quiet, and why.
+///
+/// `requested` is the caller's declaration; it is honoured only for a turn the
+/// host itself opened. Anything else — an owner turn, a turn with no recorded
+/// origin, a turn that does not exist — is not quiet, so the notification path
+/// stays exactly as it was before this rule existed.
+///
+/// It reads through the caller's transaction because `end_turn_settling`
+/// already holds one when it decides whether to write the notification row: a
+/// second connection would see the turn as it was before the settlement.
+pub(crate) fn effective_quiet_in(
+    tx: &rusqlite::Transaction<'_>,
+    turn_id: &str,
+    requested: bool,
+) -> Result<QuietDecision> {
+    let origin: Option<Option<String>> = tx
+        .prepare_cached("SELECT origin FROM turns WHERE id = ?1")?
+        .query_row(params![turn_id], |row| row.get(0))
+        .optional()?;
+    let origin = origin.flatten();
+    let quiet = requested && origin.as_deref() == Some(ORIGIN_HOST);
+    Ok(QuietDecision {
+        quiet,
+        requested,
+        origin,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The one production reader, through a transaction like its caller's.
+    fn quiet_of(db: &Database, turn_id: &str, requested: bool) -> QuietDecision {
+        let tx = db.conn().unchecked_transaction().unwrap();
+        let decision = effective_quiet_in(&tx, turn_id, requested).unwrap();
+        tx.commit().unwrap();
+        decision
+    }
+
+    /// A database holding one running turn per requested `(turn id, origin)`.
+    ///
+    /// Each turn gets its own session: a session holds at most one running turn
+    /// (the schema's own guarantee), and these cases are about the origin the
+    /// turn row carries, not about queueing.
+    fn db_with_turns(origins: &[(&str, Option<&str>)]) -> (tempfile::TempDir, Database) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("pi.sqlite")).unwrap();
+        for (turn_id, origin) in origins {
+            let session =
+                crate::sessions::create_session(&db, None, None, None, None, None).unwrap();
+            db.conn()
+                .execute(
+                    "INSERT INTO turns (id, session_id, status, started_at, origin)
+                     VALUES (?1, ?2, 'running', 1, ?3)",
+                    params![turn_id, session.id, origin],
+                )
+                .unwrap();
+        }
+        (dir, db)
+    }
+
+    #[test]
+    fn a_host_turn_that_asked_for_quiet_is_quiet() {
+        let (_dir, db) = db_with_turns(&[("t", Some("host"))]);
+        let decision = quiet_of(&db, "t", true);
+        assert!(decision.quiet);
+        assert_eq!(decision.origin.as_deref(), Some("host"));
+    }
+
+    #[test]
+    fn an_owner_turn_is_never_quiet() {
+        // The person's own question is always answered, whatever the caller says.
+        let (_dir, db) = db_with_turns(&[("t", Some("owner"))]);
+        let decision = quiet_of(&db, "t", true);
+        assert!(!decision.quiet);
+        assert!(decision.requested);
+        assert_eq!(decision.origin.as_deref(), Some("owner"));
+    }
+
+    #[test]
+    fn a_turn_with_no_origin_is_not_quiet() {
+        // Fail closed: an origin this build does not know is not the host's.
+        let (_dir, db) = db_with_turns(&[("t", None)]);
+        let decision = quiet_of(&db, "t", true);
+        assert!(!decision.quiet);
+        assert_eq!(decision.origin, None);
+    }
+
+    #[test]
+    fn a_turn_that_does_not_exist_is_not_quiet() {
+        let (_dir, db) = db_with_turns(&[]);
+        let decision = quiet_of(&db, "missing", true);
+        assert!(!decision.quiet);
+        assert_eq!(decision.origin, None);
+    }
+
+    #[test]
+    fn a_host_turn_that_did_not_ask_for_quiet_is_not_quiet() {
+        let (_dir, db) = db_with_turns(&[("t", Some("host"))]);
+        let decision = quiet_of(&db, "t", false);
+        assert!(!decision.quiet);
+        assert!(!decision.requested);
+    }
+
+    #[test]
+    fn the_transaction_reader_makes_the_same_decision() {
+        let (_dir, db) =
+            db_with_turns(&[("host-turn", Some("host")), ("owner-turn", Some("owner"))]);
+        let tx = db.conn().unchecked_transaction().unwrap();
+        assert!(effective_quiet_in(&tx, "host-turn", true).unwrap().quiet);
+        assert!(!effective_quiet_in(&tx, "owner-turn", true).unwrap().quiet);
+        assert!(!effective_quiet_in(&tx, "absent", true).unwrap().quiet);
+    }
+}

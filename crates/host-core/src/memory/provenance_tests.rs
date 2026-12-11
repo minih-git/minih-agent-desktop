@@ -39,7 +39,8 @@ pub(super) fn delivered_message(db: &Database, source: &str, target: &str) -> St
     .unwrap();
     let message_id = sent["message"]["id"].as_str().unwrap().to_string();
     let turn =
-        crate::session_collaboration::begin_turn(db, target, &message_id, None, None).unwrap();
+        crate::session_collaboration::begin_turn(db, target, &message_id, None, None, "owner")
+            .unwrap();
     crate::sessions::append_message(db, target, &ui("user", "Review the change"), Some(&turn))
         .unwrap();
     let id: String = db
@@ -269,7 +270,7 @@ fn a_forked_delivery_never_supports_a_preference() {
     assert!(!rejection.message.contains("Review the change"));
 
     // A message the user writes in the branch after the fork still qualifies.
-    let turn = crate::sessions::begin_turn(&db, &branch, None, None).unwrap();
+    let turn = crate::sessions::begin_turn(&db, &branch, None, None, "owner").unwrap();
     crate::sessions::append_message(
         &db,
         &branch,

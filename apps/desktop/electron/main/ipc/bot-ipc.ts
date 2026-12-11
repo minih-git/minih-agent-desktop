@@ -3,6 +3,7 @@ import {
   type BotHomeChangedEvent,
   type BotItemsChangedEvent,
   type BotsChangedEvent,
+  type BotWaitsChangedEvent,
   type SessionCollaborationMessage,
   type TaskArchiveResult,
   type TaskCreateResult,
@@ -18,13 +19,18 @@ import type { IpcRegistrar } from "./types";
 import type { TaskChangeAnnouncer } from "../services/task-changes";
 
 /**
- * The item methods the renderer may call.
+ * The item and wait methods the renderer may call.
  *
  * Each one is a read a surface draws or a write a person makes. The delivery
- * ledger (`mail.*`) and the dispatch (`startWorker`) are Main's own and stay out:
- * a renderer that could settle a delivery would silently drop the bot's mail, and
- * one that could dispatch would bypass the ceiling the host applies inside that
- * call.
+ * ledgers (`mail.*`), the poller's `botWaits.due` and the dispatch
+ * (`startWorker`) are Main's own and stay out: a renderer that could settle a
+ * delivery would silently drop the bot's mail, and one that could dispatch
+ * would bypass the ceiling the host applies inside that call.
+ *
+ * `botWaits.create` is absent for the same reason `botItems.answer` is the only
+ * write a model may not make, read the other way round: arming a wait is the
+ * bot's own promise (`Wait` tool), and a panel that could arm one would be
+ * promising on the bot's behalf.
  */
 export const RENDERER_ITEM_METHODS: ReadonlySet<string> = new Set([
   "botItems.list",
@@ -33,6 +39,8 @@ export const RENDERER_ITEM_METHODS: ReadonlySet<string> = new Set([
   "botItems.answer",
   "botItems.comment",
   "botItems.close",
+  "botWaits.list",
+  "botWaits.cancel",
 ]);
 
 /** Employee, task, relay and notification IPC handlers. */
@@ -180,6 +188,12 @@ export function registerBotIpc({
     }
     const params = { ...(request.params ?? {}), botSessionId };
     const result = await host().call(method, params);
+    // A wait write answers its own event: the automatic-run group and the item
+    // detail both draw waits, and neither re-reads a ledger nothing changed.
+    if (method.startsWith("botWaits.")) {
+      sendToRenderer(IPC.event.botWaitsChanged, { botSessionId } satisfies BotWaitsChangedEvent);
+      return result;
+    }
     if (!method.endsWith(".list") && !method.endsWith(".get") && !method.endsWith(".needsYou")) {
       sendToRenderer(IPC.event.botItemsChanged, { botSessionId } satisfies BotItemsChangedEvent);
       // An answer ends the inbox line the notification centre drew, so the badge

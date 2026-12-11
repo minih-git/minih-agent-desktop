@@ -185,7 +185,7 @@ test("a role name is not checked here: the host answers against the list it was 
   assert.equal(started[0].definition, "ghost");
 });
 
-test("startWorker hands one dispatch to Main, with the turn that asked", async () => {
+test("startWorker hands one dispatch to Main, and claims neither origin nor turn", async () => {
   const { deps: d, started, host } = deps();
   const tool = createItemsTool(d);
   const launched = await tool(
@@ -206,8 +206,9 @@ test("startWorker hands one dispatch to Main, with the turn that asked", async (
   assert.equal(started[0].project.id, 2);
   assert.equal(started[0].definition, "reviewer");
   assert.equal(started[0].permission, "accept-edits");
-  // The turn travels with the dispatch so a turn Main started is pinned to ask.
-  assert.equal(started[0].turnId, "turn-1");
+  // No turn id and no origin: the host reads who typed the words from the turn
+  // row it wrote itself, so Main has nothing to state and nothing to get wrong.
+  assert.equal("turnId" in started[0], false);
 });
 
 test("the tool asks for what the model asked for, and narrows nothing itself", async () => {

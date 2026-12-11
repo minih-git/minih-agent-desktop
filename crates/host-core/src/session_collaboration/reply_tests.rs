@@ -107,7 +107,7 @@ fn an_answer_sent_back_to_the_requester_supersedes_the_receipt() {
     let parent = session(&db, "Parent");
     let child = session(&db, "Child");
     let delivery = send(&db, &parent, &child, "work");
-    let turn = begin_turn(&db, &child, &delivery.id, None, None).unwrap();
+    let turn = begin_turn(&db, &child, &delivery.id, None, None, "owner").unwrap();
     sessions::append_message(
         &db,
         &child,
@@ -165,7 +165,7 @@ fn a_failed_turn_still_reports_even_after_answering() {
     let parent = session(&db, "Parent");
     let child = session(&db, "Child");
     let delivery = send(&db, &parent, &child, "work");
-    let turn = begin_turn(&db, &child, &delivery.id, None, None).unwrap();
+    let turn = begin_turn(&db, &child, &delivery.id, None, None, "owner").unwrap();
     reply(&db, &child, &parent, &turn, "partial");
 
     sessions::end_turn(&db, &turn, "error", Some("PROVIDER_FAILED"), None, false).unwrap();
@@ -193,7 +193,7 @@ fn a_message_to_a_third_session_is_not_a_reply() {
     let child = session(&db, "Child");
     let other = session(&db, "Other");
     let delivery = send(&db, &parent, &child, "work");
-    let turn = begin_turn(&db, &child, &delivery.id, None, None).unwrap();
+    let turn = begin_turn(&db, &child, &delivery.id, None, None, "owner").unwrap();
     sessions::append_message(&db, &child, &ui("assistant", "Done"), Some(&turn)).unwrap();
 
     let sent = get(&db, &reply(&db, &child, &other, &turn, "third"))
@@ -220,7 +220,7 @@ fn a_send_that_is_not_the_answer_to_the_delivery_is_not_a_reply() {
     let parent = session(&db, "Parent");
     let child = session(&db, "Child");
     let delivery = send(&db, &parent, &child, "work");
-    let turn = begin_turn(&db, &child, &delivery.id, None, None).unwrap();
+    let turn = begin_turn(&db, &child, &delivery.id, None, None, "owner").unwrap();
 
     // No sending turn at all: an ordinary delivery, exactly as before.
     let plain = handle(
@@ -236,7 +236,7 @@ fn a_send_that_is_not_the_answer_to_the_delivery_is_not_a_reply() {
     // A running turn that owns no delivery of its own: the ledger holds nothing
     // for this send to answer, so it stays a plain delivery.
     let stranger = session(&db, "Stranger");
-    let stranger_turn = sessions::begin_turn(&db, &stranger, None, None).unwrap();
+    let stranger_turn = sessions::begin_turn(&db, &stranger, None, None, "owner").unwrap();
     let unrelated = reply(&db, &stranger, &parent, &stranger_turn, "unrelated");
     assert!(get(&db, &unrelated)
         .unwrap()
@@ -269,7 +269,7 @@ fn a_carried_delivery_answered_in_its_turn_supersedes_the_receipt() {
     )
     .unwrap();
     // The child is already working, so the delivery rides that turn.
-    let host_turn = sessions::begin_turn(&db, &child, None, None).unwrap();
+    let host_turn = sessions::begin_turn(&db, &child, None, None, "owner").unwrap();
     work_at(&db, &child, &host_turn, 0, BASE_MS - 2_000);
     handle(
         &db,
@@ -303,7 +303,7 @@ fn replaying_the_answering_send_returns_the_same_row() {
     let parent = session(&db, "Parent");
     let child = session(&db, "Child");
     let delivery = send(&db, &parent, &child, "work");
-    let turn = begin_turn(&db, &child, &delivery.id, None, None).unwrap();
+    let turn = begin_turn(&db, &child, &delivery.id, None, None, "owner").unwrap();
 
     let first = reply(&db, &child, &parent, &turn, "once");
     let again = reply(&db, &child, &parent, &turn, "once");
@@ -332,7 +332,7 @@ fn work_after_the_answer_keeps_the_receipt() {
     let parent = session(&db, "Parent");
     let child = session(&db, "Child");
     let delivery = send(&db, &parent, &child, "work");
-    let turn = begin_turn(&db, &child, &delivery.id, None, None).unwrap();
+    let turn = begin_turn(&db, &child, &delivery.id, None, None, "owner").unwrap();
     reply(&db, &child, &parent, &turn, "progress");
     sessions::append_message(&db, &child, &ui("assistant", "Still going"), Some(&turn)).unwrap();
     work_at(&db, &child, &turn, 1, BASE_MS + 1_000);
@@ -359,7 +359,7 @@ fn reporting_tool_use_after_the_answer_still_supersedes_the_receipt() {
     let parent = session(&db, "Parent");
     let child = session(&db, "Child");
     let delivery = send(&db, &parent, &child, "work");
-    let turn = begin_turn(&db, &child, &delivery.id, None, None).unwrap();
+    let turn = begin_turn(&db, &child, &delivery.id, None, None, "owner").unwrap();
     reply(&db, &child, &parent, &turn, "answer");
     // Bookkeeping and another delivery are not work.
     tool_at(&db, &child, &turn, 0, "TodoWrite", BASE_MS + 1_000);
@@ -379,7 +379,7 @@ fn the_newest_reply_decides_whether_the_receipt_is_suppressed() {
     let parent = session(&db, "Parent");
     let child = session(&db, "Child");
     let delivery = send(&db, &parent, &child, "work");
-    let turn = begin_turn(&db, &child, &delivery.id, None, None).unwrap();
+    let turn = begin_turn(&db, &child, &delivery.id, None, None, "owner").unwrap();
     let progress = reply_at(&db, &child, &parent, &turn, "progress", BASE_MS);
     work_at(&db, &child, &turn, 0, BASE_MS + 1_000);
     let answer = reply_at(&db, &child, &parent, &turn, "answer", BASE_MS + 2_000);
@@ -411,7 +411,7 @@ fn only_a_completed_delivery_is_superseded() {
     let parent = session(&db, "Parent");
     let child = session(&db, "Child");
     let delivery = send(&db, &parent, &child, "work");
-    let turn = begin_turn(&db, &child, &delivery.id, None, None).unwrap();
+    let turn = begin_turn(&db, &child, &delivery.id, None, None, "owner").unwrap();
     reply(&db, &child, &parent, &turn, "once");
 
     let mut row = get(&db, &delivery.id).unwrap().unwrap();

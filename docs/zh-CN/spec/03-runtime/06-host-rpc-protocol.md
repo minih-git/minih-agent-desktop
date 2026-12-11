@@ -424,7 +424,14 @@ ids 和非负 `tokensBefore`；它不会插入 message/search 行
   归档的分支存为新变体），因此上次归档之后追加的内容不会丢失。当该系列
   存在于持久转录本中时，恢复分支之前的前缀取自转录本而非调用方。幸存
   消息保留所属的 `turn_id`
-- `session.beginTurn`
+- `session.beginTurn({ sessionId, origin, providerId?, modelId?,
+  sessionMessageId? })` —— 开始一个持久回合并写入 `turns.origin`。`origin` 必填：
+  用户自己的话发起的为 `owner`，Main 自己发起的（事项消息、等待触发、问候、回查）为
+  `host`。只有 Main 内部路径能说 `host`——渲染层的 `agentPrompt` 处理器丢弃客户端传来
+  的任何 origin 并按 `owner` 记录，RACP 远端发起的回合同样一律按 `owner`，排队的回合
+  把这一列带进 `turn_queue.origin`，重启后恢复出同一个答案。带 `sessionMessageId`
+  时，宿主在同一事务里校验协同投递确实指向本会话、重算权限上限、领取投递并把新回合绑到
+  该消息 id；协同回合不能用调用方提供的替代文本启动。
 - `session.queuePush` / `session.queueList` / `session.queueRemove` /
   `session.queuePrioritize` / `session.queueReorder` —— Host 拥有的回合队列
   （D386 / ADR 0213 / ADR 0265，架构 v18）；push 按主体与 key 幂等，每会话最多八条。
@@ -432,14 +439,18 @@ ids 和非负 `tokensBefore`；它不会插入 message/search 行
   对已经带优先级的条目返回 `CONFLICT`；`queueReorder` 让一个未优先条目与其相邻的未优先
   条目互换并返回 `{ moved }`。列出与投递顺序为：已优先条目按 `priority` 升序，其余按
   `position` 升序
-- `session.endTurn` — 以原子方式将正在运行的回合移动到其终止状态，并且
-有条件地返回新创建的 `completed`/`error` 通知；它还会落定该会话的进行中回复
+- `session.endTurn({ ..., quiet? })` — 以原子方式将正在运行的回合移动到其终止状态，
+  并且有条件地返回新创建的 `completed`/`error` 通知；它还会落定该会话的进行中回复
   检查点（D299）：`completed`/`error` 移除它；`recoverInflight: true`（sidecar
   已丢失、不会再有最终行时发送）把最终行从未落盘的检查点提升为 `aborted` 助手消息
   写入转录并作为 `recovered` 返回；普通的 `aborted`（用户停止）保留检查点，交给
-  即将到达的最终行取代；
-  当 `createNotification=false`、`aborted` 或
-  对于已经结束的回合
+  即将到达的最终行取代；当 `createNotification=false`、`aborted` 或已经结束时，
+  不返回通知。`quiet: true` 请求沉默，只有当该回合自己的 `turns.origin` 为 `host`
+  时才成立（`turn_quiet::effective_quiet_in`，在结算事务内读）；返回值总带 `quiet`
+  ——那是生效的判决而不是请求，读不到行、读不到 origin、origin 未知或没请求，一律为
+  `false`，也就是照常通知。quiet 的 `completed`/`error` 不写通知行；Main 把这份判决
+  交给 Agent Host，由它对这一轮关掉桌面提示音、系统横幅与 toast、侧栏未读点和 RACP
+  `turn.completed` 推送。
 - `session.import` — 以原子方式导入一个转换后的会话；一个非空的
   项目路径在会话之前进行规范化并更新插入到 `projects` 中
   引用它；返回 `{ imported, skipped }`
@@ -699,10 +710,12 @@ host-core 拥有它（schema v47：`bot_items`、`bot_item_links`、`bot_item_ev
   `closed_forced` 事件。
 - `botItems.mail.owed({ limit? }) -> { batches }` —— Main 要投递的内容：
   `[{ botSessionId, idempotencyKey, text, lines, eventIds }]`，每个 bot 一批，按 bot id
-  排序。`idempotencyKey` 为 `item-mail:<最新事件 id>`。`text` 是 bot 读的固定英文
-  模板；`lines` 是同样的事实的数据形态（`[{ number, title, kind, actor, text?, ask?,
-  stage?, worker?, status?, note?, kindOfLink?, reference?, forced? }]`），让面板用
-  用户自己的语言画卡片，而不是把协议消息直接展示出来。
+  排序。`idempotencyKey` 是宿主自己的 `item-mail:<最新事件 id>`；从切片 3 起 Main 不再
+  用它——合并后的唤醒有自己的键（`wake:...`，见下）——所以这个字段是这一批的身份，不是
+  那一轮的身份。`text` 是宿主组装的固定英文模板；`lines` 是同样的事实的数据形态
+  （`[{ number, title, kind, actor, text?, ask?, stage?, worker?, status?, note?,
+  kindOfLink?, reference?, forced? }]`），让面板用用户自己的语言画卡片，而不是把协议
+  消息直接展示出来。唤醒只读 `lines` 与 `eventIds`：模型读的那句话由 Main 组装。
 - `botItems.mail.sent({ eventIds }) -> { settled }` —— 把已投递的事件标为 `sent`，
   返回移动了几行。投递是至少一次：留在 `owed` 的事件会以同样的字节重新组装。
 - `botItems.needsYou({ botSessionId? }) -> { count, bots }` ——
@@ -711,15 +724,45 @@ host-core 拥有它（schema v47：`bot_items`、`bot_item_links`、`bot_item_ev
   `person/accept` 且没有挂事项的任务，因此挂了事项的任务只在事项那一行计数一次。侧栏
   角标与工作面板页签读的都是这一个方法。
 - `botItems.startWorker({ botSessionId, number, projectPath, title, spec,
-  definition?, permission?, origin, definitions }) -> { task, permissionMode, item }`
+  definition?, permission?, definitions }) -> { task, permissionMode, item }`
   —— 派发，在一个事务里。依次是：事项必须属于这个 bot 且未关闭（否则 `ITEM_CLOSED`）；
   `definition` 若给出，必须在 `definitions` 里（子代理文档只有 Main 读得到，所以由它
   传入列表，否则 `NOT_FOUND`）；权限按
-  `min(请求或 bot 自身模式, bot 自身模式, accept-edits)` 计算，`origin` 为 `host`
-  时固定为 `ask`；任务与会话**按算出的档位**创建；事项多一条 `task` 链接并转为
-  `working`；时间线以系统身份记下这次挂接。任何一步失败都不会留下任务或链接。
-  `origin` 说的是谁打了这句话：Home Chat 里的人写的为 `owner`，Main 自己起的那一轮
-  为 `host`。
+  `min(请求或 bot 自身模式, bot 自身模式, accept-edits)` 计算，**运行中回合的**
+  `turns.origin` 为 `host` 时固定为 `ask`；任务与会话**按算出的档位**创建；事项多一条
+  `task` 链接并转为 `working`；时间线以系统身份记下这次挂接。任何一步失败都不会留下
+  任务或链接。调用方不传 origin：由
+  `bot_items::start_worker::running_turn_origin` 读该会话正在运行的回合行，读不到行或
+  origin 为空时按 `host` 处理——这是收紧的方向，因为没人能说明来源的派发不是用户要的。
+
+bot 自己回来赴约的等待（ADR bot-home-items-waits §8）：
+
+- `botWaits.create({ botSessionId, title, prompt, on?, by?, itemNumber? }) ->
+  { wait }` —— 新建一个 `armed` 的等待。`on` 与 `by` 都可选但至少给一个：`by` 是
+  毫秒，必须落在 1 分钟后到 90 天内；只有事情的等待 7 天后到期。`on` 的第一种形状是
+  `{ taskStage: { taskId, stages: [...] } }`，任务必须属于本 bot 且未归档；
+  `{ signal: ... }` 为 v2.1 预留，现在返回 `NOT_SUPPORTED`；其他形状返回
+  `INVALID_ARGUMENT`。`itemNumber` 必须是本 bot 未关闭的事项。每个 bot 最多 50 个
+  armed 等待（超出返回 `LIMIT_EXCEEDED`），`title`/`prompt` 都要过凭据检测。
+- `botWaits.list({ botSessionId, includeEnded? }) -> { waits }` —— 先列 armed（按
+  `expiresAt`），再列最近 7 天结束的等待。
+- `botWaits.cancel({ botSessionId, id }) -> { wait, cancelled }` ——
+  `cancelled: false` 是真实答案：那一行刚刚触发过。
+- `botWaits.due({ now }) -> { fired, checkedBack, bots }` —— **Main 的时钟**。一个
+  事务里把所有 `expiresAt` 已到的 armed 行改成 fired（有 `by` 的
+  `fired_reason_json` 为 `deadline`，只有事情的为 `expired`），并为每个处于
+  `waiting`、没有任何 armed 等待盯着、且 `lastActivityAt` 早于 now−3 天的事项写一条
+  `check_back` 事件，去重键为 `check-back:<itemId>:<lastActivityAt>`。`bots` 是有消息
+  待投的 bot id。
+- `botWaits.mail.owed({ limit? }) -> { batches }` —— `[{ botSessionId, waits,
+  waitIds }]`，按 bot 排序。
+- `botWaits.mail.sent({ ids }) -> { settled }` —— 把已投递的等待标为 `sent`，返回移动
+  了几行。
+
+Main 把这份账本与 `botItems.mail.owed` 合成每个 bot 一轮唤醒（`runtime/bot-wake.ts`）：
+一个 `origin: host` 的排队回合、一个界面渲染的 `bot-wake` 数据块，幂等键为
+`wake:<botSessionId>:<最新事件 id>:<最新等待 id>`。两侧各自落定。渲染层到不了这些方法：
+`bot/items/call` 只转发白名单里的方法，`due` 与两个 `mail.*` 都不在其中。
 
 事项文本在每一个写入字段上都会被凭据检测拒绝（`MEMORY_CREDENTIAL_DETECTED`）：标题、
 说明、完成标准、评论、等待说明和问题。渲染层通过 `bot/items/call` 到达这些方法，该通道

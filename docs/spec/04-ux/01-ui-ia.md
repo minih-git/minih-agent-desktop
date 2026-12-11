@@ -335,7 +335,7 @@ profile, start over). A bot lives in no project, so the header never raises
 
 The right work panel opens on that bot with two tabs. `Home` is the **item
 ledger** (ADR bot-home-items-waits §7), and it is five groups in the order a
-person reads them:
+person reads them, with 「自动运行」 underneath them:
 
 | Group | Holds | Row |
 |---|---|---|
@@ -371,6 +371,32 @@ A bot told something it does not have to act on answers `[[QUIET]]`, and that
 answer renders as one line of grey type, "后台检查了一次，没有新情况。", rather than as
 a message. A transcript full of "nothing to report" would bury the turns that
 matter.
+
+**「自动运行」** is the last group in the same tab, and it is the bot's waits (ADR
+bot-home-items-waits §8) rather than its items:
+
+| Row | Contains |
+|---|---|
+| armed | the wait's title, its trigger in the app's words (「任务「…」进入待验收」, 「12/12 15:00」, 「到期 12/18」), the item it hangs on, and 「取消」 behind a second confirmation |
+| ended | folded under a count, with the result (已触发, 已到期, 已取消); the last seven days only |
+
+The group re-reads on `botWaitsChanged`, and that includes the wait that fired on
+the poller's own clock: a row that moved must move here too, without the person
+doing anything. Cancelling applies no optimistic change — the host's list is the
+answer, because 「取消」 on a wait that fired a second ago is a real outcome.
+
+**A wake-up is a card, not a message.** A turn the host started renders its input
+as one card: a title line `HH:mm 被唤醒 · <the main reason>`, then 「事项更新」 and
+「等待触发」 sections with one line each, then the raw text folded away. The card is
+read from the `bot-wake` data block at the end of the message, so a person never
+sees the protocol's English and the renderer never parses prose; a message from
+before that block existed renders through the old template.
+
+The grey line the bot leaves behind when it found nothing reads
+「后台检查了一次，没有新情况，没打扰你」 with the time, and nothing is sent: a quiet
+wake-up writes no notification row, makes no chime or banner, adds no unread dot
+and pushes nothing to a phone. An owner turn that answers `[[QUIET]]` is shown as
+the words the bot actually sent, because the person asked a question.
 
 ### 3.3 Scheduled
 Task definitions render as soon as their own read completes; latest outcomes

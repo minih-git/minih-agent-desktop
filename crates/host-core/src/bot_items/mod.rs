@@ -52,7 +52,7 @@ fn require_bot(state: &AppState, params: &Value) -> Result<String, JsonRpcError>
     require_bot_id(state, session_id)
 }
 
-fn require_bot_id(state: &AppState, session_id: &str) -> Result<String, JsonRpcError> {
+pub(crate) fn require_bot_id(state: &AppState, session_id: &str) -> Result<String, JsonRpcError> {
     if session_id.chars().count() > 256 {
         return Err(invalid_argument("botSessionId must be 1 to 256 characters"));
     }
@@ -294,7 +294,7 @@ fn mail_sent(state: &AppState, params: &Value) -> Result<Value, JsonRpcError> {
 }
 
 /// The status a stored row holds, as the enum, or the host's own failure.
-fn stored_status(item: &store::Item) -> Result<Status, JsonRpcError> {
+pub(crate) fn stored_status(item: &store::Item) -> Result<Status, JsonRpcError> {
     Status::parse(&item.status)
         .ok_or_else(|| host_error("INTERNAL", "stored item status is not one of the six"))
 }

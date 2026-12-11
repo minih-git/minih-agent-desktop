@@ -28,6 +28,7 @@ import type {
   RacpPermissionMode,
 } from "@minih-agent/shared";
 import { IPC, isGlobalPermissionMode } from "@minih-agent/shared";
+import { markHostTurnRequest } from "./runtime/host-turn-request.js";
 
 type IpcInvoke = (channel: string, args: readonly unknown[]) => Promise<unknown>;
 
@@ -69,6 +70,12 @@ export type AgentHostBridgeOptions = {
    * link nothing listens and the callback is a no-op.
    */
   onNotifyEvent?: (event: NotifyEvent) => void;
+  /**
+   * The Agent Host's delay implementation, passed through unchanged. The
+   * application leaves it out (the Host defaults to real timers); a test hands
+   * over its own clock so a timeout can be driven without waiting for it.
+   */
+  delay?: (ms: number, run: () => void) => () => void;
   /**
    * One interactive request was settled, from any surface (the desktop's card, a
    * phone over RACP, an MCP client). Main closes the host's waiting record for it
@@ -151,16 +158,20 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
           summary && summary.permissionMode !== request.effectivePermissionMode
             ? request.effectivePermissionMode
             : undefined;
+        const payload = {
+          sessionId: request.sessionId,
+          content: request.content,
+          ...(request.sessionMessageId ? { sessionMessageId: request.sessionMessageId } : {}),
+          ...(request.userMessageId ? { messageId: request.userMessageId } : {}),
+          ...(request.voiceOrigin ? { voiceOrigin: request.voiceOrigin } : {}),
+          ...(request.attachments ? { attachments: request.attachments } : {}),
+          ...(permissionModeOverride ? { permissionMode: permissionModeOverride } : {}),
+        };
+        // A turn Main is writing itself keeps that fact inside Main: the mark is
+        // a symbol, so it cannot arrive from the renderer's own payloads
+        // (ADR bot-home-items-waits §7).
         const result = (await options.invoke(options.channels.agentPrompt, [
-          {
-            sessionId: request.sessionId,
-            content: request.content,
-            ...(request.sessionMessageId ? { sessionMessageId: request.sessionMessageId } : {}),
-            ...(request.userMessageId ? { messageId: request.userMessageId } : {}),
-            ...(request.voiceOrigin ? { voiceOrigin: request.voiceOrigin } : {}),
-            ...(request.attachments ? { attachments: request.attachments } : {}),
-            ...(permissionModeOverride ? { permissionMode: permissionModeOverride } : {}),
-          },
+          request.origin === "host" ? markHostTurnRequest(payload) : payload,
         ])) as { accepted?: boolean; turnId: string };
         return { turnId: result.turnId };
       } catch (error) {
@@ -309,6 +320,7 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
     ...(options.onInteractiveResolved
       ? { onInteractiveResolved: options.onInteractiveResolved }
       : {}),
+    ...(options.delay ? { delay: options.delay } : {}),
   });
 
   // Housekeeping owns its own timer: it bounds the replay window of every

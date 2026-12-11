@@ -309,7 +309,15 @@ export class RuntimeService implements RuntimePort {
     const launch = await this.options.launch.resolve(sessionId, session, settings ?? {});
     sidecar.setProjectInstructionRoot(sessionId, launch.projectPath);
 
-    const turnId = await this.beginTurn(sessionId, launch.providerId, launch.modelId, sessionMessage?.origin.messageId);
+    // A prompt the runtime is asked to start is the caller's own unless the
+    // port says Main wrote it (a wake-up, item mail); absent means the person.
+    const turnId = await this.beginTurn(
+      sessionId,
+      launch.providerId,
+      launch.modelId,
+      request.origin ?? "owner",
+      sessionMessage?.origin.messageId,
+    );
 
     let content = sessionMessage?.content ?? request.content;
     let command: string | undefined;
@@ -528,11 +536,18 @@ export class RuntimeService implements RuntimePort {
   }
 
   /** Open a durable turn row and take ownership of the session for it. */
-  async beginTurn(sessionId: string, providerId: string, modelId: string, sessionMessageId?: string): Promise<string> {
+  async beginTurn(
+    sessionId: string,
+    providerId: string,
+    modelId: string,
+    origin: "owner" | "host",
+    sessionMessageId?: string,
+  ): Promise<string> {
     const turn = await this.requireHost().call<{ turnId?: string }>("session.beginTurn", {
       sessionId,
       providerId,
       modelId,
+      origin,
       ...(sessionMessageId ? { sessionMessageId } : {}),
     });
     const turnId = String(turn?.turnId ?? "").trim();

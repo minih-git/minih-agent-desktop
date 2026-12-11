@@ -683,6 +683,14 @@ export const IPC = {
      * page reload.
      */
     botItemsChanged: "minih-agent-desktop/bot/items/event/changed",
+    /**
+     * One bot's waits changed (`{ botSessionId }`).
+     *
+     * A wait is armed, cancelled, fired or expired by the bot, by the person or
+     * by the host's own clock, so the panel's automatic-run group re-reads on
+     * this rather than waiting for its next open.
+     */
+    botWaitsChanged: "minih-agent-desktop/bot/waits/event/changed",
     /** A task under an employee was created, moved, or archived. */
     tasksChanged: "minih-agent-desktop/task/event/changed",
     /**

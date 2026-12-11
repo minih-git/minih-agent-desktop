@@ -40,8 +40,6 @@ export type BotHomeWiringDeps = {
   activeTurns: Map<string, string>;
   /** The coordination record that follows a turn from start to settlement. */
   recordTurnStart: (sessionId: string, turnId: string) => void;
-  /** Records who typed a turn's words; a greeting is the host's own. */
-  recordTurnOrigin: (sessionId: string, turnId: string, origin: "owner" | "host") => void;
   /** The collaboration settlement hook a bot's turns still go through. */
   settleCollaboration: (sessionId: string, turnId: string) => Promise<void>;
 };
@@ -108,6 +106,10 @@ export function createBotHomeWiring(deps: BotHomeWiringDeps): BotHomeWiring {
                 sessionId: input.sessionId,
                 ...(input.providerId ? { providerId: input.providerId } : {}),
                 ...(input.modelId ? { modelId: input.modelId } : {}),
+                // The greeting says whose words these are; this call records it
+                // on the row the host reads, so a dispatch inside the turn is
+                // pinned to `ask`.
+                origin: input.origin,
               },
             );
             const turnId = String(turn?.turnId ?? "").trim();
@@ -118,7 +120,6 @@ export function createBotHomeWiring(deps: BotHomeWiringDeps): BotHomeWiring {
             deps.activeTurns.set(id, turnId);
             deps.recordTurnStart(id, turnId);
           },
-          recordTurnOrigin: (id, turnId) => deps.recordTurnOrigin(id, turnId, "host"),
           log: (message, data) =>
             logger.app("session", "warn", message, { data: String(data) }),
         },

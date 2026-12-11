@@ -26,7 +26,7 @@ import { repositoryRoot, resolveElectronBinary, scaledTimeout } from "../../../s
  * asked the host to do. The ledger's own rules (the six states, the version gate,
  * the credential refusal, the close guard, the dedupe) and the message text are
  * host-core's, and they are proven there: `bot_items::tests`,
- * `bot_items_rpc_tests` and `bot-item-mail.test.mjs`. What this file adds is that
+ * `bot_items_rpc_tests` and `bot-wake.test.mjs`. What this file adds is that
  * the shipped screens are wired to those calls and show what they answered.
  */
 
@@ -532,7 +532,7 @@ window.ledgerProbe = async () => {
 
   // ---- 2. the answer becomes one item message ----------------------------
   // \u0060botItems.mail.owed\u0060 then \u0060sent\u0060 is the whole of Main's drain; the runner
-  // that serialises it is \u0060bot-item-mail.test.mjs\u0060. Here it proves the person's
+  // that serialises it is \u0060bot-wake.test.mjs\u0060. Here it proves the person's
   // answer is what the bot is told, marked as data.
   const owed = await window.minihAgent.invoke(IPC.invoke.botItemsCall, {
     botSessionId: BOT, method: "botItems.mail.owed", params: { limit: 200 } });

@@ -802,7 +802,7 @@ fn settle(db: &Database, turn: &str) {
 }
 
 fn append_in_turn(db: &Database, session_id: &str, role: &str, content: &str) -> String {
-    let turn = crate::sessions::begin_turn(db, session_id, None, None).unwrap();
+    let turn = crate::sessions::begin_turn(db, session_id, None, None, "owner").unwrap();
     crate::sessions::append_message(db, session_id, &ui(role, content), Some(&turn)).unwrap();
     settle(db, &turn);
     turn

@@ -1651,6 +1651,51 @@ CREATE INDEX idx_tasks_item ON tasks(item_id) WHERE item_id IS NOT NULL;
   notification kind and no CHECK-constraint rebuild; the prefix is what tells an
   item's question apart from any other ask.
 
+### 4.19i bot_waits — the promises a bot made to come back (schema v48)
+
+One row per wait, and the two origin columns that let a settlement decide silence:
+
+```sql
+CREATE TABLE bot_waits (
+  id                  TEXT PRIMARY KEY,
+  bot_session_id      TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  item_id             TEXT REFERENCES bot_items(id) ON DELETE SET NULL,
+  title               TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 120),
+  prompt              TEXT NOT NULL CHECK (length(prompt) BETWEEN 1 AND 2000),
+  on_json             TEXT,          -- the event filter; NULL for a plain deadline
+  by_at               INTEGER,       -- the deadline in ms
+  expires_at          INTEGER NOT NULL,  -- by_at, or creation plus seven days
+  status              TEXT NOT NULL CHECK (status IN ('armed','fired','cancelled')),
+  fired_reason_json   TEXT,          -- {kind:'event'|'deadline'|'expired', at, event?}
+  mail                TEXT CHECK (mail IN ('owed','sent')),
+  created_turn_origin TEXT CHECK (created_turn_origin IN ('owner','host')),
+  created_at          INTEGER NOT NULL,
+  fired_at            INTEGER,
+  cancelled_at        INTEGER,
+  CHECK (on_json IS NOT NULL OR by_at IS NOT NULL)
+);
+CREATE INDEX idx_bot_waits_armed ON bot_waits(expires_at) WHERE status = 'armed';
+CREATE INDEX idx_bot_waits_owed  ON bot_waits(bot_session_id) WHERE mail = 'owed';
+```
+
+- `status` has no fourth value and no way back: `fire` and `cancel` are conditional
+  `UPDATE`s on `status = 'armed'`, so the row decides whether a firing happened and
+  a second caller changes nothing.
+- `mail` is the same owed/sent outbox `bot_item_events` uses, so a wake-up survives
+  a crash between firing and delivery. `item_id` is `ON DELETE SET NULL`: dismissing
+  an item never strands a wait nobody can find.
+- `on_json` and `by_at` cannot both be absent; the first shape of `on_json` is
+  `{"taskStage": {"taskId": …, "stages": […]}}` (ADR bot-home-items-waits §8).
+- **`turns.origin` and `turn_queue.origin`** are the other half of v48: the column
+  the quiet rule and the dispatch read (`turn_quiet::effective_quiet_in`,
+  `bot_items::start_worker::running_turn_origin`). Nullable, with
+  `CHECK (origin IN ('owner','host'))`, and carried into the queue row so a restored
+  turn keeps the answer it was enqueued with.
+- **Schema v47 -> v48.** One new table, two partial indexes and two additive
+  nullable columns. Nothing is rewritten and nothing is dropped, so the step is
+  idempotent; a database that only ever opens at v48 gets the same DDL on the fresh
+  path, so the two paths cannot drift.
+
 ### 4.7 messages — transcript index
 
 The transcript itself is the per-session JSONL file (§2.1); this table is its

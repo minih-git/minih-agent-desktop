@@ -3,6 +3,9 @@ import {
   type BotItemsChangedEvent,
   type BotItemsList,
   type BotNeedsYou,
+  type BotWait,
+  type BotWaitsChangedEvent,
+  type BotWaitsList,
   IPC,
 } from "@minih-agent/shared";
 
@@ -105,6 +108,37 @@ export const botItemsApi = {
       ...(options.reason ? { reason: options.reason } : {}),
       ...(options.force ? { force: true } : {}),
     }),
+  /**
+   * Every wait this bot holds: the armed ones, and the ones that ended inside
+   * the host's seven-day window.
+   *
+   * The window is the host's (`botWaits.list`), not this module's: a panel that
+   * asked for a different span would show a list the bot never had.
+   */
+  listBotWaits: (botSessionId: string) => call<BotWaitsList>(botSessionId, "botWaits.list", {}),
+  /**
+   * Cancel one armed wait.
+   *
+   * `cancelled: false` is a real answer — the wait had already fired, expired or
+   * been cancelled — and it comes back with the row, so the caller re-reads
+   * rather than deciding what happened.
+   */
+  cancelBotWait: (botSessionId: string, id: string) =>
+    call<{ cancelled: boolean; wait?: BotWait }>(botSessionId, "botWaits.cancel", { id }),
+  /**
+   * One bot's waits changed.
+   *
+   * A wait is armed by the bot, cancelled by the person and fired by the host's
+   * own clock, so the automatic-run group and an open item's detail both follow
+   * this instead of trusting the list they read a minute ago.
+   */
+  onBotWaitsChanged: (handler: (event: BotWaitsChangedEvent) => void) => {
+    const bridge = window.minihAgent;
+    if (!bridge?.on) return () => undefined;
+    return bridge.on(IPC.event.botWaitsChanged, (payload: unknown) =>
+      handler(payload as BotWaitsChangedEvent),
+    );
+  },
   /**
    * One bot's ledger changed.
    *

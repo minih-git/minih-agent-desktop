@@ -42,16 +42,11 @@ export type BotGreetingDeps = {
     sessionId: string;
     providerId?: string;
     modelId?: string;
+    /** A greeting is Main's own words, so its turn row is the host's. */
+    origin: "host";
   }) => Promise<string>;
   /** Marks the turn as this session's active one while it runs. */
   recordTurnStart: (sessionId: string, turnId: string) => void;
-  /**
-   * Records that nobody typed this turn's words.
-   *
-   * A greeting is Main's own; a dispatch from inside it must not assume the owner
-   * approved anything, and this is what tells the host so.
-   */
-  recordTurnOrigin: (sessionId: string, turnId: string, origin: "host") => void;
   log: (message: string, data?: unknown) => void;
 };
 
@@ -85,10 +80,10 @@ export async function startBotGreetingTurn(
       sessionId,
       providerId: launch.providerId,
       modelId: launch.modelId,
+      origin: "host",
     });
     if (!turnId) return { started: false, reason: "no turn" };
     deps.recordTurnStart(sessionId, turnId);
-    deps.recordTurnOrigin(sessionId, turnId, "host");
     const accepted = await deps.sidecar.call<{ accepted?: boolean }>("agent.prompt", {
       ...launch.sidecarParams,
       turnId,

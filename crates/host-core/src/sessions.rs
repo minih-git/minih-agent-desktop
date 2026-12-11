@@ -7,6 +7,7 @@ use uuid::Uuid;
 use crate::db::{ms_to_ts, now_ms, ts_to_ms, Database};
 use crate::notifications::{self, Notification};
 use crate::session_origin::SessionOriginFields;
+use crate::turn_quiet as quiet;
 use std::collections::HashMap;
 
 use crate::transcripts::{self, CompactionRecord, MessageRecord, RevisionRecord};
@@ -3384,6 +3385,9 @@ fn abort_running_turn(db: &Database, session_id: &str) -> Result<Option<String>>
         None,
         false,
         false,
+        // A turn the person stopped is never quiet: the settlement itself is
+        // what a waiting person is told about.
+        false,
     )?;
     Ok(Some(turn_id))
 }
@@ -4190,24 +4194,45 @@ pub fn session_count(db: &Database) -> Result<i64> {
 
 // ---- turns ------------------------------------------------------------------
 
+/// Open a turn and record who typed its words (ADR bot-home-items-waits §7).
+///
+/// `origin` is required, not defaulted: a missing fact must narrow a dispatch,
+/// never widen it, and a default here would silently widen every future caller
+/// that forgot the argument. `"owner"` is a path the person took — the
+/// Composer, a delivered ledger row, a regenerate, an approved plan; `"host"` is
+/// one Main started itself.
+///
+/// The value is written on the turn row rather than kept in a Main-side map: the
+/// map was keyed by the Agent Host's queue id while a tool call carries the
+/// durable turn id, so the lookup missed and every host-started turn read as
+/// `owner`. The row is the one copy both sides can reach.
 pub fn begin_turn(
     db: &Database,
     session_id: &str,
     provider_id: Option<&str>,
     model_id: Option<&str>,
+    origin: &str,
 ) -> Result<String> {
+    let origin = Some(origin);
     let id = Uuid::new_v4().to_string();
     let inserted = db
         .conn()
         .prepare_cached(
-            "INSERT INTO turns (id, session_id, provider_id, model_id, started_at)
-             SELECT ?1, ?2, ?3, ?4, ?5
+            "INSERT INTO turns (id, session_id, provider_id, model_id, started_at, origin)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6
              WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ?2)
                AND NOT EXISTS (
                  SELECT 1 FROM turns WHERE session_id = ?2 AND status = 'running'
                )",
         )?
-        .execute(params![id, session_id, provider_id, model_id, now_ms()])
+        .execute(params![
+            id,
+            session_id,
+            provider_id,
+            model_id,
+            now_ms(),
+            origin
+        ])
         .map_err(|error| {
             let message = error.to_string();
             if message.contains("turns.session_id")
@@ -4251,12 +4276,14 @@ pub fn begin_turn(
     }
     Ok(id)
 }
-
 pub struct EndTurnResult {
     pub updated: bool,
     pub notification: Option<Notification>,
     /// In-flight reply promoted into the transcript by this turn end (D299).
     pub recovered: Option<UiMessage>,
+    /// The effective quiet verdict of this settlement, which the four outlets
+    /// that show a finished turn obey (`turn_quiet`).
+    pub quiet: quiet::QuietDecision,
 }
 
 /// Test-facing shorthand for `end_turn_settling` without checkpoint recovery.
@@ -4277,12 +4304,19 @@ pub fn end_turn(
         usage,
         create_notification,
         false,
+        false,
     )
 }
 
 /// `end_turn` that also settles the session's in-flight reply checkpoint
 /// (D299). `recover_inflight` promotes a checkpoint whose final row can no
 /// longer arrive; it is what a caller passes when the sidecar is gone.
+/// `quiet_requested` is the caller's declaration that this turn found nothing
+/// worth interrupting the person for. It is a *request*: `quiet` reads the
+/// turn's own `origin` and refuses it for anything that is not a host-started
+/// turn, so a person's own question can never be answered in silence. The
+/// effective answer comes back in [`EndTurnResult::quiet`] and is what the
+/// desktop, the push and the unread badge obey.
 pub fn end_turn_settling(
     db: &Database,
     turn_id: &str,
@@ -4291,6 +4325,7 @@ pub fn end_turn_settling(
     usage: Option<&Value>,
     create_notification: bool,
     recover_inflight: bool,
+    quiet_requested: bool,
 ) -> Result<EndTurnResult> {
     let status = match status {
         "completed" | "aborted" | "error" => status,
@@ -4353,7 +4388,22 @@ pub fn end_turn_settling(
             ],
         )?;
     }
-    let notification = if n > 0 && create_notification {
+    // Silence (ADR bot-home-items-waits §9): the caller may declare this
+    // settlement quiet — the bot woke, looked, and found nothing worth saying —
+    // and the turn's own row decides whether that declaration counts. A quiet
+    // turn writes no notification row, and the answer travels back so the
+    // desktop's chime, the RACP push and the unread badge obey the same one
+    // verdict instead of each re-deriving it.
+    let quiet = if n > 0 {
+        crate::turn_quiet::effective_quiet_in(&tx, turn_id, quiet_requested)?
+    } else {
+        // Nothing was settled here: this call replayed a turn that had already
+        // ended. It therefore reports `quiet: false` and writes nothing — the
+        // settlement that did happen already told its own caller what it was,
+        // and re-asking on a replay would let a second call restate it.
+        crate::turn_quiet::effective_quiet_in(&tx, turn_id, false)?
+    };
+    let notification = if n > 0 && create_notification && !quiet.quiet {
         notifications::insert_for_terminal_turn(&tx, turn_id, status, error_code)?
     } else {
         None
@@ -4405,6 +4455,7 @@ pub fn end_turn_settling(
         updated: n > 0,
         notification,
         recovered,
+        quiet,
     })
 }
 
@@ -4973,7 +5024,7 @@ mod tests {
         let db = test_db();
         let source = create_session(&db, None, None, None, None, None).unwrap();
         let target = create_session(&db, None, None, None, None, None).unwrap();
-        let source_turn = begin_turn(&db, &source.id, None, None).unwrap();
+        let source_turn = begin_turn(&db, &source.id, None, None, "owner").unwrap();
         let missing = user_msg("missing-turn-message", "kept", "2026-07-28T00:00:00Z");
         let cross_session = user_msg(
             "cross-session-turn-message",
@@ -5014,7 +5065,7 @@ mod tests {
     fn replay_after_a_failed_index_insert_updates_transcript_without_duplicate_or_reordering() {
         let db = test_db();
         let session = create_session(&db, None, None, None, None, None).unwrap();
-        let turn_id = begin_turn(&db, &session.id, None, None).unwrap();
+        let turn_id = begin_turn(&db, &session.id, None, None, "owner").unwrap();
         let before = user_msg("before", "before", "2026-07-28T00:00:00Z");
         let replay = user_msg("replay", "latest replay snapshot", "2026-07-28T00:00:01Z");
         let old_replay = user_msg("replay", "old failed snapshot", "2026-07-28T00:00:01Z");
@@ -7411,7 +7462,7 @@ mod tests {
             fork_session_through(&db, "missing", None, None).unwrap(),
             ForkSessionResult::NotFound
         ));
-        let turn = begin_turn(&db, &source.id, None, None).unwrap();
+        let turn = begin_turn(&db, &source.id, None, None, "owner").unwrap();
         assert!(matches!(
             fork_session_through(&db, &source.id, None, None).unwrap(),
             ForkSessionResult::Busy
@@ -7433,7 +7484,7 @@ mod tests {
     fn completed_reply_fork_during_later_turn_preserves_the_running_source() {
         let db = test_db();
         let source = create_session(&db, Some("Source".into()), None, None, None, None).unwrap();
-        let first = begin_turn(&db, &source.id, None, None).unwrap();
+        let first = begin_turn(&db, &source.id, None, None, "owner").unwrap();
         let mut reply = user_msg("reply", "finished reply", "2025-05-01T00:00:01Z");
         reply.role = "assistant".into();
         append_message(
@@ -7445,7 +7496,7 @@ mod tests {
         .unwrap();
         append_message(&db, &source.id, &reply, Some(&first)).unwrap();
         end_turn(&db, &first, "completed", None, None, false).unwrap();
-        let running = begin_turn(&db, &source.id, None, None).unwrap();
+        let running = begin_turn(&db, &source.id, None, None, "owner").unwrap();
         // Admission can precede persistence of the next user row.
         let ForkSessionResult::Created(early) =
             fork_session_through(&db, &source.id, None, Some("reply")).unwrap()
@@ -7521,7 +7572,7 @@ mod tests {
             2
         );
         // A child has no copied turn ids, but its completed history remains forkable.
-        let child_turn = begin_turn(&db, &child.summary.id, None, None).unwrap();
+        let child_turn = begin_turn(&db, &child.summary.id, None, None, "owner").unwrap();
         assert!(matches!(
             fork_session_through(&db, &child.summary.id, None, Some(&child.messages[1].id))
                 .unwrap(),
@@ -7579,7 +7630,7 @@ mod tests {
     fn turns_lifecycle() {
         let db = test_db();
         let session = create_session(&db, None, None, None, None, None).unwrap();
-        let turn = begin_turn(&db, &session.id, Some("p1"), Some("m1")).unwrap();
+        let turn = begin_turn(&db, &session.id, Some("p1"), Some("m1"), "owner").unwrap();
         let ended = end_turn(
             &db,
             &turn,
@@ -7611,13 +7662,13 @@ mod tests {
     fn begin_turn_rejects_a_second_running_turn_with_agent_busy() {
         let db = test_db();
         let session = create_session(&db, None, None, None, None, None).unwrap();
-        let first = begin_turn(&db, &session.id, None, None).unwrap();
+        let first = begin_turn(&db, &session.id, None, None, "owner").unwrap();
 
-        let error = begin_turn(&db, &session.id, None, None).unwrap_err();
+        let error = begin_turn(&db, &session.id, None, None, "owner").unwrap_err();
         assert_eq!(error.to_string(), "AGENT_BUSY");
 
         end_turn(&db, &first, "aborted", None, None, false).unwrap();
-        assert!(begin_turn(&db, &session.id, None, None).is_ok());
+        assert!(begin_turn(&db, &session.id, None, None, "owner").is_ok());
     }
 
     #[test]
@@ -7654,7 +7705,7 @@ mod tests {
 
         // A running turn blocks the move so the live agent cannot switch
         // instruction roots mid-turn.
-        let turn = begin_turn(&db, &session.id, None, None).unwrap();
+        let turn = begin_turn(&db, &session.id, None, None, "owner").unwrap();
         assert!(matches!(
             move_session_project(&db, &session.id, &source.to_string_lossy()).unwrap(),
             MoveSessionProjectResult::Busy
@@ -7676,7 +7727,7 @@ mod tests {
     fn aborted_turn_does_not_create_notification() {
         let db = test_db();
         let session = create_session(&db, None, None, None, None, None).unwrap();
-        let turn = begin_turn(&db, &session.id, None, None).unwrap();
+        let turn = begin_turn(&db, &session.id, None, None, "owner").unwrap();
 
         let ended = end_turn(&db, &turn, "aborted", None, None, true).unwrap();
 
@@ -7693,7 +7744,7 @@ mod tests {
     fn visible_turn_does_not_create_notification() {
         let db = test_db();
         let session = create_session(&db, None, None, None, None, None).unwrap();
-        let turn = begin_turn(&db, &session.id, None, None).unwrap();
+        let turn = begin_turn(&db, &session.id, None, None, "owner").unwrap();
 
         let ended = end_turn(&db, &turn, "completed", None, None, false).unwrap();
 
@@ -7880,7 +7931,7 @@ mod tests {
     fn save_active_branch_revision_keeps_a_message_appended_after_its_read() {
         let db = test_db();
         let session = create_session(&db, None, None, None, None, None).unwrap();
-        let turn = begin_turn(&db, &session.id, Some("p1"), Some("m1")).unwrap();
+        let turn = begin_turn(&db, &session.id, Some("p1"), Some("m1"), "owner").unwrap();
         // Regenerate archived the discarded original branch as revision 1 and
         // stamped the rewritten prompt as revision 2 of the same family.
         let mut discarded = user_msg("u1", "do it", "2025-04-30T00:00:00Z");
@@ -8062,7 +8113,7 @@ mod tests {
     fn a_live_branch_is_referenced_and_never_copied() {
         let db = test_db();
         let session = create_session(&db, None, None, None, None, None).unwrap();
-        let turn = begin_turn(&db, &session.id, Some("p1"), Some("m1")).unwrap();
+        let turn = begin_turn(&db, &session.id, Some("p1"), Some("m1"), "owner").unwrap();
         let mut root = user_msg("u1", "start", "2025-05-01T00:00:00Z");
         root.revision_count = Some(1);
         root.active_revision = Some(1);
@@ -8152,7 +8203,7 @@ mod tests {
     fn dropping_a_branch_root_stores_its_live_reference_first() {
         let db = test_db();
         let session = create_session(&db, None, None, None, None, None).unwrap();
-        let turn = begin_turn(&db, &session.id, Some("p1"), Some("m1")).unwrap();
+        let turn = begin_turn(&db, &session.id, Some("p1"), Some("m1"), "owner").unwrap();
         let mut root = user_msg("u1", "start", "2025-05-01T00:00:00Z");
         root.revision_count = Some(1);
         root.active_revision = Some(1);
@@ -8202,7 +8253,7 @@ mod tests {
     fn truncate_from_stores_a_later_familys_reference_first() {
         let db = test_db();
         let session = create_session(&db, None, None, None, None, None).unwrap();
-        let turn = begin_turn(&db, &session.id, Some("p1"), Some("m1")).unwrap();
+        let turn = begin_turn(&db, &session.id, Some("p1"), Some("m1"), "owner").unwrap();
         let mut first = user_msg("u1", "one", "2025-05-01T00:00:00Z");
         first.revision_count = Some(1);
         first.active_revision = Some(1);
@@ -8265,7 +8316,7 @@ mod tests {
     fn activate_message_revision_stores_a_later_familys_reference_first() {
         let db = test_db();
         let session = create_session(&db, None, None, None, None, None).unwrap();
-        let turn = begin_turn(&db, &session.id, Some("p1"), Some("m1")).unwrap();
+        let turn = begin_turn(&db, &session.id, Some("p1"), Some("m1"), "owner").unwrap();
         // Family u1 has two variants: the first does not contain u2 at all.
         let mut first = user_msg("u1", "one", "2025-05-01T00:00:00Z");
         first.revision_count = Some(2);
@@ -8337,7 +8388,7 @@ mod tests {
     fn activate_message_revision_archives_the_grown_live_branch_first() {
         let db = test_db();
         let session = create_session(&db, None, None, None, None, None).unwrap();
-        let turn = begin_turn(&db, &session.id, Some("p1"), Some("m1")).unwrap();
+        let turn = begin_turn(&db, &session.id, Some("p1"), Some("m1"), "owner").unwrap();
         let prefix_msg = user_msg("u0", "earlier", "2025-04-29T00:00:00Z");
         append_message(&db, &session.id, &prefix_msg, Some(&turn)).unwrap();
         // Regenerate archived the original tail as revision 1 ...
@@ -8495,7 +8546,7 @@ mod tests {
     fn replace_messages_preserves_owning_turn_ids() {
         let db = test_db();
         let session = create_session(&db, None, None, None, None, None).unwrap();
-        let turn = begin_turn(&db, &session.id, Some("p1"), Some("m1")).unwrap();
+        let turn = begin_turn(&db, &session.id, Some("p1"), Some("m1"), "owner").unwrap();
         let kept = user_msg("a", "one", "2025-05-01T00:00:00Z");
         append_message(&db, &session.id, &kept, Some(&turn)).unwrap();
         append_message(
@@ -8522,7 +8573,7 @@ mod tests {
     fn truncate_from_drops_the_tail_and_archives_the_discarded_branch() {
         let db = test_db();
         let session = create_session(&db, None, None, None, None, None).unwrap();
-        let turn = begin_turn(&db, &session.id, Some("p1"), Some("m1")).unwrap();
+        let turn = begin_turn(&db, &session.id, Some("p1"), Some("m1"), "owner").unwrap();
         append_message(
             &db,
             &session.id,
@@ -8979,7 +9030,7 @@ mod tests {
         let path = dir.path().join("pi.sqlite");
         let db = Database::open(&path).unwrap();
         let session = create_session(&db, None, None, None, None, None).unwrap();
-        let turn = begin_turn(&db, &session.id, None, None).unwrap();
+        let turn = begin_turn(&db, &session.id, None, None, "owner").unwrap();
         append_message(
             &db,
             &session.id,
@@ -9048,7 +9099,7 @@ mod tests {
     fn final_row_supersedes_checkpoint_and_late_checkpoint_cannot_resurrect_it() {
         let db = test_db();
         let session = create_session(&db, None, None, None, None, None).unwrap();
-        let turn = begin_turn(&db, &session.id, None, None).unwrap();
+        let turn = begin_turn(&db, &session.id, None, None, "owner").unwrap();
         assert!(save_inflight_message(
             &db,
             &session.id,
@@ -9089,7 +9140,7 @@ mod tests {
     fn checkpoint_for_a_newer_fragment_survives_an_older_final_row() {
         let db = test_db();
         let session = create_session(&db, None, None, None, None, None).unwrap();
-        let turn = begin_turn(&db, &session.id, None, None).unwrap();
+        let turn = begin_turn(&db, &session.id, None, None, "owner").unwrap();
         assert!(save_inflight_message(
             &db,
             &session.id,
@@ -9129,7 +9180,7 @@ mod tests {
     fn completed_turn_end_keeps_an_unindexed_checkpoint() {
         let db = test_db();
         let session = create_session(&db, None, None, None, None, None).unwrap();
-        let turn = begin_turn(&db, &session.id, None, None).unwrap();
+        let turn = begin_turn(&db, &session.id, None, None, "owner").unwrap();
         assert!(save_inflight_message(
             &db,
             &session.id,
@@ -9138,7 +9189,8 @@ mod tests {
         )
         .unwrap());
 
-        let ended = end_turn_settling(&db, &turn, "completed", None, None, false, false).unwrap();
+        let ended =
+            end_turn_settling(&db, &turn, "completed", None, None, false, false, false).unwrap();
         assert!(ended.updated);
         assert!(ended.recovered.is_none());
         assert!(
@@ -9175,7 +9227,7 @@ mod tests {
     fn completed_turn_end_drops_checkpoint_once_the_final_row_landed() {
         let db = test_db();
         let session = create_session(&db, None, None, None, None, None).unwrap();
-        let turn = begin_turn(&db, &session.id, None, None).unwrap();
+        let turn = begin_turn(&db, &session.id, None, None, "owner").unwrap();
         assert!(save_inflight_message(
             &db,
             &session.id,
@@ -9187,7 +9239,8 @@ mod tests {
         final_row.status = Some("complete".into());
         append_message(&db, &session.id, &final_row, Some(&turn)).unwrap();
 
-        let ended = end_turn_settling(&db, &turn, "completed", None, None, false, false).unwrap();
+        let ended =
+            end_turn_settling(&db, &turn, "completed", None, None, false, false, false).unwrap();
         assert!(ended.updated);
         assert!(ended.recovered.is_none());
         assert!(!transcripts::inflight_path(db.data_dir(), &session.id)
@@ -9203,7 +9256,7 @@ mod tests {
     fn sidecar_loss_recovers_the_checkpoint_at_turn_end() {
         let db = test_db();
         let session = create_session(&db, None, None, None, None, None).unwrap();
-        let turn = begin_turn(&db, &session.id, None, None).unwrap();
+        let turn = begin_turn(&db, &session.id, None, None, "owner").unwrap();
         assert!(save_inflight_message(
             &db,
             &session.id,
@@ -9220,6 +9273,7 @@ mod tests {
             None,
             false,
             true,
+            false,
         )
         .unwrap();
         assert!(ended.updated);
@@ -9251,7 +9305,7 @@ mod tests {
     fn user_stop_keeps_the_checkpoint_until_the_final_row_lands() {
         let db = test_db();
         let session = create_session(&db, None, None, None, None, None).unwrap();
-        let turn = begin_turn(&db, &session.id, None, None).unwrap();
+        let turn = begin_turn(&db, &session.id, None, None, "owner").unwrap();
         assert!(save_inflight_message(
             &db,
             &session.id,
@@ -9266,6 +9320,7 @@ mod tests {
             "aborted",
             Some("TURN_ABORTED"),
             None,
+            false,
             false,
             false,
         )
@@ -9314,7 +9369,7 @@ mod tests {
     fn token_usage_history_aggregation() {
         let db = test_db();
         let session = create_session(&db, None, None, None, None, None).unwrap();
-        let turn = begin_turn(&db, &session.id, None, None).unwrap();
+        let turn = begin_turn(&db, &session.id, None, None, "owner").unwrap();
 
         let usage = json!({
             "inputTokens": 120,
@@ -9324,8 +9379,17 @@ mod tests {
             "reasoningTokens": 20
         });
 
-        let ended =
-            end_turn_settling(&db, &turn, "completed", None, Some(&usage), false, false).unwrap();
+        let ended = end_turn_settling(
+            &db,
+            &turn,
+            "completed",
+            None,
+            Some(&usage),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         assert!(ended.updated);
         let ended_at: i64 = db
             .conn()
@@ -9359,9 +9423,19 @@ mod tests {
     fn token_usage_history_uses_iso_week_year() {
         let db = test_db();
         let session = create_session(&db, None, None, None, None, None).unwrap();
-        let turn = begin_turn(&db, &session.id, None, None).unwrap();
+        let turn = begin_turn(&db, &session.id, None, None, "owner").unwrap();
         let usage = json!({ "inputTokens": 1, "outputTokens": 1 });
-        end_turn_settling(&db, &turn, "completed", None, Some(&usage), false, false).unwrap();
+        end_turn_settling(
+            &db,
+            &turn,
+            "completed",
+            None,
+            Some(&usage),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         // Monday 2025-12-29 is ISO week 1 of 2026.
         let ended_at = chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2025, 12, 29, 12, 0, 0)
             .unwrap()

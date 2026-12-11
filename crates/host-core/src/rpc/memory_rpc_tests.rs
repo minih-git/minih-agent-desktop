@@ -314,7 +314,7 @@ async fn memory_rpc_keeps_a_session_out_of_the_extractor() {
     let state_value = call(
         &state,
         "memory.session.get",
-        json!({ "sessionId": session_id }),
+        json!({ "sessionId": session_id, "origin": "owner" }),
     )
     .await
     .unwrap();
@@ -452,7 +452,7 @@ async fn finished_turn(
     let turn = call(
         state,
         "session.beginTurn",
-        json!({ "sessionId": session_id }),
+        json!({ "sessionId": session_id, "origin": "owner" }),
     )
     .await
     .unwrap();
@@ -754,7 +754,7 @@ async fn memory_rpc_serves_the_extraction_input_and_the_suggestion_inbox() {
     let started = call(
         &state,
         "session.beginTurn",
-        json!({ "sessionId": session_id }),
+        json!({ "sessionId": session_id, "origin": "owner" }),
     )
     .await
     .unwrap();

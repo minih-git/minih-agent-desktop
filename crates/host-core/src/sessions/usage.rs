@@ -258,7 +258,7 @@ mod tests {
         let path = dir.join("test.sqlite");
         let db = Database::open(&path).unwrap();
         let session = super::super::create_session(&db, None, None, None, None, None).unwrap();
-        let turn = super::super::begin_turn(&db, &session.id, None, None).unwrap();
+        let turn = super::super::begin_turn(&db, &session.id, None, None, "owner").unwrap();
         let child = operation("child", true);
         assert!(!record_usage(&db, "other-session", &turn, &child).unwrap());
         assert!(record_usage(&db, &session.id, &turn, &child).unwrap());

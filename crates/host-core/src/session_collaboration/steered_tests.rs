@@ -44,14 +44,14 @@ fn a_steered_completion_is_claimed_and_never_dispatched_again() {
     let child = session(&db, "Child");
     // A finished task writes its receipt to the parent, where nothing is running.
     let task = send(&db, &parent, &child, "work");
-    let work = begin_turn(&db, &child, &task.id, None, None).unwrap();
+    let work = begin_turn(&db, &child, &task.id, None, None, "owner").unwrap();
     sessions::end_turn(&db, &work, "completed", None, None, false).unwrap();
     let receipt = settle_turn(&db, &work).unwrap().unwrap();
     assert_eq!(receipt.kind, "completion");
     assert!(pending(&db).contains(&receipt.id));
 
     // The parent is busy in a turn of its own and folds the receipt into it.
-    let host_turn = sessions::begin_turn(&db, &parent, None, None).unwrap();
+    let host_turn = sessions::begin_turn(&db, &parent, None, None, "owner").unwrap();
     let claimed = claim(&db, &receipt.id, &parent, &host_turn).unwrap();
     assert_eq!(claimed["message"]["status"], "completed");
     assert_eq!(claimed["message"]["kind"], "completion");
@@ -90,7 +90,7 @@ fn a_steered_delivery_settles_with_the_turn_that_carried_it() {
 
     // The child is already working, so the notice rides that turn instead of
     // starting one of its own.
-    let host_turn = sessions::begin_turn(&db, &child, None, None).unwrap();
+    let host_turn = sessions::begin_turn(&db, &child, None, None, "owner").unwrap();
     let claimed = claim(&db, &notice.id, &child, &host_turn).unwrap();
     assert_eq!(claimed["message"]["status"], "running");
     assert_eq!(claimed["message"]["hostTurnId"], host_turn.as_str());
@@ -110,7 +110,7 @@ fn a_steered_delivery_settles_with_the_turn_that_carried_it() {
     assert!(settle_turn(&db, &host_turn).unwrap().is_none());
 
     // A settled row cannot be claimed for another turn.
-    let next = sessions::begin_turn(&db, &child, None, None).unwrap();
+    let next = sessions::begin_turn(&db, &child, None, None, "owner").unwrap();
     let conflict = claim(&db, &notice.id, &child, &next).unwrap_err();
     assert!(conflict.to_string().starts_with("CONFLICT"));
 }
@@ -123,7 +123,7 @@ fn a_steered_claim_is_scoped_to_its_session() {
     let child = session(&db, "Child");
     let other = session(&db, "Other");
     let notice = queued(&db, &parent, &child, "scoped", "stage");
-    let host_turn = sessions::begin_turn(&db, &other, None, None).unwrap();
+    let host_turn = sessions::begin_turn(&db, &other, None, None, "owner").unwrap();
     let denied = claim(&db, &notice.id, &other, &host_turn).unwrap_err();
     assert!(denied.to_string().starts_with("PERMISSION_DENIED"));
     // The row is untouched and still waiting for its own turn.
@@ -148,14 +148,14 @@ fn a_claimed_completion_still_persists_its_transcript_row() {
     let child = session(&db, "Child");
     // A finished task writes its receipt to the parent.
     let task = send(&db, &parent, &child, "work");
-    let work = begin_turn(&db, &child, &task.id, None, None).unwrap();
+    let work = begin_turn(&db, &child, &task.id, None, None, "owner").unwrap();
     sessions::end_turn(&db, &work, "completed", None, None, false).unwrap();
     let receipt = settle_turn(&db, &work).unwrap().unwrap();
 
     // The parent is busy, `send now` folds the receipt in, and the claim settles
     // it immediately. The runtime only writes the transcript row at its next
     // boundary — after the claim, which is the normal order, not a corner case.
-    let host_turn = sessions::begin_turn(&db, &parent, None, None).unwrap();
+    let host_turn = sessions::begin_turn(&db, &parent, None, None, "owner").unwrap();
     claim(&db, &receipt.id, &parent, &host_turn).unwrap();
     assert_eq!(get(&db, &receipt.id).unwrap().unwrap().status, "completed");
     let row = steered(&receipt.content, &receipt.id);
@@ -181,7 +181,7 @@ fn a_delivery_claimed_and_running_still_persists_its_transcript_row() {
     let parent = session(&db, "Parent");
     let child = session(&db, "Child");
     let notice = queued(&db, &parent, &child, "carried", "stage");
-    let host_turn = sessions::begin_turn(&db, &child, None, None).unwrap();
+    let host_turn = sessions::begin_turn(&db, &child, None, None, "owner").unwrap();
     claim(&db, &notice.id, &child, &host_turn).unwrap();
     assert_eq!(get(&db, &notice.id).unwrap().unwrap().status, "running");
 
@@ -202,7 +202,7 @@ fn a_delivery_appended_before_the_claim_still_persists() {
     let parent = session(&db, "Parent");
     let child = session(&db, "Child");
     let notice = queued(&db, &parent, &child, "unclaimed", "stage");
-    let host_turn = sessions::begin_turn(&db, &child, None, None).unwrap();
+    let host_turn = sessions::begin_turn(&db, &child, None, None, "owner").unwrap();
 
     // A runtime that writes the row first: the ledger still says `queued`.
     let row = steered(&notice.content, &notice.id);
@@ -218,7 +218,7 @@ fn a_steered_delivery_cannot_borrow_another_turn_another_body_or_attachments() {
     let parent = session(&db, "Parent");
     let child = session(&db, "Child");
     let notice = queued(&db, &parent, &child, "scoped-write", "stage");
-    let host_turn = sessions::begin_turn(&db, &child, None, None).unwrap();
+    let host_turn = sessions::begin_turn(&db, &child, None, None, "owner").unwrap();
     claim(&db, &notice.id, &child, &host_turn).unwrap();
 
     // Another body under the same row's identity.
@@ -250,7 +250,7 @@ fn a_steered_delivery_cannot_borrow_another_turn_another_body_or_attachments() {
 
     // A turn that did not carry it cannot attach the row.
     sessions::end_turn(&db, &host_turn, "completed", None, None, false).unwrap();
-    let later_turn = sessions::begin_turn(&db, &child, None, None).unwrap();
+    let later_turn = sessions::begin_turn(&db, &child, None, None, "owner").unwrap();
     let late = steered(&notice.content, &notice.id);
     assert!(
         sessions::append_message(&db, &child, &late, Some(&later_turn))

@@ -540,7 +540,7 @@ mod tests {
         let session =
             sessions::create_session(&db, Some("Blocked turn".into()), None, None, None, None)
                 .unwrap();
-        let turn = sessions::begin_turn(&db, &session.id, None, None).unwrap();
+        let turn = sessions::begin_turn(&db, &session.id, None, None, "owner").unwrap();
 
         // A turn may ask more than once, so two prompt rows share one turn.
         assert!(insert_for_prompt(
@@ -589,14 +589,14 @@ mod tests {
         let session =
             sessions::create_session(&db, Some("Build release".into()), None, None, None, None)
                 .unwrap();
-        let completed = sessions::begin_turn(&db, &session.id, None, None).unwrap();
+        let completed = sessions::begin_turn(&db, &session.id, None, None, "owner").unwrap();
         let completed_result =
             sessions::end_turn(&db, &completed, "completed", None, None, true).unwrap();
         assert_eq!(
             completed_result.notification.unwrap().kind,
             "task.completed"
         );
-        let failed = sessions::begin_turn(&db, &session.id, None, None).unwrap();
+        let failed = sessions::begin_turn(&db, &session.id, None, None, "owner").unwrap();
         let failed_result =
             sessions::end_turn(&db, &failed, "error", Some("MODEL_ERROR"), None, true).unwrap();
         assert_eq!(failed_result.notification.unwrap().kind, "task.failed");
@@ -640,7 +640,7 @@ mod tests {
                 .unwrap();
 
         for _ in 0..201 {
-            let turn = sessions::begin_turn(&db, &session.id, None, None).unwrap();
+            let turn = sessions::begin_turn(&db, &session.id, None, None, "owner").unwrap();
             let result = sessions::end_turn(&db, &turn, "completed", None, None, true).unwrap();
             assert!(result.notification.is_some());
         }
@@ -701,7 +701,7 @@ mod tests {
         let session =
             sessions::create_session(&db, Some("Mixed inbox".into()), None, None, None, None)
                 .unwrap();
-        let turn = sessions::begin_turn(&db, &session.id, None, None).unwrap();
+        let turn = sessions::begin_turn(&db, &session.id, None, None, "owner").unwrap();
         let completed = sessions::end_turn(&db, &turn, "completed", None, None, true)
             .unwrap()
             .notification

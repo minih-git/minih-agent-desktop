@@ -193,6 +193,14 @@ impl Database {
                 tx.execute_batch(BOT_ITEMS_DDL)?;
                 tx.execute_batch(&bot_items_task_ddl())?;
                 tx.execute_batch(TASK_ITEM_INDEX)?;
+                // Who typed a turn, on the durable turn and on the queued entry
+                // that outlives a restart (schema v48). The same DDL the
+                // v47 -> v48 step applies, so a new file ends up where the
+                // chain does.
+                tx.execute_batch(&turn_origin_ddl())?;
+                // The waits a bot arms for itself (schema v48). The same DDL the
+                // v47 -> v48 step applies, so both paths end up identical.
+                tx.execute_batch(BOT_WAITS_DDL)?;
                 tx.execute_batch(TASK_PLUGIN_INDEXES)?;
                 tx.execute_batch(PLUGIN_CAPABILITY_TABLES_DDL)?;
                 tx.execute_batch(PLUGIN_CAPABILITY_TABLES_DDL)?;
@@ -446,6 +454,7 @@ impl Database {
             // so a steered delivery stops looking queued and the next drain
             // cannot deliver it a second time. No row is rewritten.
             super::steered_delivery_migration::migrate(&conn, path)?;
+            migrated_version = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         }
         if migrated_version <= 46 {
             // The bot's item ledger (ADR bot-home-items-waits §5): four tables,
@@ -453,6 +462,15 @@ impl Database {
             // item. Every statement is additive and `IF NOT EXISTS`, so a
             // long-lived file keeps every row it had, and a re-run is a no-op.
             super::bot_items_migration::migrate(&conn, path)?;
+            migrated_version = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        }
+        if migrated_version <= 47 {
+            // Who typed the words of a turn, on `turns` and on `turn_queue`
+            // (ADR bot-home-items-waits §7). Two nullable columns: a file
+            // created before this version has no such fact, and the host reads
+            // a missing origin as `host` so a legacy row cannot widen a
+            // dispatch. Additive and idempotent.
+            super::bot_waits_migration::migrate(&conn, path)?;
         }
         let db = Self { conn, data_dir };
         db.boot_maintenance()?;

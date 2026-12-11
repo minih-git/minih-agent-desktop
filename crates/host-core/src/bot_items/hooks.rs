@@ -37,6 +37,10 @@ pub(crate) fn on_task_stage(
     if !ANNOUNCED.contains(&stage) {
         return Ok(None);
     }
+    // A wait names a task, and a task may belong to no item, so the waits are
+    // fired before the item lookup below can decide there is nothing to
+    // announce. Same transaction: a stage that rolls back fires nothing.
+    crate::bot_waits::fire::on_task_stage(conn, task_id, stage)?;
     let row: Option<(Option<String>, String, String, String)> = conn
         .query_row(
             "SELECT t.item_id, t.title, t.employee_session_id, t.session_id
@@ -110,5 +114,8 @@ pub(crate) fn recover(conn: &rusqlite::Connection) -> Result<usize> {
             written += 1;
         }
     }
+    // A wait may watch a task that hangs off no item, so the item pass above
+    // cannot have covered it: the same startup settle applies to waits.
+    crate::bot_waits::fire::recover(conn)?;
     Ok(written)
 }

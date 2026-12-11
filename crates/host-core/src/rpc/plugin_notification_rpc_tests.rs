@@ -860,7 +860,8 @@ async fn marking_all_read_keeps_a_concurrently_delivered_version_unread() {
             None,
         )
         .unwrap();
-        let turn = crate::sessions::begin_turn(&guard.db, &session.id, None, None).unwrap();
+        let turn =
+            crate::sessions::begin_turn(&guard.db, &session.id, None, None, "owner").unwrap();
         crate::sessions::end_turn(&guard.db, &turn, "completed", None, None, true)
             .unwrap()
             .notification

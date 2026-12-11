@@ -8,8 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { parseItemMail } from "@minih-agent/shared";
-import { BotItemMailCard } from "../../bots/BotItemMailCard";
+import { BotWakeCard, isBotWakeMessage } from "../../bots/BotWakeCard";
 import type { UiMessage } from "@minih-agent/shared";
 import { splitInlineContent } from "@minih-agent/shared";
 import { useOpenChatFileRef } from "../../../hooks/use-preview-target";
@@ -42,9 +41,9 @@ import {
 } from "./TranscriptMenu";
 import { getExtraMessageAttachments } from "./extra-attachments";
 
-/** Whether a row is an item message, without parsing it twice. */
-function isBotItemMail(text: string): boolean {
-  return parseItemMail(text) !== null;
+/** Whether a row is a message the host sent this bot; asked once per render. */
+function isHostMessage(text: string): boolean {
+  return isBotWakeMessage(text);
 }
 
 function SkillInvocationText({ message }: { message: UiMessage }) {
@@ -319,15 +318,16 @@ export const MessageRow = memo(function MessageRow({
               </form>
             ) : isUser ? (
               <>
-                {/* An item message is a fixed English template addressed to the
-                    bot, and it used to be shown to its owner as it arrived. The
-                    card draws the same facts in the app's own words and keeps the
-                    raw text behind a disclosure; anything else falls through to
-                    the ordinary prose below. */}
-                {message.content && isBotItemMail(message.content) ? (
-                  <BotItemMailCard text={message.content} />
+                {/* What the host said to this bot is a protocol message, and it
+                    used to be shown to its owner as it arrived. `BotWakeCard`
+                    draws the same facts in the app's own words — from the
+                    wake-up block, or from the slice-2 item template — and
+                    keeps the raw text behind a disclosure; anything else falls
+                    through to the ordinary prose below. */}
+                {message.content && isHostMessage(message.content) ? (
+                  <BotWakeCard text={message.content} at={message.createdAt} />
                 ) : null}
-                {message.content && !isBotItemMail(message.content) ? (
+                {message.content && !isHostMessage(message.content) ? (
                   <div className="message-user-text selectable">
                     {editableUserMessage && message.command ? (
                       <>

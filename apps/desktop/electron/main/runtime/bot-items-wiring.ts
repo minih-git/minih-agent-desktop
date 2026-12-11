@@ -2,7 +2,7 @@ import type { BotItemsChangedEvent } from "@minih-agent/shared";
 import { DESKTOP_PRINCIPAL } from "../agent-host-bridge";
 import type { Logger } from "../logger";
 import type { RuntimeState } from "./context";
-import { createItemMailRunner, type MailBatch } from "./bot-item-mail";
+import { createWakeRunner, type WakeItemBatch, type WakeWaitBatch } from "./bot-wake";
 import type { ItemsProject } from "../services/bot-items-tools";
 
 /**
@@ -10,18 +10,17 @@ import type { ItemsProject } from "../services/bot-items-tools";
  * bot-home-items-waits §7).
  *
  * `electron/main/index.ts` is the composition root and long enough that another
- * inline block makes the next one harder to find. This module owns the four
+ * inline block makes the next one harder to find. This module owns the three
  * things Main must do for a bot's items and nothing else:
  *
  * - drain the mail a write owes, and deliver it as the host's own turn;
  * - start a worker: one `botItems.startWorker` call, then the spec as its turn;
- * - say who typed the words of the turn the tool call arrived in, so the host can
- *   narrow a dispatch the person did not authorize;
  * - announce a change so every open surface re-reads.
  *
- * It computes no permission. The ceiling needs the bot's own mode and the task
- * session's row, and both are the host's; a copy here would be the second set of
- * rules this change exists to remove.
+ * It computes no permission and states no origin. The ceiling needs the bot's
+ * own mode and the task session's row; the origin is the host's own turn record.
+ * Both are the host's, and a copy here would be the second set of rules this
+ * change exists to remove.
  */
 
 export type BotItemsWiringDeps = {
@@ -41,16 +40,6 @@ export type BotItemsWiringDeps = {
    * inside the dispatch's own transaction.
    */
   definitions: (projectPath: string) => Promise<readonly string[]>;
-  /**
-   * Who typed the words that produced the turn this tool call arrived in.
-   *
-   * `owner` is a Home Chat message the person wrote; `host` is anything Main
-   * started on its own — item mail, the greeting, a wake-up. The host pins the
-   * dispatch's permission to `ask` for the second kind.
-   */
-  turnOrigin: (botSessionId: string, turnId?: string | null) => "owner" | "host";
-  /** Records that Main started a turn and nobody typed its words. */
-  recordHostTurn: (botSessionId: string, turnId: string) => void;
   announce: (event: BotItemsChangedEvent) => void;
 };
 
@@ -70,8 +59,6 @@ export type BotItemsWiring = {
     spec: string;
     definition?: string;
     permission?: string;
-    /** The turn that asked, so the host can pin a turn Main started itself. */
-    turnId?: string;
   }) => Promise<StartedWorker>;
   /** `host.call`, for the `Items` tool's own reads and writes. */
   call: <T>(method: string, params?: Record<string, unknown>) => Promise<T>;
@@ -82,44 +69,53 @@ export type BotItemsWiring = {
 export function createBotItemsWiring(deps: BotItemsWiringDeps): BotItemsWiring {
   const { runtimeState, logger, host } = deps;
 
-  const mail = createItemMailRunner({
-    owed: async (limit) => {
-      const result = await host.call<{ batches?: MailBatch[] }>("botItems.mail.owed", {
+  const wake = createWakeRunner({
+    owedItems: async (limit) => {
+      const result = await host.call<{ batches?: WakeItemBatch[] }>("botItems.mail.owed", {
         limit,
       });
       return result.batches ?? [];
     },
-    sent: async (eventIds) => {
+    owedWaits: async (limit) => {
+      const result = await host.call<{ batches?: WakeWaitBatch[] }>("botWaits.mail.owed", {
+        limit,
+      });
+      return result.batches ?? [];
+    },
+    sentItems: async (eventIds) => {
       const result = await host.call<{ settled?: number }>("botItems.mail.sent", {
         eventIds,
       });
       return result.settled ?? 0;
     },
+    sentWaits: async (waitIds) => {
+      const result = await host.call<{ settled?: number }>("botWaits.mail.sent", {
+        ids: waitIds,
+      });
+      return result.settled ?? 0;
+    },
+
     startTurn: async ({ sessionId, text, idempotencyKey }) => {
       const bridge = runtimeState.agentHostBridge;
       if (!bridge) throw new Error("Agent runtime unavailable");
-      // The message is the host's own input, not the person's. The turn it opens
-      // is recorded as `host`, which is what pins any dispatch inside it to `ask`;
-      // the record is made by the caller of this module (`beginHostTurn`).
-      const started = await bridge.agentHost.startTurn(DESKTOP_PRINCIPAL, {
+      // The message is the host's own input, not the person's. `startHostTurn`
+      // is the only entry that says so, and the turn row it opens is what pins
+      // any dispatch inside this turn to `ask`.
+      await bridge.agentHost.startHostTurn(DESKTOP_PRINCIPAL, {
         sessionId,
         admission: "queue",
         idempotencyKey,
         input: { text },
-        context: { requestId: `item-mail-${Date.now().toString(36)}` },
+        context: { requestId: `wake-${Date.now().toString(36)}` },
       });
-      // Recorded with the turn it opened, not after: a tool call inside it reads
-      // this, and a dispatch from a turn nobody typed is pinned to `ask`.
-      const turnId = String(started?.turn?.id ?? "").trim();
-      if (turnId) deps.recordHostTurn(sessionId, turnId);
     },
     announce: deps.announce,
     log: (message, data) => logger.app("session", "warn", message, { data }),
   });
 
   return {
-    drainMail: () => mail.request(),
-    mailSettled: () => mail.settled(),
+    drainMail: () => wake.request(),
+    mailSettled: () => wake.settled(),
     call: deps.host.call,
     projects: deps.projects,
     startWorker: async (request) => {
@@ -141,7 +137,8 @@ export function createBotItemsWiring(deps: BotItemsWiringDeps): BotItemsWiring {
         title,
         spec: request.spec,
         definitions,
-        origin: deps.turnOrigin(request.botSessionId, request.turnId),
+        // No origin: the host reads it from the turn row it wrote itself, so a
+        // caller cannot claim who typed the words (ADR bot-home-items-waits §7).
         ...(request.definition ? { definition: request.definition } : {}),
         ...(request.permission ? { permission: request.permission } : {}),
       });

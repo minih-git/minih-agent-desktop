@@ -21,6 +21,7 @@ import {
 } from "../builtin-skills";
 import { createImageGenerationTool } from "../services/image-generation-service";
 import { createItemsTool } from "../services/bot-items-tools";
+import { createWaitTool } from "../services/bot-waits-tools";
 import type { SessionCollaborationService } from "../services/session-collaboration";
 import {
   createSessionCreateTool,
@@ -789,6 +790,18 @@ export function createSidecarRuntime({
       projects: botItems.projects,
       startWorker: botItems.startWorker,
       announce: (botSessionId) => sendToRenderer(IPC.event.botItemsChanged, { botSessionId }),
+      log: (message, data) => logger.app("session", "warn", message, { data }),
+    }),
+  );
+  // A bot's own waits (ADR bot-home-items-waits §9): the same shape of surface
+  // as `Items`, and nothing in it is a rule — the host validates.
+  s.setLocalTool(
+    "Wait",
+    createWaitTool({
+      call: botItems.call,
+      // The panel's 自动运行 group follows `botWaitsChanged`; arming or
+      // cancelling a wait leaves every item row where it was.
+      announce: (botSessionId) => sendToRenderer(IPC.event.botWaitsChanged, { botSessionId }),
       log: (message, data) => logger.app("session", "warn", message, { data }),
     }),
   );

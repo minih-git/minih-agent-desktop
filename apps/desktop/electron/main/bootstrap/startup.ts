@@ -1,5 +1,6 @@
 import { app, BrowserWindow, crashReporter, Menu, net, powerMonitor, safeStorage } from "electron";
 import { createScheduledRunner } from "../runtime/scheduled-runner";
+import { createBotWaitRunner } from "../runtime/bot-wait-runner";
 import {
   APP_VERSION,
   currentAppName,
@@ -89,6 +90,12 @@ export type StartupDependencies = {
    * be derived from the startup state alone.
    */
   isSessionBusy: (sessionId: string) => boolean;
+  /**
+   * Drain whatever a bot is owed, as one host turn. The waits poller calls it
+   * after `botWaits.due` reports a bot with mail, so delivery stays in the one
+   * composition-root function instead of a second path here.
+   */
+  drainBotWake: () => void;
   getHost: () => HostProcess | null;
   getMainWindow: () => BrowserWindow | null;
   sendToRenderer: (channel: string, payload: unknown) => void;
@@ -157,6 +164,7 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
       modelsDevCatalog,
       plugins,
       isSessionBusy,
+      drainBotWake,
       getHost,
       getMainWindow,
       sendToRenderer,
@@ -453,6 +461,31 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
     });
     scheduledRunner.start();
     app.once("before-quit", () => scheduledRunner.stop());
+    // Waits and quiet items are due on a clock, not on a message: run once now,
+    // every thirty seconds, and again when the machine wakes up (ADR
+    // bot-home-items-waits §8).
+    const waitRunner = createBotWaitRunner({
+      call: async (method, params) => {
+        const current = getHost();
+        if (!current) throw new Error("host unavailable");
+        return current.call(method, params as never);
+      },
+      drain: () => drainBotWake(),
+      // A wait that fired on this clock is a row that moved, and the poll is the
+      // only one who knows: the panel's 自动运行 group moves that row to 已触发
+      // without waiting for anything else to happen.
+      announce: (botSessionId) => sendToRenderer(IPC.event.botWaitsChanged, { botSessionId }),
+      now: () => Date.now(),
+      setInterval: (handler, ms) => setInterval(handler, ms),
+      clearInterval: (handle) => clearInterval(handle as ReturnType<typeof setInterval>),
+      onResume: (handler) => {
+        powerMonitor.on("resume", handler);
+        return () => powerMonitor.off("resume", handler);
+      },
+      log: (message, data) => logger.app("runtime", "warn", message, { data }),
+    });
+    waitRunner.start();
+    app.once("before-quit", () => waitRunner.dispose());
     if (!bootError && state.agentHostBridge) {
       // Restore the persisted turn queue now that host-core answers. Restored
       // entries stay held until a controller attaches (D375).

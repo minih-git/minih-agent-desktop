@@ -291,11 +291,11 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_file_is_created_at_v47_with_the_four_tables() {
+    fn an_empty_file_is_created_at_the_schema_head_with_the_four_tables() {
         let (_dir, db, _path) = database();
         let conn = db.conn();
         assert_eq!(version(conn), SCHEMA_VERSION);
-        assert_eq!(SCHEMA_VERSION, 47);
+        // The four tables are v47's gift; later steps only add their own.
         for name in [
             "bot_items",
             "bot_item_links",

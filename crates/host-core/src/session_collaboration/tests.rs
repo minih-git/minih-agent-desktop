@@ -86,7 +86,7 @@ fn stored_communication_budgets_are_not_refilled() {
             params![original.id],
         )
         .unwrap();
-    let turn = begin_turn(&db, &child, &original.id, None, None).unwrap();
+    let turn = begin_turn(&db, &child, &original.id, None, None, "owner").unwrap();
     let response = handle(
         &db,
         "session.collaboration.send",
@@ -186,8 +186,8 @@ fn turn_bound_result_and_callback_are_durable_and_exactly_once() {
     let parent = session(&db, "Parent");
     let child = session(&db, "Child");
     let message = send(&db, &parent, &child, "one");
-    let turn = begin_turn(&db, &child, &message.id, None, None).unwrap();
-    assert!(begin_turn(&db, &child, &message.id, None, None).is_err());
+    let turn = begin_turn(&db, &child, &message.id, None, None, "owner").unwrap();
+    assert!(begin_turn(&db, &child, &message.id, None, None, "owner").is_err());
     sessions::append_message(&db, &child, &ui("user", &message.content), Some(&turn)).unwrap();
     sessions::append_message(
         &db,
@@ -236,7 +236,7 @@ fn failed_turn_does_not_promote_intermediate_output() {
     let parent = session(&db, "Parent");
     let child = session(&db, "Child");
     let message = send(&db, &parent, &child, "one");
-    let turn = begin_turn(&db, &child, &message.id, None, None).unwrap();
+    let turn = begin_turn(&db, &child, &message.id, None, None, "owner").unwrap();
     sessions::append_message(
         &db,
         &child,
@@ -265,7 +265,7 @@ fn provenance_cannot_be_forged_or_stripped_and_permissions_are_rechecked() {
             params![child],
         )
         .unwrap();
-    assert!(begin_turn(&db, &child, &message.id, None, None)
+    assert!(begin_turn(&db, &child, &message.id, None, None, "owner")
         .unwrap_err()
         .to_string()
         .starts_with("PERMISSION_DENIED"));
@@ -275,7 +275,7 @@ fn provenance_cannot_be_forged_or_stripped_and_permissions_are_rechecked() {
             params![child],
         )
         .unwrap();
-    let turn = begin_turn(&db, &child, &message.id, None, None).unwrap();
+    let turn = begin_turn(&db, &child, &message.id, None, None, "owner").unwrap();
     assert!(sessions::append_message(&db, &child, &ui("user", "forged"), Some(&turn)).is_err());
     sessions::append_message(&db, &child, &ui("user", &message.content), Some(&turn)).unwrap();
     let mut detail = sessions::get_session(&db, &child).unwrap().unwrap();
@@ -290,7 +290,7 @@ fn steering_input_persists_without_inheriting_delivery_origin() {
     let parent = session(&db, "Parent");
     let child = session(&db, "Child");
     let message = send(&db, &parent, &child, "one");
-    let turn = begin_turn(&db, &child, &message.id, None, None).unwrap();
+    let turn = begin_turn(&db, &child, &message.id, None, None, "owner").unwrap();
 
     // The delivery user row still receives host-derived origin.
     sessions::append_message(&db, &child, &ui("user", &message.content), Some(&turn)).unwrap();
@@ -460,8 +460,8 @@ fn begin_turn_twice_reports_conflict_without_a_second_turn() {
     let parent = session(&db, "Parent");
     let child = session(&db, "Child");
     let message = send(&db, &parent, &child, "one");
-    let turn = begin_turn(&db, &child, &message.id, None, None).unwrap();
-    let conflict = begin_turn(&db, &child, &message.id, None, None).unwrap_err();
+    let turn = begin_turn(&db, &child, &message.id, None, None, "owner").unwrap();
+    let conflict = begin_turn(&db, &child, &message.id, None, None, "owner").unwrap_err();
     assert_eq!(
         conflict.to_string(),
         "CONFLICT: session message already claimed or settled"
@@ -488,7 +488,7 @@ fn a_claim_that_loses_the_race_returns_conflict_and_rolls_back() {
              END;",
         )
         .unwrap();
-    let conflict = begin_turn(&db, &child, &message.id, None, None).unwrap_err();
+    let conflict = begin_turn(&db, &child, &message.id, None, None, "owner").unwrap_err();
     assert!(conflict.to_string().starts_with("CONFLICT"));
     // The claim changed no row, so the transaction rolled back completely.
     assert_eq!(turn_count(&db, &child), 0);

@@ -105,3 +105,24 @@ test("an exemption names a class the surfaces still use", () => {
     "Exemptions that no longer match a class must be deleted, not left behind",
   );
 });
+
+/**
+ * The waits surfaces are new paint, not a new palette.
+ *
+ * A rule that hard-codes a colour looks correct in the theme it was written in
+ * and wrong in the other one — and the app ships both. Every rule these two
+ * surfaces own must therefore take its colours from `--ds-*`, which is also
+ * what keeps light and dark from drifting apart.
+ */
+test("the waits surfaces paint with design tokens, not literal colours", () => {
+  const styles = loadStylesSync();
+  const blocks = [...styles.matchAll(/\.bot-(?:autorun|item-wait)[\w-]*(?:[^{}]*)\{[^}]*\}/g)]
+    .map((match) => match[0]);
+  assert.ok(blocks.length >= 8, `found only ${blocks.length} waits rules to check`);
+  const literal = blocks.filter((block) => /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?)\(/i.test(block));
+  assert.deepEqual(
+    literal,
+    [],
+    `These waits rules hard-code a colour instead of using a token:\n  ${literal.join("\n  ")}`,
+  );
+});

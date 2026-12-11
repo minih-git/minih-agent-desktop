@@ -15,7 +15,7 @@ fn message(id: &str, role: &str, text: &str) -> UiMessage {
 }
 
 fn stopped_turn(db: &Database, session: &str, messages: &[UiMessage]) -> String {
-    let turn = begin_turn(db, session, None, None).unwrap();
+    let turn = begin_turn(db, session, None, None, "owner").unwrap();
     for message in messages {
         append_message(db, session, message, Some(&turn)).unwrap();
     }
@@ -169,7 +169,7 @@ fn retract_refuses_text_thinking_tools_new_user_steering_and_wrong_turn() {
 #[test]
 fn retract_checks_durable_turn_identity_and_running_state() {
     let (_dir, db, session) = fixture();
-    let turn = begin_turn(&db, &session, None, None).unwrap();
+    let turn = begin_turn(&db, &session, None, None, "owner").unwrap();
     append_message(
         &db,
         &session,
