@@ -2,6 +2,18 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const enEntries: ChangelogEntry[] = [
   {
+    version: "1.16.0",
+    date: "2026-12-12",
+    highlights: [
+      "An employee can now keep a promise with a clock on it: it arms a wait and is woken once when that wait fires, either because the thing it was watching happened or because its deadline arrived. Several things firing at once still wake it once.",
+      "A wake-up now reads as a card in the employee's chat instead of raw protocol text: when it was woken, what changed on its items, and which wait fired.",
+      "The Runs on its own group at the bottom of an employee's Home panel lists the waits it has armed, stops one on a confirming second click, and keeps the ones that already ended behind a disclosure.",
+      "An item's own page now shows the waits hanging on it. An item nobody has touched for three days gets one check-back from the host, so a silence is noticed instead of assumed.",
+      "When the host woke an employee and it has nothing to report, it stays quiet: no notification, no chime, no banner, no unread mark, and no push to your phone.",
+      "The host now records where each turn came from, so a worker handed out during a wake-up turn is reliably held to ask before it changes anything.",
+    ],
+  },
+  {
     version: "1.15.0",
     date: "2026-12-11",
     highlights: [
