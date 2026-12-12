@@ -13,12 +13,12 @@
       "reason": "Native Pi discovery, immutable projection, guarded continuation, and fork publication share one sidecar-private source boundary; split by lifecycle once the native adapter contract stabilises without widening path ownership."
     },
     "packages/shared/src/changelog-en.ts": {
-      "maxLoc": 1490,
-      "reason": "Declarative English release-note catalog kept as one independently loaded locale chunk; changelog data is exempt from the ordinary source-module size budget. Ceiling raised 1445 -> 1461 for the 1.14.0 release notes with reviewer approval; release-note catalogs are append-only, so exempting them from the ceiling ratchet is tracked as a separate gate change. Ceiling raised to 1470 for the 1.14.1 release notes with reviewer approval, and to 1477 for the 1.14.2 release notes with the same approval; the append-only exemption is still tracked as that separate gate change. Ceiling raised to 1490 for the 1.15.0 release notes with reviewer approval."
+      "maxLoc": 1502,
+      "reason": "Declarative English release-note catalog kept as one independently loaded locale chunk; changelog data is exempt from the ordinary source-module size budget. Ceiling raised 1445 -> 1461 for the 1.14.0 release notes with reviewer approval; release-note catalogs are append-only, so exempting them from the ceiling ratchet is tracked as a separate gate change. Ceiling raised to 1470 for the 1.14.1 release notes with reviewer approval, and to 1477 for the 1.14.2 release notes with the same approval; the append-only exemption is still tracked as that separate gate change. Ceiling raised to 1490 for the 1.15.0 release notes with reviewer approval. Ceiling raised to 1502 for the 1.16.0 release notes with reviewer approval."
     },
     "packages/shared/src/changelog-zh-CN.ts": {
-      "maxLoc": 1490,
-      "reason": "Declarative Simplified Chinese release-note catalog kept as one independently loaded locale chunk; changelog data is exempt from the ordinary source-module size budget. Ceiling raised 1445 -> 1461 for the 1.14.0 release notes with reviewer approval; release-note catalogs are append-only, so exempting them from the ceiling ratchet is tracked as a separate gate change. Ceiling raised to 1470 for the 1.14.1 release notes with reviewer approval, and to 1477 for the 1.14.2 release notes with the same approval; the append-only exemption is still tracked as that separate gate change. Ceiling raised to 1490 for the 1.15.0 release notes with reviewer approval."
+      "maxLoc": 1502,
+      "reason": "Declarative Simplified Chinese release-note catalog kept as one independently loaded locale chunk; changelog data is exempt from the ordinary source-module size budget. Ceiling raised 1445 -> 1461 for the 1.14.0 release notes with reviewer approval; release-note catalogs are append-only, so exempting them from the ceiling ratchet is tracked as a separate gate change. Ceiling raised to 1470 for the 1.14.1 release notes with reviewer approval, and to 1477 for the 1.14.2 release notes with the same approval; the append-only exemption is still tracked as that separate gate change. Ceiling raised to 1490 for the 1.15.0 release notes with reviewer approval. Ceiling raised to 1502 for the 1.16.0 release notes with reviewer approval."
     },
     "packages/shared/src/changelog-zh-TW.ts": {
       "maxLoc": 1307,
