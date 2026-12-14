@@ -1,78 +1,18 @@
 /**
- * [INPUT]: 依赖 electron 的 app/dialog、@minih-agent/i18n 的 catalogs/resolveLocale、node:fs 与 node:path 读写崩溃标记、./renderer-recovery 的策略判定、./logger 的 Logger 接口
- * [OUTPUT]: 导出 createRendererCrashRecovery（把策略接到窗口的 render-process-gone 事件）、crashLoopDialogOptions、crashLoopAnswerFromResponse、readRelaunchMarker / writeRelaunchMarker、RELAUNCH_MARKER_FILE
- * [POS]: renderer-recovery.ts 的 Electron 适配层。策略保持可注入的纯函数，磁盘标记与原生对话框只在这里出现，bootstrap/window.ts 只调用 watch()。
- * [PROTOCOL]: 变更时更新此头部，然后检查 AGENTS.md
+ * [INPUT]: electron 的 app/dialog；`./renderer-recovery` 的决策函数；`./renderer-crash-marker` 的持久化；`./renderer-crash-dialog` 的对话框契约；`./logger`。
+ * [OUTPUT]: `createRendererCrashRecovery` —— 把崩溃策略接到一个 BrowserWindow。
+ * [POS]: 决策与 Electron 之间的唯一适配层。策略本身不碰窗口、磁盘或对话框，
+ *   `bootstrap/window.ts` 只调用 `watch()`。
  */
-import { app, dialog, type BrowserWindow, type MessageBoxOptions } from "electron";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { catalogs, resolveLocale } from "@minih-agent/i18n";
+import { app, dialog, type BrowserWindow } from "electron";
 import type { Logger } from "./logger";
+import { crashLoopAnswerFromResponse, crashLoopDialogOptions } from "./renderer-crash-dialog";
+import { readRelaunchMarker, writeRelaunchMarker } from "./renderer-crash-marker";
 import {
   recoverRendererAfterGone,
   type RendererGoneDetails,
   type RendererRecoveryLog,
-  type RendererRelaunchMarker,
 } from "./renderer-recovery";
-
-/**
- * Marker recording that this launch was itself a restart after a renderer crash
- * loop. It survives the restart so the next launch can tell "a fresh browser
- * process fixed it" from "the restart did not help, so the user must decide".
- *
- * Nothing has to clean it up: the guard only trusts a marker a couple of minutes
- * older than this process start, and every further relaunch overwrites it.
- */
-export const RELAUNCH_MARKER_FILE = "renderer-crash-relaunch.json";
-
-function markerPath(dataDir: string): string {
-  return join(dataDir, RELAUNCH_MARKER_FILE);
-}
-
-/** Best-effort read: a missing or malformed marker reads as "no previous relaunch". */
-export function readRelaunchMarker(dataDir: string): RendererRelaunchMarker | null {
-  try {
-    const raw = JSON.parse(readFileSync(markerPath(dataDir), "utf8"));
-    const at = Number(raw?.at);
-    const reason = typeof raw?.reason === "string" ? raw.reason : "";
-    if (!Number.isFinite(at) || reason === "") return null;
-    return { at, reason };
-  } catch {
-    return null;
-  }
-}
-
-export function writeRelaunchMarker(dataDir: string, marker: RendererRelaunchMarker): void {
-  try {
-    mkdirSync(dataDir, { recursive: true });
-    writeFileSync(markerPath(dataDir), JSON.stringify(marker), "utf8");
-  } catch {
-    // The marker only sharpens the next decision; losing it must not block it.
-  }
-}
-
-/** Restart / Quit dialog shown when a relaunch already failed the same way. */
-export function crashLoopDialogOptions(locale: string): MessageBoxOptions {
-  const labels = catalogs[resolveLocale(locale)].rendererCrash;
-  return {
-    type: "warning",
-    title: labels.title,
-    message: labels.title,
-    detail: labels.body,
-    buttons: [labels.quit, labels.restart],
-    // A dismissed dialog must not restart the app into the same failure, so the
-    // cancel answer is Quit and only an explicit click restarts.
-    defaultId: 1,
-    cancelId: 0,
-    noLink: true,
-  };
-}
-
-/** Anything that is not an explicit restart ends the app. */
-export function crashLoopAnswerFromResponse(response: number): "restart" | "quit" {
-  return response === 1 ? "restart" : "quit";
-}
 
 export type RendererCrashRecoveryDependencies = Readonly<{
   dataDir: string;
@@ -95,9 +35,9 @@ export type RendererCrashRecovery = Readonly<{
 }>;
 
 /**
- * Wires the renderer crash policy to Electron. `app.relaunch()` alone would skip
- * the ordinary shutdown, so the restart goes through the same quit path a user
- * quit does and running turns settle before the new process starts.
+ * Wires the renderer crash policy to Electron. A restart still runs the ordinary
+ * shutdown (the injected `relaunch`), so running turns settle and persistence
+ * flushes exactly as on a user quit.
  */
 export function createRendererCrashRecovery({
   dataDir,
