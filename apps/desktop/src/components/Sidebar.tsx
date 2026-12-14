@@ -45,6 +45,29 @@ import {
   resetProjectSessionPage,
   showMoreProjectSessions,
 } from "../lib/sidebar-project-sessions";
+import type { SessionGraphRow } from "../lib/sidebar-session-graph";
+import { SessionBranchRows } from "../features/sessions/SessionBranchRows";
+import { SessionRecentRows } from "../features/sessions/SessionRecentRows";
+import {
+  SessionBranchConnectors,
+  SessionBranchFoldBadge,
+  SessionBranchFoldNode,
+  SessionListModeSwitch,
+  sessionBranchRowStyle,
+} from "../features/sessions/SessionBranchRow";
+import { useSessionBranchView } from "../features/sessions/useSessionBranchView";
+import { SidebarSessionRow } from "./SidebarSessionRow";
+import { useSessionRowHandlers } from "./useSessionRowHandlers";
+import { useSidebarVisibleOrder } from "./useSidebarVisibleOrder";
+
+/**
+ * Folded branches before the first preference exists.
+ *
+ * A module constant, not a fresh `{}` per render: an inline default would give
+ * the branch hook a new identity on every pass and rebuild its fold set each
+ * time.
+ */
+const EMPTY_BRANCH_FOLDS: Record<string, true> = {};
 import { SidebarBotsSection } from "../features/bots/SidebarBotsSection";
 import { OpenProjectRow } from "./OpenProjectRow";
 import { isEmployeeSession } from "../lib/session-origin";
@@ -299,6 +322,9 @@ export function Sidebar({
   const renameSession = useAppStore((s) => s.renameSession);
   const deleteSessionAction = useAppStore((s) => s.deleteSession);
   const setSessionSort = useAppStore((s) => s.setSessionSort);
+  const setSessionListMode = useAppStore((s) => s.setSessionListMode);
+  const setSessionBranchCollapsed = useAppStore((s) => s.setSessionBranchCollapsed);
+  const setSessionBranchFolds = useAppStore((s) => s.setSessionBranchFolds);
   const moveSessionProject = useAppStore((s) => s.moveSessionProject);
   const setSessionArchiveVisibility = useAppStore((s) => s.setSessionArchiveVisibility);
   const setSessionOrigins = useAppStore((s) => s.setSessionOrigins);
@@ -561,8 +587,14 @@ export function Sidebar({
     if (restoreFocus && trigger) requestAnimationFrame(() => trigger.focus());
   }, []);
 
-  const placeMenu = useCallback((event: ReactMouseEvent<HTMLButtonElement>) => {
-    const rect = event.currentTarget.getBoundingClientRect();
+  /**
+   * Place a floating menu beside a trigger element.
+   *
+   * Both of a row's entry points share it: its actions button, and a right-click
+   * on the row, which anchors to that same button.
+   */
+  const placeMenuAtTrigger = useCallback((trigger: HTMLElement) => {
+    const rect = trigger.getBoundingClientRect();
     const anchor = { top: rect.top, bottom: rect.bottom };
     setMenuPosition({
       top: placeSidebarFloatingMenuTop(
@@ -575,6 +607,11 @@ export function Sidebar({
       anchorBottom: anchor.bottom,
     });
   }, []);
+
+  const placeMenu = useCallback(
+    (event: ReactMouseEvent<HTMLButtonElement>) => placeMenuAtTrigger(event.currentTarget),
+    [placeMenuAtTrigger],
+  );
 
   // Body-level sidebar menus always anchor their left edge to the right side
   // of the trigger or pointer; they never flip to the left at the viewport edge.
@@ -1130,26 +1167,6 @@ export function Sidebar({
       }),
     [sessions, sessionMeta, projectMeta, showArchived, sessionOrigins],
   );
-  // Flat ordered list of every visible session id — used for Shift+click range selection.
-  const flatSessionOrder = useMemo(() => {
-    if (activityOpen) {
-      return activitySessions.map((session) => session.id);
-    }
-    const ids: string[] = [];
-    // Pinned first (same order as rendered)
-    for (const s of pinnedSessions) ids.push(s.id);
-    // Then project sessions
-    for (const entry of projectEntries) {
-      for (const s of entry.sessions) {
-        if (!pinnedSessionIds.has(s.id)) ids.push(s.id);
-      }
-    }
-    for (const group of remoteProjectGroups) for (const session of group.sessions) ids.push(session.id);
-    // Then temporary (standalone) sessions
-    for (const s of temporarySessionHistory) ids.push(s.id);
-    return ids;
-  }, [activityOpen, activitySessions, pinnedSessions, projectEntries, pinnedSessionIds, temporarySessionHistory, remoteProjectGroups]);
-
   /** Handle multi-select click on a session row. Returns true if the click was consumed by multi-select. */
   const handleMultiSelectClick = (event: React.MouseEvent, sessionId: string): boolean => {
     const isMeta = event.metaKey || event.ctrlKey;
@@ -1324,6 +1341,46 @@ export function Sidebar({
 
   useEffect(() => cancelSessionPrefetch, []);
 
+  /*
+   * The branch view's state — list mode, folded branches, group paging, hover —
+   * lives in its hook, so the Sidebar renders rows while the view owns memory.
+   */
+  const branchView = useSessionBranchView({
+    mode: sessionView.listMode ?? "recent",
+    branchCollapsed: sessionView.branchCollapsed ?? EMPTY_BRANCH_FOLDS,
+    selectedSessionId,
+    sessions,
+    onSetListMode: setSessionListMode,
+    onSetBranchCollapsed: setSessionBranchCollapsed,
+    onSetBranchFolds: setSessionBranchFolds,
+  });
+  const { branchMode, collapsed: branchCollapsed, hoverId: branchHoverId } = branchView;
+
+  /*
+   * Flat ordered list of the session ids actually on screen, for Shift+click
+   * range selection. It must be the rendered order, not a group's stored
+   * history: a collapsed project, a folded branch and an unloaded page all hide
+   * rows, and a range that spanned them would select sessions the person never
+   * saw. Branch mode therefore asks the same projection the branch list renders.
+   */
+  const flatSessionOrder = useSidebarVisibleOrder({
+    activityOpen,
+    activitySessions,
+    pinnedSessions,
+    projectEntries,
+    pinnedSessionIds,
+    projectSessionPages,
+    projectCollapsed,
+    branchMode,
+    branchCollapsed,
+    branchForcedSessionId: branchView.forcedSessionId,
+    branchRevealSessionId: branchView.revealSessionId,
+    branchPageSize: branchView.pageSize,
+    runningSessions,
+    remoteProjectGroups,
+    temporarySessionHistory,
+  });
+
   const setCollapsed = (path: string, value: boolean) => {
     const normalized = normalizeProjectPath(path) || path;
     setProjectCollapsed(normalized, value);
@@ -1331,6 +1388,9 @@ export function Sidebar({
       setProjectSessionPages((previous) =>
         resetProjectSessionPage(previous, normalized),
       );
+      // The branch page starts over for the same reason: a reopened project must
+      // not remount a long tree.
+      branchView.resetProjectPage(normalized);
     }
   };
 
@@ -1868,9 +1928,45 @@ export function Sidebar({
     }
   };
 
+  /*
+   * The row's handler bundle, built once per dependency change so a row is not
+   * re-created with a new callback object on every sidebar pass.
+   */
+  const sessionRowCallbacks = useSessionRowHandlers({
+    handleMultiSelectClick,
+    cancelSessionPrefetch,
+    hideSessionHoverCard,
+    selectTemporarySession,
+    selectProjectSession,
+    scheduleSessionPrefetch,
+    endSessionDrag,
+    beginSessionDrag,
+    showSessionHoverCard,
+    scheduleSessionHoverCardHide,
+    placeMenuAtPoint,
+    placeMenuAtTrigger,
+    openSessionRowMenu,
+    closeMenus,
+    selectedIds,
+    setSelectedIds,
+    sessionMenu,
+    runningSessions,
+    isRemoteSession,
+    setBranchHoverId: branchView.setHoverId,
+    toggleBranchFold: branchView.toggleFold,
+  });
+
   const renderSessionRows = (
     items: SessionListRow[],
-    options?: { temporary?: boolean; projectPath?: string; global?: boolean; activity?: boolean },
+    options?: {
+      temporary?: boolean;
+      projectPath?: string;
+      global?: boolean;
+      activity?: boolean;
+      branches?: ReadonlyMap<string, SessionGraphRow<SessionListRow>>;
+      selectedTrail?: ReadonlySet<string>;
+      hoverTrail?: ReadonlySet<string>;
+    },
   ) => items.map((session) => {
     const meta = sessionMeta[session.id] ?? {};
     const normalizedProjectPath = normalizeProjectPath(session.projectPath);
@@ -1884,7 +1980,7 @@ export function Sidebar({
           ? projectEntriesByPath.get(normalizedProjectPath)?.name
             ?? projectDisplayName(normalizedProjectPath, projectMetaFor(normalizedProjectPath, projectMeta).name)
           : t("nav.hoverCardTemporarySpace")
-      : t("nav.hoverCardTemporarySpace");
+      : undefined;
     const activityPreview = isActivity
       ? resolveSessionActivityPreview({
           session,
@@ -1894,129 +1990,39 @@ export function Sidebar({
         })
       : null;
     const active = page === "chat" && selectedSessionId === session.id;
-    const archived = sessionArchived(session, meta);
     const running = Boolean(runningSessions[session.id]);
-    const hasPendingPermission = (pendingPermissions[session.id]?.length ?? 0) > 0;
-    const hasPendingAsk = (pendingAsks[session.id]?.length ?? 0) > 0;
-    const status = sidebarSessionStatus({
-      running,
-      selected: active,
-      outcome: sessionOutcomes[session.id],
-      hasPendingPermission,
-      hasPendingAsk,
-    });
     return (
-      <div
+      <SidebarSessionRow
         key={session.id}
-        className={`thread-item${isActivity ? " thread-activity-item" : ""} ${active ? "active" : ""} ${archived ? "archived" : ""} ${draggingSessionId === session.id ? "is-dragging" : ""} ${selectedIds.has(session.id) ? "selected" : ""}`}
-        data-sidebar-session-row={session.id}
-        data-sidebar-activity-row={isActivity ? session.id : undefined}
-        draggable={!running && !isRemoteSession(session)}
-        onDragStart={(event) => {
-          if (running || isRemoteSession(session)) {
-            event.preventDefault();
-            return;
-          }
-          beginSessionDrag(event, session.id);
-        }}
-        onDragEnd={endSessionDrag}
-        onClick={(event) => {
-          const target = event.target as HTMLElement | null;
-          if (target?.closest("button, [data-action]")) return;
-          if (handleMultiSelectClick(event, session.id)) return;
-          cancelSessionPrefetch();
-          hideSessionHoverCard();
-          void (temporary
-            ? selectTemporarySession(session.id)
-            : selectProjectSession(session));
-        }}
-        onContextMenu={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          // If right-clicking a non-selected row while multi-select is active,
-          // add it to the selection instead of replacing.
-          if (selectedIds.size > 0 && !selectedIds.has(session.id)) {
-            setSelectedIds((prev) => new Set([...prev, session.id]));
-          }
-          placeMenuAtPoint(event.clientX, event.clientY);
-          openSessionRowMenu(
-            session.id,
-            event.currentTarget.querySelector<HTMLButtonElement>(
-              '[data-action="session-menu"]',
-            ),
-          );
-        }}
-      >
-        {status ? renderSessionStatus(status) : null}
-        <button
-          type="button"
-          className="thread-item-main"
-          onPointerEnter={() => scheduleSessionPrefetch(session.id)}
-          onPointerLeave={cancelSessionPrefetch}
-          onFocus={() => void prefetchSession(session.id).catch(() => undefined)}
-          onMouseEnter={(event) =>
-            showSessionHoverCard(session, event.currentTarget, temporary)
-          }
-          onMouseLeave={scheduleSessionHoverCardHide}
-          onFocusCapture={(event) =>
-            showSessionHoverCard(session, event.currentTarget, temporary)
-          }
-          onBlur={scheduleSessionHoverCardHide}
-          onClick={(event) => {
-            if (handleMultiSelectClick(event, session.id)) return;
-            cancelSessionPrefetch();
-            hideSessionHoverCard();
-            void (temporary
-              ? selectTemporarySession(session.id)
-              : selectProjectSession(session));
-          }}
-          aria-current={active ? "page" : undefined}
-          aria-describedby={sessionHoverCard?.session.id === session.id ? `session-hover-${session.id}` : undefined}
-        >
-          {sessionPinned(session, meta) ? (
-            <IconPin size={11} className="thread-item-pin" aria-hidden />
-          ) : null}
-          <SessionOriginTag session={session} />
-          {session.source === "pi-native" ? (
-            <span className="thread-item-source" title="Native Pi session">Pi</span>
-          ) : null}
-          {isRemoteSession(session) && <span className="thread-item-source" title={session.remoteHostLabel}>{t("remote:remote")}</span>}
-          <WorktreeBadge worktree={session.worktree} sessionId={session.id} />
-          <span className="thread-item-title">{taskTitle(session.title)}</span>
-          {showOwningProject ? (
-            <span className="thread-item-project">
-              {owningProject}
-            </span>
-          ) : null}
-          {activityPreview ? (
-            <span className="thread-activity-preview">{activityPreview}</span>
-          ) : null}
-        </button>
-        <div className="sidebar-row-actions">
-          <TooltipButton
-            type="button"
-            className="thread-item-more"
-            data-action="session-menu"
-            tooltip={t("nav.sessionActions", { defaultValue: "Session actions" })}
-            ariaLabel={t("nav.sessionActions", { defaultValue: "Session actions" })}
-            aria-haspopup="menu"
-            aria-expanded={sessionMenu === session.id}
-            onClick={(event) => {
-              event.stopPropagation();
-              if (sessionMenu === session.id) {
-                closeMenus();
-                return;
-              }
-              placeMenu(event);
-              openSessionRowMenu(session.id, event.currentTarget);
-            }}
-          >
-            <IconMore size={14} />
-          </TooltipButton>
-        </div>
-      </div>
+        session={session}
+        title={taskTitle(session.title)}
+        temporary={temporary}
+        active={active}
+        archived={sessionArchived(session, meta)}
+        running={running}
+        pinned={sessionPinned(session, meta)}
+        status={sidebarSessionStatus({
+          running,
+          selected: active,
+          outcome: sessionOutcomes[session.id],
+          hasPendingPermission: (pendingPermissions[session.id]?.length ?? 0) > 0,
+          hasPendingAsk: (pendingAsks[session.id]?.length ?? 0) > 0,
+        })}
+        isActivity={isActivity}
+        owningProject={owningProject}
+        activityPreview={activityPreview}
+        branchRow={options?.branches?.get(session.id)}
+        onBranchTrail={Boolean(options?.selectedTrail?.has(session.id))}
+        onHoverTrail={Boolean(options?.hoverTrail?.has(session.id))}
+        dragging={draggingSessionId === session.id}
+        selected={selectedIds.has(session.id)}
+        menuOpen={sessionMenu === session.id}
+        hoverCardOpen={sessionHoverCard?.session.id === session.id}
+        callbacks={sessionRowCallbacks}
+      />
     );
   });
+
 
   const renderProjectGroup = (entry: ProjectEntry) => {
     const collapsedProject = entry.meta.collapsed ?? projectCollapsed[entry.key] ?? false;
@@ -2047,54 +2053,6 @@ export function Sidebar({
     const history = entry.sessions.filter((session) => !pinnedSessionIds.has(session.id));
     const { visibleSessions, hiddenCount, loadMoreCount, collapseAvailable } =
       projectSessionPage(history, projectSessionPages, entry.key);
-
-    const renderTimeGroupedSessions = (sessions: SessionSummary[]) => {
-      const result: React.ReactNode[] = [];
-      for (const { group, sessions: groupSessions } of groupSidebarSessionsByTime(sessions)) {
-        // For today, don't show header (as per requirement)
-        if (group !== "today") {
-          const i18nKey =
-            group === "yesterday" ? "nav.timeGroupYesterday" :
-            group === "thisWeek" ? "nav.timeGroupThisWeek" :
-            group === "older14d" ? "nav.timeGroupOlder14d" :
-            "nav.timeGroupArchived";
-          result.push(
-            <div key={`group-header-${group}`} className="sidebar-time-group-header">
-              {t(i18nKey)}
-            </div>
-          );
-        }
-        result.push(...renderSessionRows(groupSessions, { projectPath: entry.path }));
-      }
-      // "Load more" adds the next page and "Show less" folds back to the
-      // initial page, so neither control needs the whole history mounted first.
-      if (hiddenCount > 0) {
-        result.push(
-          <button
-            key="load-more"
-            type="button"
-            className="sidebar-load-more"
-            onClick={() => expandProjectSessions(entry.key, history.length)}
-          >
-            {t("nav.loadMoreCount", { count: loadMoreCount })}
-          </button>
-        );
-      }
-      if (collapseAvailable) {
-        result.push(
-          <button
-            key="collapse-more"
-            type="button"
-            className="sidebar-collapse-more"
-            data-action="collapse-project-sessions"
-            onClick={() => collapseProjectSessions(entry.key)}
-          >
-            {t("nav.collapseMoreSessions", { defaultValue: "Show less" })}
-          </button>
-        );
-      }
-      return result;
-    };
 
     return (
       <section
@@ -2252,7 +2210,47 @@ export function Sidebar({
         >
           <div className="sidebar-session-group-clip">
             <div className="sidebar-session-group-list">
-              {entry.sessions.length > 0 ? renderTimeGroupedSessions(visibleSessions) : (
+              {entry.sessions.length > 0 ? (
+                branchMode ? (
+                  /*
+                   * Branch mode reads only this group's visible history, so the
+                   * tree can neither nest a session under a creator this list
+                   * does not show nor need a second host read: `originSession`
+                   * already rides on every summary.
+                   */
+                  <SessionBranchRows
+                    projectKey={entry.key}
+                    history={history}
+                    collapsed={branchCollapsed}
+                    forcedSessionId={branchView.forcedSessionId}
+                    revealSessionId={branchView.revealSessionId}
+                    stepGroups={branchView.pageStep}
+                    pageSize={branchView.pageSize(entry.key)}
+                    grownPages={branchView.grownPages(entry.key)}
+                    isRunning={(sessionId) => Boolean(runningSessions[sessionId])}
+                    hoverId={branchHoverId}
+                    selectedSessionId={selectedSessionId}
+                    onGrowPage={branchView.growPage}
+                    onCollapsePage={branchView.collapsePage}
+                    onSetFolds={branchView.setFolds}
+                    renderRows={(sessions, options) =>
+                      renderSessionRows(sessions, { projectPath: entry.path, ...options })
+                    }
+                  />
+                ) : (
+                  <SessionRecentRows
+                    sessions={visibleSessions}
+                    hiddenCount={hiddenCount}
+                    loadMoreCount={loadMoreCount}
+                    collapseAvailable={collapseAvailable}
+                    onLoadMore={() => expandProjectSessions(entry.key, history.length)}
+                    onShowLess={() => collapseProjectSessions(entry.key)}
+                    renderRows={(groupSessions) =>
+                      renderSessionRows(groupSessions, { projectPath: entry.path })
+                    }
+                  />
+                )
+              ) : (
                 <div className="sidebar-session-empty">{t("nav.noProjectSessions")}</div>
               )}
             </div>
@@ -2815,6 +2813,8 @@ export function Sidebar({
               {t("nav.sessions", { defaultValue: "Sessions" })}
             </span>
             <div className="sidebar-toolbar-actions">
+              {/* The same sessions, read as the recent list or as branches. */}
+              <SessionListModeSwitch mode={branchView.mode} onChange={setSessionListMode} />
               <div className="sidebar-menu-wrap">
                 <TooltipButton
                   type="button"

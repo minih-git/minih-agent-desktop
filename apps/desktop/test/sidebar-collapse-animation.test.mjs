@@ -279,11 +279,15 @@ test("the project body renders the grid, clip, and list layers", () => {
     /<div className="sidebar-session-group-clip">\s*<div className="sidebar-session-group-list">/,
   );
   // The list layer has to be innermost, or the rows sit outside the inset the
-  // fold is supposed to carry away.
+  // fold is supposed to carry away. Both list views (the plain page and the
+  // branch tree) render inside it, and an empty group still states so.
   assert.match(
     sidebarSource,
-    /sidebar-session-group-list">\s*\{entry\.sessions\.length > 0 \? renderTimeGroupedSessions\(visibleSessions\) : \(/,
+    /sidebar-session-group-list">\s*\{entry\.sessions\.length > 0 \? \(/,
   );
+  assert.match(sidebarSource, /branchMode \? \(/);
+  assert.match(sidebarSource, /<SessionBranchRows/);
+  assert.match(sidebarSource, /<SessionRecentRows/);
 });
 
 test("reduced motion keeps the fold's endpoints and drops its travel", () => {

@@ -123,7 +123,7 @@ test("project title toggles its conversation group without forcing it open", () 
   assert.doesNotMatch(sidebarSource, /className="project-collapse-toggle"/);
 });
 
-test("collapsing a project resets its paged session history", () => {
+test("collapsing a project resets its paged session history", async () => {
   const collapseBlock = sidebarSource.match(
     /const setCollapsed = \(path: string, value: boolean\) => \{[\s\S]*?\n  \};/,
   )?.[0] ?? "";
@@ -146,18 +146,30 @@ test("collapsing a project resets its paged session history", () => {
     collapseMoreBlock,
     /resetProjectSessionPage\(previous, projectKey\)/,
   );
-  // The group renders one page, and the two controls are independent: a
-  // partially loaded history keeps its load-more row and gains a fold-back row.
-  const groupBlock = sidebarSource.match(
-    /const history = entry\.sessions\.filter[\s\S]*?return result;\n    \};/,
-  )?.[0] ?? "";
+  // The group renders one page and hands it to the list view. Each view keeps
+  // the two controls independent: a partially loaded history keeps its
+  // load-more row and gains a fold-back row.
   assert.match(
-    groupBlock,
+    sidebarSource,
     /projectSessionPage\(history, projectSessionPages, entry\.key\)/,
   );
-  assert.match(groupBlock, /if \(hiddenCount > 0\) \{/);
-  assert.match(groupBlock, /if \(collapseAvailable\) \{/);
-  assert.doesNotMatch(groupBlock, /else if \(collapseAvailable\)/);
+  const recentRowsSource = await readFile(
+    new URL("../src/features/sessions/SessionRecentRows.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(recentRowsSource, /if \(hiddenCount > 0\) \{/);
+  assert.match(recentRowsSource, /if \(collapseAvailable\) \{/);
+  assert.doesNotMatch(recentRowsSource, /else if \(collapseAvailable\)/);
+  const branchRowsSource = await readFile(
+    new URL("../src/features/sessions/SessionBranchRows.tsx", import.meta.url),
+    "utf8",
+  );
+  // Branch mode pages by whole root groups: the control appears only while a
+  // group is left to reveal, and its label states the rows that click adds.
+  assert.match(branchRowsSource, /if \(page\.hiddenGroupCount > 0\) \{/);
+  assert.match(branchRowsSource, /count: Math\.min\(page\.loadMoreCount, page\.hiddenCount\)/);
+  assert.match(branchRowsSource, /onGrowPage\(projectKey, graph\.rootRows\.size, stepGroups\)/);
+  assert.match(branchRowsSource, /if \(page\.hiddenGroupCount === 0 && grownPages > 0\) \{/);
 });
 
 test("global search stays on the conversation topbar, not the sidebar header", () => {

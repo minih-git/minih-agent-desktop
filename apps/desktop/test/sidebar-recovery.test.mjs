@@ -7,7 +7,15 @@ const preferences = (paths = ["/work/alpha", "/work/beta"]) => ({
   sessionMeta: { conversation: { pinned: true, manualTitle: true } },
   projectMeta: { "/work/alpha": { name: "Alpha", collapsed: true, order: 1 } },
   projectSort: "manual",
-  sessionView: { sort: "recent", archived: false, origins: ["user", "agent", "plugin", "task", "scheduled"] },
+  sessionView: {
+    sort: "recent",
+    archived: false,
+    origins: ["user", "agent", "plugin", "task", "scheduled"],
+    // The branch view's own keys: a snapshot written by this build always holds
+    // them, and recovery compares whole records.
+    listMode: "recent",
+    branchCollapsed: {},
+  },
   openProjectPaths: paths,
 });
 

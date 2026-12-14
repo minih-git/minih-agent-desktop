@@ -153,6 +153,19 @@
   --ds-error: #ff6764;
   --ds-info: var(--gray-300);
   --ds-purple: #c27aff;
+  /*
+    Sidebar branch palette. A session group draws its connector in one of these
+    low-saturation tones, keyed by the group's root, so the graph reads as one
+    quiet system beside the status inks rather than a second colour language.
+    These are connector strokes, not text ink: they are deliberately below the
+    4.5:1 text floor and never carry a label on their own.
+  */
+  --ds-branch-1: #6f8ec9;
+  --ds-branch-2: #5fa89b;
+  --ds-branch-3: #a58ac9;
+  --ds-branch-4: #c39a6d;
+  --ds-branch-5: #7ba66e;
+  --ds-branch-6: #c18587;
   --ds-shadow-dialog: 0 16px 48px rgba(0, 0, 0, 0.55);
   --ds-shadow-model-menu: var(--ds-shadow-dialog);
   /* Codex --elevation-prominent (same stroke+lift in dark and light) */
@@ -298,6 +311,16 @@
   --ds-error: #d42a26;
   --ds-info: #5d5d5d;
   --ds-purple: #7c3aed;
+  /*
+    Branch palette on the pale plate: the same six hue families, deepened so a
+    1.5px arc stays visible on #ffffff without turning into a status colour.
+  */
+  --ds-branch-1: #37538c;
+  --ds-branch-2: #2a6d61;
+  --ds-branch-3: #6b4b90;
+  --ds-branch-4: #8a5d33;
+  --ds-branch-5: #456e39;
+  --ds-branch-6: #8c4a4d;
   --ds-shadow-dialog: 0 16px 48px rgba(0, 0, 0, 0.12);
   /* Preserve the opaque light model menu's existing stroke and lift. */
   --ds-shadow-model-menu:
