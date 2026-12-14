@@ -27,6 +27,9 @@ const { crashLoopAnswerFromResponse, crashLoopDialogOptions } = await import(
   "../electron/main/renderer-crash-dialog.ts"
 );
 const { catalogs, supportedLocales } = await import("@minih-agent/i18n");
+const { requestRendererCrashQuit, requestRendererCrashRelaunch } = await import(
+  "../electron/main/renderer-crash-relaunch.ts"
+);
 
 /** Electron's `dialog.showMessageBox` result uses this index for the second button. */
 const RESTART_BUTTON_INDEX = 1;
@@ -106,5 +109,40 @@ describe("crash-loop dialog", () => {
     for (const response of [0, 2, -1, Number.NaN]) {
       assert.equal(crashLoopAnswerFromResponse(response), "quit", String(response));
     }
+  });
+});
+
+/**
+ * The exits themselves: the guard's Quit and the restart both have to register
+ * the quit as already agreed. Without that, `before-quit` shows the ordinary
+ * confirmation dialog; cancelling it leaves a dead renderer, no further crash
+ * event, and the permanent black window this whole policy exists to remove.
+ */
+describe("crash-loop exits", () => {
+
+  function record() {
+    const calls = [];
+    return {
+      calls,
+      confirmQuit: () => calls.push("confirm"),
+      relaunchApp: () => calls.push("relaunch"),
+      quit: () => calls.push("quit"),
+    };
+  }
+
+  it("confirms the quit before the guard's Quit answer takes effect", () => {
+    const rig = record();
+    requestRendererCrashQuit({ confirmQuit: rig.confirmQuit, quit: rig.quit });
+    assert.deepEqual(rig.calls, ["confirm", "quit"]);
+  });
+
+  it("confirms the quit, then requests the new process, then quits", () => {
+    const rig = record();
+    requestRendererCrashRelaunch({
+      confirmQuit: rig.confirmQuit,
+      relaunchApp: rig.relaunchApp,
+      quit: rig.quit,
+    });
+    assert.deepEqual(rig.calls, ["confirm", "relaunch", "quit"]);
   });
 });

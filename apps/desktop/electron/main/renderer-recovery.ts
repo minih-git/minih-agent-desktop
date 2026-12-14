@@ -1,9 +1,9 @@
 /**
- * [INPUT]: 无外部模块依赖；状态与副作用（时钟、reload/relaunch/quit、崩溃标记持久化、日志）全部由调用方注入。
+ * [INPUT]: 无外部模块依赖；状态与副作用（时钟、定时器、reload/relaunch/quit、崩溃标记持久化、日志）全部由调用方注入。
  * [OUTPUT]: `recoverRendererAfterGone` —— 渲染进程退出后的唯一决策（reload / relaunch / prompt / none）。
  * [POS]: 主进程渲染进程崩溃策略的判定点。`renderer-crash-recovery.ts` 把它接到
  *   `render-process-gone` 事件并注入 Electron 副作用；本文件不持有窗口、进程或磁盘句柄，
- *   因此能在 `node --test` 中用假时钟覆盖每个决策分支。
+ *   因此能在 `node --test` 中用假时钟与假调度器覆盖每个决策分支。
  */
 
 export type RendererGoneDetails = Readonly<{
@@ -33,12 +33,15 @@ export type RendererRelaunchMarker = Readonly<{
 export type RendererRecoveryOutcome = "none" | "reload" | "relaunch" | "prompt";
 
 export type RendererRecoveryLog = Readonly<{
-  event: "rendererProcessGone" | "rendererCrashLoop";
+  event: "rendererProcessGone" | "rendererCrashLoop" | "rendererCrashLoopStalled";
   details: RendererGoneDetails;
   outcome: RendererRecoveryOutcome;
   /** Non-clean renderer exits inside the crash-loop window, this one included. */
   crashesInWindow: number;
 }>;
+
+/** A scheduled callback the caller can cancel; the adapter unrefs it. */
+export type RendererRecoveryTimer = Readonly<{ cancel: () => void }>;
 
 export type RendererRecoveryDependencies = Readonly<{
   isCurrentWindow: boolean;
@@ -50,10 +53,20 @@ export type RendererRecoveryDependencies = Readonly<{
   now: () => number;
   /** Wall clock of this process launch. */
   launchStartedAt: number;
+  /** Injected scheduler, so cooldown and budget expiry run without real sleeps. */
+  scheduleTimer: (delayMs: number, onElapsed: () => void) => RendererRecoveryTimer;
   reload: () => void;
-  /** Restarts the app through the ordinary shutdown path. */
+  /**
+   * Restarts the app through the ordinary shutdown path, with the quit already
+   * confirmed: a second confirmation dialog would sit between the crash loop and
+   * the restart.
+   */
   relaunch: () => void;
-  /** Ends the app without restarting; only the crash-loop guard uses it. */
+  /**
+   * Ends the app without restarting, also pre-confirmed. The guard's Quit answer
+   * is a decision the user already made, and the window has nothing left to ask
+   * with; a cancellable second dialog would leave a dead renderer behind.
+   */
   quit: () => void;
   /** Asks the user whether to restart again; only the crash-loop guard uses it. */
   askRestart: () => Promise<"restart" | "quit">;
@@ -78,8 +91,11 @@ export const RELAUNCH_GUARD_WINDOW_MS = 5 * 60_000;
 /**
  * How long a decided restart may take to actually end this process. The shutdown
  * it starts is bounded, but a restart that never lands must not become the
- * permanent black window this policy exists to remove: past this budget the
- * decision is cleared, so the next crash reaches the guard again.
+ * permanent black window this policy exists to remove.
+ *
+ * This budget is enforced by a timer armed with the decision, not by the next
+ * `render-process-gone`: nobody reloads the dead renderer after a restart is
+ * decided, so no further event would ever arrive to check it.
  */
 export const RELAUNCH_SETTLE_BUDGET_MS = 30_000;
 
@@ -103,11 +119,20 @@ export const CRASH_LOOP_THRESHOLD = 3;
 /** Tracks the last reload timestamp. */
 let lastReloadTimestamp = 0;
 
+/**
+ * The cooldown reload waiting to fire. It must be cancellable: a reload that
+ * lands after a restart was decided would start a renderer during shutdown.
+ */
+let pendingReload: RendererRecoveryTimer | null = null;
+
+/** The watchdog for a decided restart that never ended this process. */
+let pendingRestartWatchdog: RendererRecoveryTimer | null = null;
+
 /** Non-clean crash timestamps inside the current sliding window, oldest first. */
 let recentCrashTimestamps: number[] = [];
 
-/** Wall clock of a decided restart whose shutdown has not ended the process yet. */
-let restartDecisionAt: number | null = null;
+/** The decided restart (or guard prompt) whose exit has not happened yet. */
+let restartDecision: { at: number; details: RendererGoneDetails } | null = null;
 
 /**
  * The marker found on disk the first time this launch had to decide, cached so
@@ -121,8 +146,12 @@ let priorRelaunchMarker: RendererRelaunchMarker | null | undefined;
  */
 export function _resetRendererRecoveryForTest(): void {
   lastReloadTimestamp = 0;
+  pendingReload?.cancel();
+  pendingReload = null;
+  pendingRestartWatchdog?.cancel();
+  pendingRestartWatchdog = null;
   recentCrashTimestamps = [];
-  restartDecisionAt = null;
+  restartDecision = null;
   priorRelaunchMarker = undefined;
 }
 
@@ -158,6 +187,53 @@ function relaunchAlreadyFailed(
 }
 
 /**
+ * A restart that never ended this process: the window is still black and no
+ * further crash will arrive, because nothing reloads the dead renderer. Clear the
+ * decision, say so, and reload — the next crash then re-enters the policy and the
+ * guard becomes reachable.
+ */
+function abandonStalledRestart(
+  dependencies: RendererRecoveryDependencies,
+): void {
+  const decision = restartDecision;
+  restartDecision = null;
+  pendingRestartWatchdog?.cancel();
+  pendingRestartWatchdog = null;
+  if (!decision) return;
+  dependencies.log({
+    event: "rendererCrashLoopStalled",
+    details: decision.details,
+    outcome: "reload",
+    crashesInWindow: 0,
+  });
+  reloadNow(dependencies);
+}
+
+/** Arm the watchdog that abandons a restart which never ends the process. */
+function armRestartWatchdog(dependencies: RendererRecoveryDependencies): void {
+  pendingRestartWatchdog?.cancel();
+  pendingRestartWatchdog = dependencies.scheduleTimer(
+    RELAUNCH_SETTLE_BUDGET_MS,
+    () => {
+      pendingRestartWatchdog = null;
+      abandonStalledRestart(dependencies);
+    },
+  );
+}
+
+/** Cancel any cooldown reload: a decided restart owns the window until it exits. */
+function cancelPendingReload(): void {
+  pendingReload?.cancel();
+  pendingReload = null;
+}
+
+function reloadNow(dependencies: RendererRecoveryDependencies): void {
+  cancelPendingReload();
+  lastReloadTimestamp = dependencies.now();
+  dependencies.reload();
+}
+
+/**
  * Decide what an unexpected renderer exit means while its owning app window is
  * live: reload for an isolated crash, relaunch the app for a crash loop, and ask
  * the user when the relaunch already failed the same way.
@@ -168,22 +244,17 @@ export function recoverRendererAfterGone(
 ): RendererRecoveryOutcome {
   const now = dependencies.now();
 
-  if (restartDecisionAt !== null) {
-    if (now - restartDecisionAt < RELAUNCH_SETTLE_BUDGET_MS) {
-      // The restart owns this burst; a second decision here would stack another
-      // shutdown on top of the one already running.
-      dependencies.log({
-        event: "rendererProcessGone",
-        details,
-        outcome: "none",
-        crashesInWindow: recentCrashTimestamps.length,
-      });
-      return "none";
-    }
-    // The restart was decided but never ended the process. Whatever blocked it,
-    // the window must not stay black, so the decision is dropped and this crash
-    // is judged on its own.
-    restartDecisionAt = null;
+  if (restartDecision !== null) {
+    // The restart owns this burst; a second decision here would stack another
+    // shutdown on top of the one already running. The watchdog, not this event,
+    // decides when that restart has failed to happen.
+    dependencies.log({
+      event: "rendererProcessGone",
+      details,
+      outcome: "none",
+      crashesInWindow: recentCrashTimestamps.length,
+    });
+    return "none";
   }
 
   if (!recoveryApplies(details, dependencies)) {
@@ -212,12 +283,16 @@ export function recoverRendererAfterGone(
     outcome: "reload",
     crashesInWindow,
   });
+  cancelPendingReload();
   const elapsed = now - lastReloadTimestamp;
   lastReloadTimestamp = now;
   if (elapsed < CRASH_COOLDOWN_MS) {
     // Delay the reload instead of spinning, but keep it short: the user sees a
     // brief blank rather than a frozen app.
-    setTimeout(() => dependencies.reload(), CRASH_COOLDOWN_MS - elapsed);
+    pendingReload = dependencies.scheduleTimer(CRASH_COOLDOWN_MS - elapsed, () => {
+      pendingReload = null;
+      dependencies.reload();
+    });
   } else {
     dependencies.reload();
   }
@@ -239,9 +314,13 @@ function recoverRendererCrashLoop(
   if (priorRelaunchMarker === undefined) {
     priorRelaunchMarker = dependencies.readRelaunchMarker();
   }
-  // This decision owns the burst until the process actually ends.
-  restartDecisionAt = now;
+  // This decision owns the burst until the process actually ends, and any
+  // cooldown reload from the crashes before it must not start a renderer during
+  // the shutdown this decision begins.
+  cancelPendingReload();
+  restartDecision = { at: now, details };
   recentCrashTimestamps = [];
+  armRestartWatchdog(dependencies);
 
   const restart = () => {
     dependencies.writeRelaunchMarker({ at: now, reason: details.reason });

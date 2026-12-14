@@ -108,8 +108,7 @@ import { createWorkPanelRuntime } from "./bootstrap/work-panel";
 import { createCloseBehaviorRuntime } from "./bootstrap/close-behavior";
 import { activeWorkMessages } from "./plugin-active-work";
 import { registerShutdownHandlers } from "./bootstrap/shutdown";
-import { createRendererCrashRecovery } from "./renderer-crash-recovery";
-import { requestRendererCrashRelaunch } from "./renderer-crash-relaunch";
+import { createRendererCrashRecoveryForApp } from "./renderer-crash-recovery";
 import { stripWinLongPrefix } from "./path-utils";
 // Native resize streams can pause briefly while the pointer crosses a display
 // scale boundary. Keep recovery out of that gesture and only run it after the
@@ -233,19 +232,18 @@ const logger = new Logger(
  */
 const processStartedAt = Date.now();
 
-const rendererCrashRecovery = createRendererCrashRecovery({
+const rendererCrashRecovery = createRendererCrashRecoveryForApp({
   dataDir,
   launchStartedAt: processStartedAt,
   getLocale: () => mainState.updaterLocale || app.getLocale(),
   quitting: () => mainState.quitting,
   logger,
-  relaunch: () =>
-    requestRendererCrashRelaunch({
-      confirmQuit: () => {
-        shutdownState.quitConfirmed = true;
-      },
-      quit: () => app.quit(),
-    }),
+  // Both crash-loop exits are pre-confirmed: the guard's dialog is the decision,
+  // and a dead renderer cannot host the ordinary quit confirmation. Cancelling
+  // that would leave the window black with nothing left to decide again.
+  confirmQuit: () => {
+    shutdownState.quitConfirmed = true;
+  },
 });
 
 /**

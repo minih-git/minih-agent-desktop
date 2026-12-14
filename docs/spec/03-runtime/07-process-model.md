@@ -140,8 +140,12 @@ The restart writes `<data_dir>/renderer-crash-relaunch.json` with the time and
 exit reason, so the next launch can tell a restart that helped from one that did
 not: a loop inside 5 minutes of a marker attributed to this launch shows the
 native Restart / Quit dialog and no automatic restart follows a refused dialog. A
-restart whose shutdown does not end the process within 30 s is abandoned, so the
-next crash reloads the window instead of leaving it black.
+restart (or guard dialog) whose shutdown does not end the process within 30 s is
+abandoned by a timer armed with the decision — no further `render-process-gone`
+would arrive to notice it — and the window is reloaded instead of staying black.
+Both exits mark the quit as already confirmed, so neither can be intercepted by
+the ordinary quit confirmation, whose cancellation would leave a dead renderer
+behind with nothing left to decide.
 The next launch that holds the single-instance lock writes one diagnostics
 line for dumps newer than `crash-dumps.json`. Crashpad records
 Chromium-process crashes (main, renderer, GPU, utility); a renderer crash the
