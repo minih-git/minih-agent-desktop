@@ -1,24 +1,44 @@
 /**
- * [INPUT]: 无外部模块依赖；一个已返回的 `Response`。
- * [OUTPUT]: `readResponseBody`（读完并丢弃）/ `readResponseJson` / `readResponseText` / `readResponseExcerpt`。
+ * [INPUT]: 无外部模块依赖；一个已返回的 `Response`，或一个用来中止请求的 `AbortController`。
+ * [OUTPUT]: `readResponseBody` / `readResponseJson` / `readResponseText` / `readResponseExcerpt` /
+ *           `abandonResponse`.
  * [POS]: 主进程 `fetch`（Electron `net.fetch`）响应体的唯一处理点。
  *
  * Why this exists: on desktop Chromium a `net.fetch` response body arrives through
  * a data-pipe allocation of 2 MB, mapped read-only in this process. Measured on
- * this build (12 round trips per shape, `global.gc()` after):
+ * this build: N = 100 requests per shape, `global.gc()` three times before reading
+ * the count (so a collected `Response` cannot be mistaken for a released pipe):
  *
- * | shape                        | 2 MB RO regions leaked |
- * | ---------------------------- | ---------------------- |
- * | never touched                | one per request        |
- * | `response.body.cancel()`     | one per request        |
- * | drained / `text()` / `arrayBuffer()` | none           |
+ * | shape                                          | 2 MB RO regions after 100 requests |
+ * | ---------------------------------------------- | ---------------------------------- |
+ * | never touched                                  | 97-98                              |
+ * | `response.body.cancel()`                       | 100                                |
+ * | aborted mid-body (`AbortController.abort()`)    | 0                                  |
+ * | drained / `text()` / `arrayBuffer()`            | 0                                  |
  *
- * So a status-only branch that "just cancels the body" still leaks — the pipe is
- * only released by reading it to the end. Every Main-side response therefore has
- * to be read here, and `readResponseBody` is the way to say "the status was the
- * whole answer, throw the bytes away".
+ * So a status-only branch that "just cancels the body" still leaks, one 2 MB
+ * mapping per request — cancelling does not release the pipe, only reading the
+ * body to its end does. V8 never sees the cost, so nothing collects it either.
+ * A request that is *aborted* does release its pipe, which is why the MCP
+ * transport's timeout/close paths are not part of this leak.
+ *
+ * Every Main-side response therefore ends in one of these helpers.
+ *
+ * `abandonResponse` is the deliberate exception: a body too large to read (an
+ * untrusted server answering with gigabytes) must be *rejected* rather than
+ * downloaded, and the best way to do that is to abort the request, which
+ * releases the pipe instead of leaking it. Bounded download always wins over a
+ * wasted 2 MB.
+ *
+ * Scope, measured — do not read this file as the whole story. A long-lived SSE
+ * body drained one small chunk per second leaks nothing (0 regions over 20 s),
+ * and Main-to-renderer IPC leaks nothing either, at 2 KB or at 1 MB per message.
+ * The live process still accumulates about one 2 MB read-only `SM=SHM` region per
+ * second, and those regions are virtual only: a 15 000-region process shows
+ * 29.6 GB of shared-memory address space against 1.5 MB resident. So this module
+ * fixes a real per-request leak on the Main `fetch` paths; it is not a claim to
+ * have explained that per-second growth.
  */
-
 /** Read a body to the end and discard it. Never throws, never leaves a pipe mapped. */
 export async function readResponseBody(response: Response): Promise<void> {
   if (!response.body) {
@@ -69,5 +89,27 @@ export async function readResponseExcerpt(
     return text.slice(0, maxChars);
   } catch {
     return "";
+  }
+}
+
+/**
+ * Give up on a response body that must not be read to its end: for an untrusted
+ * server answering with gigabytes, a full download is the bug we are refusing.
+ * Aborting the request releases the 2 MB data pipe (measured: 0 of 100 requests
+ * leaked a region), unlike `body.cancel()`, which leaks every time — so pass the
+ * request's controller whenever the caller has one.
+ */
+export async function abandonResponse(
+  response: Response,
+  controller?: AbortController,
+): Promise<void> {
+  if (controller) {
+    controller.abort();
+    return;
+  }
+  try {
+    await response.body?.cancel();
+  } catch {
+    // The body is already gone; abandoning is best effort either way.
   }
 }

@@ -8,7 +8,7 @@ import {
   resolveMcpStdioLaunch,
 } from "./mcp-stdio-launch.ts";
 import { userLookupPath } from "./user-login-path.ts";
-import { readResponseBody } from "./http-response-body.ts";
+import { abandonResponse, readResponseBody } from "./http-response-body.ts";
 
 /** MCP revision we advertise during the handshake. */
 export const MCP_PROTOCOL_VERSION = "2025-06-18";
@@ -287,14 +287,14 @@ function parseSseMessages(body: string): JsonRpcMessage[] {
 }
 
 
-async function readBoundedHttpBody(response: Response): Promise<string> {
+async function readBoundedHttpBody(response: Response, controller?: AbortController): Promise<string> {
   const contentLength = Number(response.headers.get("content-length"));
   if (Number.isFinite(contentLength) && contentLength > MAX_HTTP_RESPONSE_BYTES) {
-    try {
-      await readResponseBody(response);
-    } catch {
-      // The response is already rejected; cancellation is best effort.
-    }
+    // Reject the declared size instead of downloading it: an unbounded read
+    // from an untrusted server would only be stopped by the request timeout,
+    // which turns a clean size error into a timeout. Aborting releases the
+    // body's data pipe, so this branch does not leak.
+    await abandonResponse(response, controller);
     throw mcpError("LIMIT_EXCEEDED", "mcp server response is too large");
   }
   if (!response.body) return "";
@@ -308,7 +308,8 @@ async function readBoundedHttpBody(response: Response): Promise<string> {
       if (!value) continue;
       bytes += value.byteLength;
       if (bytes > MAX_HTTP_RESPONSE_BYTES) {
-        await reader.cancel();
+        // Bounded rejection for a chunked body that never declared its size.
+        await abandonResponse(response, controller);
         throw mcpError("LIMIT_EXCEEDED", "mcp server response is too large");
       }
       chunks.push(value);
@@ -334,14 +335,14 @@ async function readBoundedHttpBody(response: Response): Promise<string> {
 async function streamSseMessages(
   response: Response,
   onMessage: (message: JsonRpcMessage) => void,
+  controller?: AbortController,
 ): Promise<void> {
   const contentLength = Number(response.headers.get("content-length"));
   if (Number.isFinite(contentLength) && contentLength > MAX_HTTP_RESPONSE_BYTES) {
-    try {
-      await readResponseBody(response);
-    } catch {
-      // The response is already rejected; cancellation is best effort.
-    }
+    // Same rule as `readBoundedHttpBody`: refuse the declared size, do not
+    // stream it. A streamable-HTTP server is exactly the case that would
+    // otherwise hold the connection until the timeout.
+    await abandonResponse(response, controller);
     throw mcpError("LIMIT_EXCEEDED", "mcp server response is too large");
   }
   if (!response.body) return;
@@ -365,7 +366,10 @@ async function streamSseMessages(
       if (!value) continue;
       bytes += value.byteLength;
       if (bytes > MAX_HTTP_RESPONSE_BYTES) {
-        await reader.cancel();
+        // Same decision as the declared-size branch above: preserve the bounded
+        // rejection. Aborting releases the data pipe; a bare `reader.cancel()`
+        // would leave it mapped.
+        await abandonResponse(response, controller);
         throw mcpError("LIMIT_EXCEEDED", "mcp server response is too large");
       }
       buffer += decoder.decode(value, { stream: true });
@@ -491,10 +495,10 @@ function createHttpTransport(
             // on its own schedule (gitmcp.io answers in ~2s and closes ~12s
             // later). Dispatching each event as it lands keeps that wait out of
             // the caller's timeout budget.
-            await streamSseMessages(response, handlers.onMessage);
+            await streamSseMessages(response, handlers.onMessage, controller);
             return;
           }
-          const body = await readBoundedHttpBody(response);
+          const body = await readBoundedHttpBody(response, controller);
           if (!body.trim()) return;
           const parsed = JSON.parse(body) as JsonRpcMessage | JsonRpcMessage[];
           for (const entry of Array.isArray(parsed) ? parsed : [parsed]) handlers.onMessage(entry);
