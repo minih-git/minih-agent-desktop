@@ -18986,9 +18986,11 @@ plugin-form fixtures in an isolated temporary directory at runtime.
   app shutdown, stale windows, destroyed contents, future Electron reasons, the
   per-crash reload cooldown, a crash burst restarting the app exactly once, no
   second restart while that one is in flight, crashes spaced outside the window
-  never reading as a loop, a decided restart that never ends the process becoming
-  a reload again instead of a permanent black window, and the relaunch guard
-  answering Restart / Quit (including stale and unrelated markers).
+  never reading as a loop, a pending cooldown reload cancelled when the burst
+  becomes a restart, a decided restart (and an unanswered guard dialog) becoming a
+  reload again through a timer instead of a permanent black window, both exits
+  registering the quit as already confirmed before they act, and the relaunch
+  guard answering Restart / Quit (including stale and unrelated markers).
 
 #### E2E-AGENT-alt-enter-steers-active-turn: Enter follows up and Alt+Enter steers the active turn
 

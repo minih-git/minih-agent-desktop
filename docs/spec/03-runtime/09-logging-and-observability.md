@@ -90,8 +90,10 @@ The application categories are:
   entry with the Electron exit `reason`, `exitCode`, `outcome`
   (`reload` / `relaunch` / `prompt` / `none`) and `crashesInWindow`. A crash loop
   that restarts the app also records one `renderer.crash.loop` error with the
-  same counts, so the restart reads apart from the reloads before it. Clean exits
-  are informational; unexpected exits are warnings.
+  same counts, so the restart reads apart from the reloads before it. A decided
+  restart (or guard dialog) whose shutdown never ends the process records one
+  `renderer.crash.loop.stalled` error when its 30 s budget expires and the window
+  is reloaded. Clean exits are informational; unexpected exits are warnings.
 
 - `runtime` — host/sidecar lifecycle, uncategorized child output, and
   main-process `uncaughtException` / `unhandledRejection` records
