@@ -170,6 +170,17 @@ export const en = {
     loadingView: "Loading view…",
     uiCrashed: "Something went wrong with the interface",
   },
+  /**
+   * Native dialog for a renderer that keeps crashing after an automatic restart.
+   * The window cannot draw anything in that state, so the prompt lives here.
+   */
+  rendererCrash: {
+    title: "Minih-Agent-Desktop keeps crashing",
+    body:
+      "Restarting the app did not fix it, so something on this machine is breaking the window. Try a restart; if it keeps happening, quit and start the app again later. Nothing was deleted.",
+    restart: "Restart again",
+    quit: "Quit",
+  },
   startup: {
     slowTitle: "Still starting…",
     slowBody: "Minih-Agent-Desktop is taking longer than usual to reach your local service. It may still finish on its own — you can wait, or collect the logs first.",

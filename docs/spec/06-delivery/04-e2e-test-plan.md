@@ -18983,7 +18983,11 @@ plugin-form fixtures in an isolated temporary directory at runtime.
 - **Milestone**: Post-M6 desktop shell maintenance
 - **Status**: Automated by `pnpm test:e2e:layout` with CDP `Page.crash`; the
   deterministic `renderer-recovery.test.mjs` covers clean exit, accepted close,
-  app shutdown, stale windows, destroyed contents, and future Electron reasons.
+  app shutdown, stale windows, destroyed contents, future Electron reasons, the
+  per-crash reload cooldown, a crash burst restarting the app exactly once, no
+  second restart while that one is in flight, crashes spaced outside the window
+  never reading as a loop, and the relaunch guard answering Restart / Quit
+  (including stale and unrelated markers).
 
 #### E2E-AGENT-alt-enter-steers-active-turn: Enter follows up and Alt+Enter steers the active turn
 

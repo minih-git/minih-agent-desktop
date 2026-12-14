@@ -4002,6 +4002,16 @@ importConfirm: "가져온 확장은 에이전트 프로세스 안에서 에이�
       dismiss: "닫기",
     },
   },
+  /**
+   * Native dialog for a renderer that keeps crashing after an automatic restart.
+   * The window cannot draw anything in that state, so the prompt lives here.
+   */
+  rendererCrash: {
+    title: "Minih-Agent-Desktop이 계속 충돌합니다",
+    body: "앱을 다시 시작해도 해결되지 않았으니 이 컴퓨터에서 창을 망가뜨리는 것이 있습니다. 한 번 더 다시 시작해 보세요. 계속되면 앱을 종료했다가 나중에 다시 열어 주세요. 삭제된 내용은 없습니다.",
+    restart: "다시 시작",
+    quit: "종료",
+  }
 } satisfies EnglishCatalog;
 
 export default ko;

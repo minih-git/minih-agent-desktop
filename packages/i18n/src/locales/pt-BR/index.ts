@@ -3935,6 +3935,16 @@ export const ptBR = {
       continue: "Continuar",
       dismiss: "Dispensar"
     }
+  },
+  /**
+   * Native dialog for a renderer that keeps crashing after an automatic restart.
+   * The window cannot draw anything in that state, so the prompt lives here.
+   */
+  rendererCrash: {
+    title: "O Minih-Agent-Desktop está sempre falhando",
+    body: "Reiniciar o aplicativo não resolveu, então algo nesta máquina está quebrando a janela. Tente reiniciar mais uma vez; se continuar, saia e abra o aplicativo de novo depois. Nada foi apagado.",
+    restart: "Reiniciar novamente",
+    quit: "Sair",
   }
 } satisfies EnglishCatalog;
 

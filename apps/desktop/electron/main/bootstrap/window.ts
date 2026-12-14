@@ -42,7 +42,7 @@ import {
   usesWindows11NativeCorners,
 } from "../window-native-corners";
 import { applyMainWindowBackground, macosWindowSurfaceOptions, mainWindowBackgroundOptions } from "../window-background";
-import { recoverRendererAfterGone } from "../renderer-recovery";
+import type { RendererCrashRecovery } from "../renderer-crash-recovery";
 
 function windowsIconPath(): string | undefined {
   if (process.platform !== "win32") return undefined;
@@ -111,6 +111,8 @@ export type WindowLifecycleDependencies = {
   browserHost: BrowserHost;
   pluginViews: PluginViewHost;
   logger: Pick<Logger, "app">;
+  /** Reload vs. relaunch vs. ask, for an unexpected renderer exit (see renderer-recovery.ts). */
+  rendererCrashRecovery: RendererCrashRecovery;
 };
 
 export async function createWindow({
@@ -135,6 +137,7 @@ export async function createWindow({
   browserHost,
   pluginViews,
   logger,
+  rendererCrashRecovery,
 }: WindowLifecycleDependencies): Promise<void> {
 
   windowState.notificationViewingSessionId = null;
@@ -522,32 +525,14 @@ export async function createWindow({
     windowState.notificationViewingSessionId = null;
     if (windowState.mainWindow === window) resetMenuRendererReady(window);
   });
-  window.webContents.on("render-process-gone", (_event, details) => {
+  window.webContents.on("render-process-gone", () => {
     windowState.notificationViewingSessionId = null;
-    recoverRendererAfterGone(details, {
-      isCurrentWindow: windowState.mainWindow === window,
-      quitting: windowState.quitting,
-      windowCloseAccepted,
-      windowDestroyed: window.isDestroyed(),
-      webContentsDestroyed: window.webContents.isDestroyed(),
-      reload: () => window.webContents.reload(),
-      log: (rendererDetails, reloaded) => {
-        logger.app(
-          "diagnostics",
-          rendererDetails.reason === "clean-exit" ? "info" : "warn",
-          "renderer process exited",
-          {
-            event: "rendererProcessGone",
-            data: {
-              reason: rendererDetails.reason,
-              exitCode: rendererDetails.exitCode,
-              reloaded,
-            },
-          },
-        );
-      },
-    });
   });
+  rendererCrashRecovery.watch(
+    window,
+    () => windowCloseAccepted,
+    () => windowState.mainWindow === window,
+  );
 
   // Devtools shortcut, gated on developer mode. Frameless windows get no
   // default binding, and Windows/Linux run with the application menu set to

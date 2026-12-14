@@ -3997,6 +3997,16 @@ importConfirm: "İçe aktarılan uzantılar ajan sürecinde, ajanın kendi araç
       dismiss: "Kapat",
     },
   },
+  /**
+   * Native dialog for a renderer that keeps crashing after an automatic restart.
+   * The window cannot draw anything in that state, so the prompt lives here.
+   */
+  rendererCrash: {
+    title: "Minih-Agent-Desktop sürekli çöküyor",
+    body: "Uygulamayı yeniden başlatmak sorunu çözmedi, yani bu makinede pencereyi bozan bir şey var. Bir kez daha yeniden başlatmayı deneyin; sürerse uygulamadan çıkıp daha sonra tekrar açın. Hiçbir şey silinmedi.",
+    restart: "Yeniden başlat",
+    quit: "Çık",
+  }
 } satisfies EnglishCatalog;
 
 export default tr;

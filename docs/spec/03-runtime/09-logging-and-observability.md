@@ -87,9 +87,11 @@ The application categories are:
   is therefore not reported as the previous app run aborting. A scan failure is
   one `crashDumpReportFailed` warn and never blocks the first window (D602).
   Each renderer `render-process-gone` event records one `renderer.process.gone`
-  entry with the Electron exit `reason` and `exitCode`, plus whether the current
-  main window was reloaded. Clean exits are informational; unexpected exits are
-  warnings.
+  entry with the Electron exit `reason`, `exitCode`, `outcome`
+  (`reload` / `relaunch` / `prompt` / `none`) and `crashesInWindow`. A crash loop
+  that restarts the app also records one `renderer.crash.loop` error with the
+  same counts, so the restart reads apart from the reloads before it. Clean exits
+  are informational; unexpected exits are warnings.
 
 - `runtime` — host/sidecar lifecycle, uncategorized child output, and
   main-process `uncaughtException` / `unhandledRejection` records

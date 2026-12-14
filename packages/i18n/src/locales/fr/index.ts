@@ -3961,6 +3961,16 @@ sklm: {
       "continue": "Continuer",
       "dismiss": "Ignorer"
     }
+  },
+  /**
+   * Native dialog for a renderer that keeps crashing after an automatic restart.
+   * The window cannot draw anything in that state, so the prompt lives here.
+   */
+  "rendererCrash": {
+    "title": "Minih-Agent-Desktop plante sans arrêt",
+    "body": "Redémarrer l’application n’a rien changé : quelque chose sur cette machine casse la fenêtre. Essayez un nouveau redémarrage ; si cela continue, quittez et rouvrez l’application plus tard. Rien n’a été supprimé.",
+    "restart": "Redémarrer",
+    "quit": "Quitter"
   }
 } satisfies EnglishCatalog;
 
