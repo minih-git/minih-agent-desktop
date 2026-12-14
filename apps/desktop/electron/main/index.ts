@@ -108,6 +108,8 @@ import { createWorkPanelRuntime } from "./bootstrap/work-panel";
 import { createCloseBehaviorRuntime } from "./bootstrap/close-behavior";
 import { activeWorkMessages } from "./plugin-active-work";
 import { registerShutdownHandlers } from "./bootstrap/shutdown";
+import { createRendererCrashRecovery } from "./renderer-crash-recovery";
+import { requestRendererCrashRelaunch } from "./renderer-crash-relaunch";
 import { stripWinLongPrefix } from "./path-utils";
 // Native resize streams can pause briefly while the pointer crosses a display
 // scale boundary. Keep recovery out of that gesture and only run it after the
@@ -223,6 +225,28 @@ const logger = new Logger(
   isDevelopmentBuild ? "debug" : "info",
   { mirrorConsole: isDevelopmentBuild },
 );
+
+/**
+ * The launch instant the renderer crash guard measures against. Read once so a
+ * crash inside the guard window is attributable to one launch, not to whenever
+ * the first crash happened.
+ */
+const processStartedAt = Date.now();
+
+const rendererCrashRecovery = createRendererCrashRecovery({
+  dataDir,
+  launchStartedAt: processStartedAt,
+  getLocale: () => mainState.updaterLocale || app.getLocale(),
+  quitting: () => mainState.quitting,
+  logger,
+  relaunch: () =>
+    requestRendererCrashRelaunch({
+      confirmQuit: () => {
+        shutdownState.quitConfirmed = true;
+      },
+      quit: () => app.quit(),
+    }),
+});
 
 /**
  * A title written through host-core is durable, but a phone only hears about it
@@ -614,6 +638,7 @@ applicationLifecycle = createApplicationLifecycle({
   applyToggleWindowShortcut: applyToggleWindowShortcutForLifecycle,
   broadcastPluginPanelEvent,
   getHost,
+  rendererCrashRecovery,
 });
 const {
   applyDevelopmentBranding,

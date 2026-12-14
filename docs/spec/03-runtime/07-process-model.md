@@ -123,7 +123,7 @@ errors remain readable instead of becoming replacement characters.
 
 | Crash | Policy |
 |---|---|
-| Renderer crash | reload the current window after an unexpected renderer exit, unless the window is closing or the app is quitting; keep host/agent processes; same-host reload restores only live pending Plan/Goal approvals and their deadlines, not terminal cards |
+| Renderer crash | reload the current window after an isolated unexpected renderer exit, unless the window is closing or the app is quitting; keep host/agent processes; same-host reload restores only live pending Plan/Goal approvals and their deadlines, not terminal cards. Three or more non-clean exits inside 60 s are a crash loop: reloading stops and the whole app restarts through the ordinary shutdown, because a browser process that cannot allocate the renderer's image-decode shared memory never recovers through a reload. A crash loop inside 5 minutes of a relaunch for the same exit reason shows a native Restart / Quit dialog instead of restarting again |
 | Rust host crash | mark app degraded, interrupt pending/queued/running approval work, keep pending sessions in their contract mode (Plan or Goal) and already-approved sessions in Agent, attempt restart host, and fail active sessions closed |
 | Node agent crash | abort active turns and live approval waiters/queue entries, keep pending sessions in their contract mode, preserve already-approved Agent mode in Rust, restart sidecar, and never replay an execution; the sidecar's stderr tail is classified at exit — a V8 heap-exhaustion banner settles the owning turn as `AGENT_SIDECAR_OOM`, any other unexpected exit as `AGENT_SIDECAR_CRASHED` (issue #1077) |
 | Electron main crash | full app exit |
@@ -131,9 +131,17 @@ errors remain readable instead of becoming replacement characters.
 Crashpad is started local-only (`uploadToServer: false`) before `ready`, and
 dumps are stored under `<data_dir>/crash-dumps` (D602) so a
 `MINIH_AGENT_DATA_DIR` profile does not share dumps with another installation.
-An unexpected renderer exit records its reason and exit code, then reloads the
-current main window when it is still live. A clean renderer exit and an accepted
-window close do not trigger recovery.
+An unexpected renderer exit records its reason, exit code, the decision taken
+(`reload`, `relaunch`, `prompt`, or `none`) and how many non-clean exits fell
+inside the 60 s window. `renderer.process.gone` covers the reload and no-op
+decisions; `renderer.crashLoop` records a loop with its restart count. A clean
+renderer exit and an accepted window close do not trigger recovery.
+The restart writes `<data_dir>/renderer-crash-relaunch.json` with the time and
+exit reason, so the next launch can tell a restart that helped from one that did
+not: a loop inside 5 minutes of a marker attributed to this launch shows the
+native Restart / Quit dialog and no automatic restart follows a refused dialog. A
+restart whose shutdown does not end the process within 30 s is abandoned, so the
+next crash reloads the window instead of leaving it black.
 The next launch that holds the single-instance lock writes one diagnostics
 line for dumps newer than `crash-dumps.json`. Crashpad records
 Chromium-process crashes (main, renderer, GPU, utility); a renderer crash the

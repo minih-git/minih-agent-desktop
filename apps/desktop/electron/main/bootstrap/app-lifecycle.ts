@@ -32,6 +32,7 @@ import { syncPluginDisplayLocale } from "../plugin-display-locale";
 import { createPowerSaveBlockerController } from "../keep-awake";
 import type { PluginAppearance } from "../../shared/plugin-panel-chrome";
 import { followOsAppearance, resolvePluginPanelBase } from "./appearance-os-follow";
+import type { RendererCrashRecovery } from "../renderer-crash-recovery";
 
 export type ApplicationLifecycleState = {
   windowCreationPromise: Promise<void> | null;
@@ -78,6 +79,11 @@ export type ApplicationLifecycleDependencies = {
   broadcastPluginPanelEvent: (event: string, payload: unknown) => void;
   getHost: () => HostProcess | null;
   getRunningSessionIds: () => Iterable<string>;
+  /**
+   * The renderer crash policy: an isolated crash reloads, a crash loop restarts
+   * the app, and a failed restart asks the user.
+   */
+  rendererCrashRecovery: RendererCrashRecovery;
 };
 
 export function createApplicationLifecycle({
@@ -111,6 +117,7 @@ export function createApplicationLifecycle({
   broadcastPluginPanelEvent,
   getHost,
   getRunningSessionIds,
+  rendererCrashRecovery,
 }: ApplicationLifecycleDependencies) {
   const traySessions = createTraySessions({
     getHost,
@@ -350,6 +357,7 @@ export function createApplicationLifecycle({
       browserHost,
       pluginViews,
       logger,
+      rendererCrashRecovery,
     });
   }
 

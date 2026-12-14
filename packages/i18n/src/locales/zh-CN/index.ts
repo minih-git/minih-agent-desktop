@@ -4117,6 +4117,16 @@ sklm: {
       dismiss: "关闭",
     },
   },
+  /**
+   * Native dialog for a renderer that keeps crashing after an automatic restart.
+   * The window cannot draw anything in that state, so the prompt lives here.
+   */
+  rendererCrash: {
+    title: "Minih-Agent-Desktop 反复崩溃",
+    body: "重启应用没能解决，说明这台机器上有东西在破坏窗口。可以再重启一次；如果还是这样，先退出，稍后再打开应用。没有删除任何内容。",
+    restart: "再次重启",
+    quit: "退出",
+  }
 } satisfies EnglishCatalog;
 
 export default zhCN;
