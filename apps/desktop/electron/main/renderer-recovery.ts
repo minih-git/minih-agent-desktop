@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 无外部模块依赖；状态与副作用（时钟、reload/relaunch/quit、崩溃标记持久化、日志）全部由调用方注入。
- * [OUTPUT]: `recoverRendererAfterGone` —— 渲染进程退出后的唯一决策（reload / relaunch / 询问用户）。
+ * [OUTPUT]: `recoverRendererAfterGone` —— 渲染进程退出后的唯一决策（reload / relaunch / prompt / none）。
  * [POS]: 主进程渲染进程崩溃策略的判定点。`renderer-crash-recovery.ts` 把它接到
  *   `render-process-gone` 事件并注入 Electron 副作用；本文件不持有窗口、进程或磁盘句柄，
  *   因此能在 `node --test` 中用假时钟覆盖每个决策分支。
@@ -24,7 +24,7 @@ export type RendererRelaunchMarker = Readonly<{
 }>;
 
 /**
- * - `none`: nothing ran (clean exit, dying window, app quitting, relaunch already pending).
+ * - `none`: nothing ran (clean exit, dying window, app quitting, restart pending).
  * - `reload`: the renderer is reloaded; an isolated crash is handled in place.
  * - `relaunch`: the whole app restarts, because only a new browser process
  *   clears a shared-memory failure in the browser process.
@@ -76,6 +76,14 @@ export const RELAUNCH_ATTRIBUTION_WINDOW_MS = 2 * 60_000;
 export const RELAUNCH_GUARD_WINDOW_MS = 5 * 60_000;
 
 /**
+ * How long a decided restart may take to actually end this process. The shutdown
+ * it starts is bounded, but a restart that never lands must not become the
+ * permanent black window this policy exists to remove: past this budget the
+ * decision is cleared, so the next crash reaches the guard again.
+ */
+export const RELAUNCH_SETTLE_BUDGET_MS = 30_000;
+
+/**
  * Minimum milliseconds between automatic reloads. A renderer that crashes again
  * within this window is still reloaded, but the reload is delayed so the process
  * is not spinning in a tight crash loop.
@@ -98,8 +106,8 @@ let lastReloadTimestamp = 0;
 /** Non-clean crash timestamps inside the current sliding window, oldest first. */
 let recentCrashTimestamps: number[] = [];
 
-/** A relaunch (or its dialog) is in flight; further crashes must not decide again. */
-let relaunchPending = false;
+/** Wall clock of a decided restart whose shutdown has not ended the process yet. */
+let restartDecisionAt: number | null = null;
 
 /**
  * The marker found on disk the first time this launch had to decide, cached so
@@ -114,7 +122,7 @@ let priorRelaunchMarker: RendererRelaunchMarker | null | undefined;
 export function _resetRendererRecoveryForTest(): void {
   lastReloadTimestamp = 0;
   recentCrashTimestamps = [];
-  relaunchPending = false;
+  restartDecisionAt = null;
   priorRelaunchMarker = undefined;
 }
 
@@ -158,7 +166,27 @@ export function recoverRendererAfterGone(
   details: RendererGoneDetails,
   dependencies: RendererRecoveryDependencies,
 ): RendererRecoveryOutcome {
-  if (!recoveryApplies(details, dependencies) || relaunchPending) {
+  const now = dependencies.now();
+
+  if (restartDecisionAt !== null) {
+    if (now - restartDecisionAt < RELAUNCH_SETTLE_BUDGET_MS) {
+      // The restart owns this burst; a second decision here would stack another
+      // shutdown on top of the one already running.
+      dependencies.log({
+        event: "rendererProcessGone",
+        details,
+        outcome: "none",
+        crashesInWindow: recentCrashTimestamps.length,
+      });
+      return "none";
+    }
+    // The restart was decided but never ended the process. Whatever blocked it,
+    // the window must not stay black, so the decision is dropped and this crash
+    // is judged on its own.
+    restartDecisionAt = null;
+  }
+
+  if (!recoveryApplies(details, dependencies)) {
     dependencies.log({
       event: "rendererProcessGone",
       details,
@@ -168,7 +196,6 @@ export function recoverRendererAfterGone(
     return "none";
   }
 
-  const now = dependencies.now();
   recentCrashTimestamps = recentCrashTimestamps.filter(
     (timestamp) => now - timestamp < CRASH_LOOP_WINDOW_MS,
   );
@@ -212,9 +239,8 @@ function recoverRendererCrashLoop(
   if (priorRelaunchMarker === undefined) {
     priorRelaunchMarker = dependencies.readRelaunchMarker();
   }
-  // This decision owns the burst: a further crash must not stack another restart
-  // on top of the shutdown that is already running.
-  relaunchPending = true;
+  // This decision owns the burst until the process actually ends.
+  restartDecisionAt = now;
   recentCrashTimestamps = [];
 
   const restart = () => {
@@ -222,15 +248,17 @@ function recoverRendererCrashLoop(
     dependencies.relaunch();
   };
 
-  if (relaunchAlreadyFailed(details, priorRelaunchMarker, now, dependencies.launchStartedAt)) {
+  if (
+    relaunchAlreadyFailed(details, priorRelaunchMarker, now, dependencies.launchStartedAt)
+  ) {
     dependencies.log({
       event: "rendererCrashLoop",
       details,
       outcome: "prompt",
       crashesInWindow,
     });
-    // A prompt that cannot be answered must still leave the app usable on the
-    // next launch, so a rejected or failed dialog quits instead of reloading.
+    // A prompt nobody answers must still end with a usable app next launch, so a
+    // rejected or failed dialog quits instead of leaving a black window.
     const failClosed = () => dependencies.quit();
     void dependencies.askRestart().then((choice) => {
       if (choice === "restart") restart();

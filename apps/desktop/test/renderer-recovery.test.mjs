@@ -13,6 +13,7 @@ import {
   CRASH_LOOP_THRESHOLD,
   RELAUNCH_ATTRIBUTION_WINDOW_MS,
   RELAUNCH_GUARD_WINDOW_MS,
+  RELAUNCH_SETTLE_BUDGET_MS,
   _resetRendererRecoveryForTest,
   recoverRendererAfterGone,
 } from "../electron/main/renderer-recovery.ts";
@@ -278,5 +279,28 @@ describe("recoverRendererAfterGone", () => {
 
     assert.equal(calls.askRestart, 0, "past the guard window the burst is a new incident");
     assert.equal(calls.relaunch, 1);
+  });
+  it("reloads again when a decided restart never ends the process", () => {
+    mock.timers.enable({ apis: ["Date", "setTimeout"] });
+
+    const { calls, clock, dependencies } = recovery();
+    for (let index = 0; index < CRASH_LOOP_THRESHOLD; index++) {
+      recoverRendererAfterGone(crash, dependencies);
+      mock.timers.tick(500);
+      clock.now += 500;
+    }
+    assert.equal(calls.relaunch, 1, "the loop decided to restart");
+
+    // The shutdown hangs: no new process, the window stays black. Once the
+    // settle budget is spent the policy must act again instead of waiting
+    // forever, which is exactly the failure being fixed.
+    clock.now += RELAUNCH_SETTLE_BUDGET_MS + 1;
+    mock.timers.tick(RELAUNCH_SETTLE_BUDGET_MS + 1);
+    // Only the reloads this decision causes are asserted: the earlier crashes
+    // in the burst left their own cooldown timer behind.
+    const reloadsBefore = calls.reload;
+    assert.equal(recoverRendererAfterGone(crash, dependencies), "reload");
+    assert.equal(calls.reload, reloadsBefore + 1, "the window is shown something again");
+    assert.equal(calls.relaunch, 1, "and no second restart is stacked");
   });
 });
