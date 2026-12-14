@@ -688,6 +688,48 @@ test("an oversized remote mcp response fails closed", async (t) => {
   assert.equal(client.isConnected(), false);
 });
 
+test("an oversized content-length is refused without reading the body", async (t) => {
+  // A real server that declares 1 GB and then trickles 64 KB forever: reading
+  // the body can only end at the request timeout, so a TIMEOUT here would mean
+  // the declared size was not honoured. Only a size-guard-first client can
+  // answer LIMIT_EXCEEDED while almost nothing has crossed the wire.
+  let bytesWritten = 0;
+  const server = createServer((_req, res) => {
+    res.writeHead(200, {
+      "content-type": "application/json",
+      "content-length": String(1024 * 1024 * 1024),
+    });
+    const timer = setInterval(() => {
+      const chunk = Buffer.alloc(64 * 1024, 0x78);
+      bytesWritten += chunk.byteLength;
+      res.write(chunk);
+    }, 20);
+    res.on("close", () => clearInterval(timer));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+
+  const client = new McpServerClient({
+    pluginId: "com.example.remote",
+    rootPath: mkdtempSync(join(tmpdir(), "pi-mcp-http-")),
+    server: { id: "remote", transport: "http", url: `http://127.0.0.1:${port}/mcp` },
+    values: {},
+    connectTimeoutMs: 1_500,
+  });
+  t.after(() => client.close());
+  const startedAt = Date.now();
+  await assert.rejects(client.connect(), { code: "LIMIT_EXCEEDED" });
+  const elapsedMs = Date.now() - startedAt;
+  assert.equal(client.isConnected(), false);
+  // The old behaviour downloaded until the timeout; this must not.
+  assert.ok(elapsedMs < 1_000, `refusal waited ${elapsedMs}ms, so the body was read`);
+  assert.ok(
+    bytesWritten < 1024 * 1024,
+    `the server pushed ${bytesWritten} bytes, so the body was read`,
+  );
+});
+
 test("the stdio environment carries no host secrets", () => {
   process.env.PI_LEAKED_SECRET = "must-not-cross";
   try {
