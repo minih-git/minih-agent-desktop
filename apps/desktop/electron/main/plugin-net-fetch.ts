@@ -1,4 +1,5 @@
 import type { PluginNetFetchInput, PluginNetFetchResult } from "@minih-agent/plugin-sdk";
+import { readResponseBody, readResponseText } from "./http-response-body.ts";
 
 /** A single HTTP exchange. Transports must honor manual redirects and abort. */
 export type PluginFetchTransport = (url: string, init: RequestInit) => Promise<Response>;
@@ -51,11 +52,11 @@ export async function pluginNetFetch(
       const isRedirect = res.status >= 300 && res.status <= 399;
       const location = res.headers.get("location");
       if (isRedirect && redirect === "error") {
-        await res.body?.cancel();
+        await readResponseBody(res);
         throw failure("REDIRECT_DISALLOWED", "net.fetch redirect policy refused a 3xx response");
       }
       if (isRedirect && redirect === "follow" && location) {
-        await res.body?.cancel();
+        await readResponseBody(res);
         if (hop >= 5) throw failure("UNAVAILABLE", "too many redirects");
         const next = new URL(location, url);
         if (credential && next.origin !== new URL(url).origin) {
@@ -79,7 +80,7 @@ export async function pluginNetFetch(
         if (strip?.has(key.toLowerCase())) return;
         headers[key] = value;
       });
-      const bodyText = await res.text();
+      const bodyText = await readResponseText(res);
       return { url, result: { status: res.status, headers, bodyText } };
     }
   } catch (error) {

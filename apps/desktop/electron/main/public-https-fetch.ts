@@ -18,6 +18,7 @@ import {
   type PublicNetworkRoute,
 } from "@minih-agent/shared";
 import type { PinnedNetworkAddress } from "./public-https-direct";
+import { readResponseJson, readResponseText } from "./http-response-body.ts";
 
 const DEFAULT_TIMEOUT_MS = 8_000;
 const MAX_HOPS = 5;
@@ -343,7 +344,7 @@ export function createPublicHttpsClient(options: {
         continue;
       }
       if (!response.ok) throw new Error(`responded ${response.status}`);
-      return kind === "json" ? ((await response.json()) as unknown) : await response.text();
+      return kind === "json" ? ((await readResponseJson(response)) as unknown) : await readResponseText(response);
     }
     throw new PublicNetworkPolicyError("too many redirects", { reason: "redirect-limit" });
   }

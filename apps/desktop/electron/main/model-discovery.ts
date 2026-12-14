@@ -18,6 +18,7 @@
 import { fetchProviderMetadata } from "./provider-metadata-fetch.ts";
 
 import { discoveryProbeUrl, discoveryStyleForApiStyle, asRecord, type DiscoveryStyle } from "@minih-agent/shared";
+import { readResponseJson } from "./http-response-body.ts";
 
 export type DiscoveredModel = {
   modelId: string;
@@ -387,7 +388,7 @@ export async function probeModelList(opts: {
       status: res.status,
       models: normalizeModelList(
         opts.discoveryStyle ?? opts.apiStyle,
-        await res.json(),
+        await readResponseJson(res),
       ),
     };
   }

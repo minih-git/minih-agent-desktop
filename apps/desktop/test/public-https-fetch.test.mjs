@@ -7,12 +7,20 @@ import {
 } from "../electron/main/public-https-fetch.ts";
 
 function jsonResponse(status, body, location) {
+  const text = typeof body === "string" ? body : JSON.stringify(body);
   return {
     status,
     ok: status >= 200 && status < 300,
     headers: { get: (name) => (name.toLowerCase() === "location" ? location ?? null : null) },
+    // Main reads every body through its helpers, which drain (not cancel) it.
+    body: {
+      async *[Symbol.asyncIterator]() {
+        yield new TextEncoder().encode(text);
+      },
+      cancel: async () => {},
+    },
     json: async () => body,
-    text: async () => (typeof body === "string" ? body : JSON.stringify(body)),
+    text: async () => text,
   };
 }
 

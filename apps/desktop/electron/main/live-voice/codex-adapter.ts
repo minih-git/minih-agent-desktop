@@ -3,6 +3,7 @@ import { ErrorCodes, type LiveBinding } from "@minih-agent/shared";
 import type { LiveAdapter, LiveAdapterContext } from "./types";
 import { responseCodeError } from "./websocket-errors";
 import { extractCodexSdpAnswer, normalizeCodexSdp, readResponseTextBounded } from "./codex-sdp";
+import { readResponseBody } from "../http-response-body.ts";
 
 const CODEX_LIVE_BASE = "https://chatgpt.com/backend-api/codex";
 const CODEX_MODEL = "gpt-live-1-codex";
@@ -74,7 +75,7 @@ export function createCodexAdapter(context: LiveAdapterContext, deps: {
           redirect: "manual",
         });
         if (response.status !== 201) {
-          await response.body?.cancel().catch(() => undefined);
+          await readResponseBody(response);
           const mapped = responseCodeError(response.status);
           throw Object.assign(new Error("Codex Live call creation was rejected"), {
             errorCode: mapped.code,
@@ -83,7 +84,7 @@ export function createCodexAdapter(context: LiveAdapterContext, deps: {
         }
         const contentLength = Number(response.headers.get("content-length"));
         if (Number.isFinite(contentLength) && contentLength > MAX_SDP_RESPONSE_BYTES) {
-          await response.body?.cancel().catch(() => undefined);
+          await readResponseBody(response);
           throw Object.assign(new Error("Live provider SDP answer is too large"), { errorCode: "LIVE_PROTOCOL_ERROR" });
         }
         const answerSdp = extractCodexSdpAnswer(await readResponseTextBounded(response, MAX_SDP_RESPONSE_BYTES));

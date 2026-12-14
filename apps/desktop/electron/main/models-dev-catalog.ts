@@ -28,6 +28,7 @@ import type {
 } from "@minih-agent/shared";
 import { genericModelConfig, modelConfigWithBinding, transcriptConfigFromPi, type ModelConfig } from "@minih-agent/agent-runtime";
 import { resolveBindingLimits } from "@minih-agent/shared";
+import { readResponseJson } from "./http-response-body.ts";
 
 export const MODELS_DEV_API_URL = "https://models.dev/api.json";
 export const MODELS_DEV_TIMEOUT_MS = 10_000;
@@ -1492,7 +1493,7 @@ export class ModelsDevCatalog {
         if (!response.ok) {
           throw new Error(`models.dev catalog request failed (${response.status})`);
         }
-        const parsed = parseModelsDevCatalog(await response.json());
+        const parsed = parseModelsDevCatalog(await readResponseJson(response));
         if (parsed.length === 0) throw new Error("models.dev catalog contained no usable providers");
         this.providers = new Map(parsed.map((provider) => [provider.providerKey, provider]));
         // Replacing the provider map invalidates the derived lookup index.

@@ -76,6 +76,7 @@ import type { Logger } from "../logger";
 import type { PluginAppearance } from "../../shared/plugin-panel-chrome";
 import type { RuntimeModelResolver } from "../runtime/model-resolution";
 import type { PluginTaskService } from "../plugin-tasks-api";
+import { readResponseBody, readResponseJson } from "../http-response-body.ts";
 
 export type PluginServicesDependencies = {
   dataDir: string;
@@ -614,10 +615,14 @@ export function createPluginServices({
       } finally {
         clearTimeout(timer);
       }
-      if (!response.ok) throw embeddingsStatusError(response.status);
+      if (!response.ok) {
+        // The status is the whole answer here: release the body it arrived on.
+        await readResponseBody(response);
+        throw embeddingsStatusError(response.status);
+      }
       let document: unknown;
       try {
-        document = await response.json();
+        document = await readResponseJson(response);
       } catch {
         throw embeddingsError("NETWORK_ERROR", "the provider answered with no JSON");
       }

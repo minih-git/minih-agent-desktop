@@ -23,6 +23,7 @@ import {
   type MinihRouterModelPage,
   type MinihRouterQuota,
 } from "@minih-agent/shared";
+import { readResponseBody, readResponseJson } from "./http-response-body.ts";
 
 /**
  * The catalog parsers live in `@minih-agent/shared` now, because the phone reads
@@ -147,7 +148,17 @@ async function minihRouterGetSingle(
       );
     }
     const location = response.headers?.get?.("location");
-    if (response.status >= 300 && response.status < 400 && location) {
+    if (response.status >= 300 && response.status < 400) {
+      // A redirect body is never part of the answer: release it before any exit,
+      // including the refused-origin throw below. An unread body keeps a 2 MB
+      // read-only pipe mapped for the life of this process.
+      await readResponseBody(response);
+      if (!location) {
+        throw new MinihRouterRequestError("Minih Router redirect had no location", {
+          errorCode: ErrorCodes.PROVIDER_ERROR,
+          status: response.status,
+        });
+      }
       const next = new URL(location, url);
       if (next.origin !== allowOrigin) {
         throw new MinihRouterRequestError("Minih Router redirect to another origin was refused", {
@@ -158,7 +169,7 @@ async function minihRouterGetSingle(
       url = next.toString();
       continue;
     }
-    const body = record(await response.json().catch(() => null));
+    const body = record(await readResponseJson(response).catch(() => null));
     if (!response.ok || body.code !== 0) {
       const routerCode = typeof body.code === "string" ? body.code : undefined;
       const detail = redact(text(body.message).slice(0, 300).trim(), key);

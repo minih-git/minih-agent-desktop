@@ -52,6 +52,7 @@ import { assertSshPassword } from "./ssh-askpass.js";
 import { racpUrlForLocalPort } from "./ssh-tunnel.js";
 import { installAgentHostCli } from "./agent-host-cli-installer.js";
 import type { uploadSshArtifact } from "./ssh-artifact-transfer.js";
+import { readResponseBody, readResponseText } from "../http-response-body.ts";
 
 /** Progress the Settings surface can render while a bootstrap runs. */
 export type SshBootstrapStep =
@@ -184,12 +185,13 @@ async function defaultFetchChecksum(url: string, signal?: AbortSignal): Promise<
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000),
   });
   if (!response.ok) {
+    await readResponseBody(response);
     throw fail(`published checksum could not be downloaded (HTTP ${response.status})`, ErrorCodes.HOST_BOOTSTRAP_FAILED, {
       url,
       status: response.status,
     });
   }
-  return await response.text();
+  return await readResponseText(response);
 }
 
 function validateTarget(request: RemoteHostBootstrapRequest): SshTarget {

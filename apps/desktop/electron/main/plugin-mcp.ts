@@ -8,6 +8,7 @@ import {
   resolveMcpStdioLaunch,
 } from "./mcp-stdio-launch.ts";
 import { userLookupPath } from "./user-login-path.ts";
+import { readResponseBody } from "./http-response-body.ts";
 
 /** MCP revision we advertise during the handshake. */
 export const MCP_PROTOCOL_VERSION = "2025-06-18";
@@ -290,7 +291,7 @@ async function readBoundedHttpBody(response: Response): Promise<string> {
   const contentLength = Number(response.headers.get("content-length"));
   if (Number.isFinite(contentLength) && contentLength > MAX_HTTP_RESPONSE_BYTES) {
     try {
-      await response.body?.cancel();
+      await readResponseBody(response);
     } catch {
       // The response is already rejected; cancellation is best effort.
     }
@@ -337,7 +338,7 @@ async function streamSseMessages(
   const contentLength = Number(response.headers.get("content-length"));
   if (Number.isFinite(contentLength) && contentLength > MAX_HTTP_RESPONSE_BYTES) {
     try {
-      await response.body?.cancel();
+      await readResponseBody(response);
     } catch {
       // The response is already rejected; cancellation is best effort.
     }
@@ -440,7 +441,7 @@ function createHttpTransport(
           if (response.status >= 300 && response.status <= 399) {
             const location = response.headers.get("location");
             try {
-              await response.body?.cancel();
+              await readResponseBody(response);
             } catch {
               // The redirect body is not part of the MCP response.
             }
@@ -465,7 +466,7 @@ function createHttpTransport(
           }
           if (!response.ok) {
             try {
-              await response.body?.cancel();
+              await readResponseBody(response);
             } catch {
               // The status is sufficient for the structured MCP error.
             }
@@ -477,7 +478,7 @@ function createHttpTransport(
           // servers include a plain-text "Accepted" body with their HTTP 202.
           if (response.status === 202 && (message.method === undefined || message.id === undefined)) {
             try {
-              await response.body?.cancel();
+              await readResponseBody(response);
             } catch {
               // The acknowledgement body is not part of the MCP response.
             }

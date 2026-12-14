@@ -40,6 +40,7 @@ import {
 } from "@minih-agent/shared";
 
 import { signHostArtifact } from "@minih-agent/racp";
+import { readResponseJson } from "../../http-response-body.ts";
 
 /** The account login credential profile a desktop uses (header profile). */
 export const DESKTOP_CLIENT_KIND = "desktop" as const;
@@ -257,7 +258,7 @@ function trimOrigin(origin: string): string {
 
 async function readJson(response: Response): Promise<Record<string, unknown>> {
   try {
-    return (await response.json()) as Record<string, unknown>;
+    return await readResponseJson<Record<string, unknown>>(response);
   } catch {
     return {};
   }

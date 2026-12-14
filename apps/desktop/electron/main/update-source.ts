@@ -22,6 +22,7 @@
  */
 
 import { currentBrandProfile } from "@minih-agent/shared";
+import { readResponseBody, readResponseJson } from "./http-response-body.ts";
 
 /** Build-time environment variable that carries the mirror base URLs. */
 export const UPDATE_MIRRORS_ENV = "MAIN_VITE_MINIH_AGENT_UPDATE_MIRRORS";
@@ -245,9 +246,11 @@ export async function fetchRemoteUpdateSources(
     signal: AbortSignal.timeout(REMOTE_UPDATE_SOURCES_TIMEOUT_MS),
   });
   if (!response.ok) {
+    // The status is the whole answer; release the body it arrived on.
+    await readResponseBody(response);
     throw new Error(`update accelerator list request failed with ${response.status}`);
   }
-  return (await response.json()) as unknown;
+  return (await readResponseJson(response)) as unknown;
 }
 
 /** Generic-feed sources for validated accelerator bases, deduplicated and capped. */
