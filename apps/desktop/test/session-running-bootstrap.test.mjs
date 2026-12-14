@@ -48,7 +48,15 @@ test("bootstrap restores sidebar organization before persisting the active works
   await h.useAppStore.getState().bootstrap();
   const state = h.useAppStore.getState();
   assert.equal(state.healthOk, true, state.error);
-  assert.deepEqual(writes[0], backup);
+  /*
+   * The stored preferences are normalized on the way in, so the first write adds
+   * the branch-view keys a record written before that switch existed does not
+   * carry: the released default is the recent list with every branch open.
+   */
+  assert.deepEqual(writes[0], {
+    ...backup,
+    sessionView: { ...backup.sessionView, listMode: "recent", branchCollapsed: {} },
+  });
   assert.deepEqual(state.openProjectPaths, ["/alpha", "/beta", "/active"]);
   assert.equal(state.openProjects.find((p) => p.path === "/alpha").name, "Retained Alpha");
   assert.equal(state.sessionMeta.running.manualTitle, true);

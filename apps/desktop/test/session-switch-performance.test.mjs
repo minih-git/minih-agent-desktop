@@ -10,13 +10,16 @@ import { loadStyles } from "./helpers/styles.mjs";
 
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 
-const [sessionRuntime, sessionSlice, sessionCoordination, events, sidebar, chatSurface, pane, panes, transcript, api, main, styles] =
+const [sessionRuntime, sessionSlice, sessionCoordination, events, sidebar, sessionRow, chatSurface, pane, panes, transcript, api, main, styles] =
   await Promise.all([
     readStoreModule("runtime/session-runtime.ts"),
     readStoreModule("slices/session-slice.ts"),
     readStoreModule("runtime/session-coordination.ts"),
     readStoreModule("slices/events-slice.ts"),
     read("../src/components/Sidebar.tsx"),
+    // The row markup and its hover/prefetch wiring live in their own module; the
+    // Sidebar is a shrink-or-stay-stable file.
+    read("../src/components/SidebarSessionRow.tsx"),
     read("../src/components/ChatSurface.tsx"),
     read("../src/components/SessionPane.tsx"),
     read("../src/lib/session-panes.ts"),
@@ -111,8 +114,8 @@ test("only the latest navigation may commit a loaded transcript", () => {
 
 test("sidebar owns feedback and prefetch while store owns workspace alignment", () => {
   assert.match(sidebar, /const selectedSessionId = selectingSessionId \?\? activeSessionId/);
-  assert.match(sidebar, /onPointerEnter=\{\(\) => scheduleSessionPrefetch\(session\.id\)\}/);
-  assert.match(sidebar, /onFocus=\{\(\) => void prefetchSession\(session\.id\)/);
+  assert.match(sessionRow, /onPointerEnter=\{\(\) => callbacks\.onPrefetch\(session\.id\)\}/);
+  assert.match(sessionRow, /onFocus=\{\(\) => callbacks\.onPrefetch\(session\.id\)\}/);
   const projectSelection = sidebar.match(
     /const selectProjectSession[\s\S]*?\n  const selectTemporarySession/,
   )?.[0] ?? "";
