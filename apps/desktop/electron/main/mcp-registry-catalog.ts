@@ -42,6 +42,7 @@ import {
   noteInsecureUserEndpoint,
   relaxedNetworkPolicyEnabled,
 } from "./endpoint-policy";
+import { readResponseBody, readResponseText } from "./http-response-body.ts";
 
 const PAGE_SIZE = 100;
 /** First browse paints two pages; every "load more" appends this many. */
@@ -267,11 +268,11 @@ function requestPinnedHttps(
 async function readProxiedResponseBody(response: Response): Promise<string> {
   const contentLength = Number(response.headers.get("content-length"));
   if (Number.isFinite(contentLength) && contentLength > MAX_SOURCE_RESPONSE_BYTES) {
-    await response.body?.cancel().catch(() => undefined);
+    await readResponseBody(response);
     throw new Error("market source response is too large");
   }
   if (!response.body) {
-    const body = await response.text();
+    const body = await readResponseText(response);
     if (Buffer.byteLength(body, "utf8") > MAX_SOURCE_RESPONSE_BYTES) {
       throw new Error("market source response is too large");
     }

@@ -38,6 +38,7 @@ import {
   startSystemProxyRelay,
   type SystemProxyRelay,
 } from "@minih-agent/agent-runtime/system-proxy-relay";
+import { readResponseBody } from "./http-response-body.ts";
 
 const originalEnv = snapshotProxyEnv(process.env);
 let applied: NetworkProxySettings = { mode: "system" };
@@ -346,6 +347,10 @@ export async function testNetworkProxy(
         method: "GET",
         signal: controller.signal,
       });
+      // This probe only reads the status. A response body that is neither read
+      // nor cancelled keeps a 2 MB read-only pipe mapped in this process, and a
+      // proxy test runs often enough to matter.
+      await readResponseBody(res);
       if (res.status >= 500) {
         return { ok: false, error: `HTTP ${res.status}` };
       }

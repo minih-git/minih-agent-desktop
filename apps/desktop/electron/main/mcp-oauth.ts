@@ -9,6 +9,11 @@ import {
   type McpServerStatus,
 } from "@minih-agent/shared";
 import { allowInsecureUserEndpointsEnabled } from "./endpoint-policy.ts";
+import {
+  readResponseBody,
+  readResponseExcerpt,
+  readResponseJson,
+} from "./http-response-body.ts";
 import { authorizationMetadataUrls, parseBearerChallenge, selectOAuthScope } from "./mcp-oauth-discovery.ts";
 export type StoredMcpOAuthToken = {
   clientId: string;
@@ -247,6 +252,8 @@ export class McpOAuthManager {
           challengeScope = challenge.scope;
         }
       }
+      // The probe only reads the challenge: release whatever body came with it.
+      await readResponseBody(probeRes);
     } catch {
       // Best-effort probe; fallback to standard paths below.
     }
@@ -274,9 +281,11 @@ export class McpOAuthManager {
       try {
         const res = await this.fetch(prmUrl, { redirect: "manual" });
         if (res.ok) {
-          prm = (await res.json()) as Record<string, unknown>;
+          prm = (await readResponseJson(res)) as Record<string, unknown>;
           break;
         }
+        // The status was the whole answer: release the body it arrived on.
+        await readResponseBody(res);
       } catch {
         continue;
       }
@@ -297,9 +306,10 @@ export class McpOAuthManager {
       try {
         const res = await this.fetch(asUrl, { redirect: "manual" });
         if (res.ok) {
-          asMeta = (await res.json()) as Record<string, unknown>;
+          asMeta = (await readResponseJson(res)) as Record<string, unknown>;
           break;
         }
+        await readResponseBody(res);
       } catch {
         continue;
       }
@@ -359,7 +369,7 @@ export class McpOAuthManager {
     });
 
     if (!res.ok) {
-      const text = await res.text().catch(() => "");
+      const text = await readResponseExcerpt(res);
       this.deps.log?.("warn", "mcp oauth DCR failed", {
         status: res.status,
         body: text.slice(0, 300),
@@ -367,7 +377,7 @@ export class McpOAuthManager {
       throw new Error(`Dynamic client registration failed (HTTP ${res.status})`);
     }
 
-    const json = (await res.json()) as Record<string, unknown>;
+    const json = await readResponseJson<Record<string, unknown>>(res);
     const clientId = typeof json.client_id === "string" ? json.client_id : "";
     if (!clientId) {
       throw new Error("Dynamic client registration response missing client_id");
@@ -583,7 +593,7 @@ export class McpOAuthManager {
             });
 
             if (!tokenRes.ok) {
-              const errText = await tokenRes.text().catch(() => "");
+              const errText = await readResponseExcerpt(tokenRes);
               this.deps.log?.("warn", "mcp oauth token exchange failed", {
                 status: tokenRes.status,
                 body: errText.slice(0, 300),
@@ -596,7 +606,7 @@ export class McpOAuthManager {
               return;
             }
 
-            const tokenJson = (await tokenRes.json()) as Record<string, unknown>;
+            const tokenJson = await readResponseJson<Record<string, unknown>>(tokenRes);
             const accessToken =
               typeof tokenJson.access_token === "string" ? tokenJson.access_token : "";
             if (!accessToken) {
@@ -942,7 +952,7 @@ export class McpOAuthManager {
     });
 
     if (!res.ok) {
-      const text = await res.text().catch(() => "");
+      const text = await readResponseExcerpt(res);
       this.deps.log?.("warn", "mcp oauth token refresh failed", {
         serverId,
         status: res.status,
@@ -955,7 +965,7 @@ export class McpOAuthManager {
       throw new Error(`Token refresh failed (HTTP ${res.status})`);
     }
 
-    const json = (await res.json()) as Record<string, unknown>;
+    const json = (await readResponseJson(res)) as Record<string, unknown>;
     const accessToken = typeof json.access_token === "string" ? json.access_token : "";
     if (!accessToken) {
       throw new Error("Refresh token response missing access_token");

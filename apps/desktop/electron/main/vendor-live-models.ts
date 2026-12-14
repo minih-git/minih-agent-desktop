@@ -6,6 +6,7 @@
  * when this module cannot return a list.
  */
 import { asRecord } from "@minih-agent/shared";
+import { readResponseBody, readResponseJson, readResponseText } from "./http-response-body.ts";
 
 const LIVE_MODELS_TIMEOUT_MS = 8_000;
 const MAX_RETRY_DELAY_MS = 1_000;
@@ -420,8 +421,10 @@ async function errorExcerpt(
   headers: Record<string, string>,
 ): Promise<string | undefined> {
   try {
-    return summarizeErrorBody(await response.text(), headers);
+    return summarizeErrorBody(await readResponseText(response), headers);
   } catch {
+    // An unread body keeps a 2 MB read-only pipe mapped: release it on failure.
+    await readResponseBody(response);
     return undefined;
   }
 }
@@ -445,7 +448,7 @@ export async function readVendorModelList(
       });
       if (response.status === 429 && attempt === 0) {
         waitMs = retryDelayMs(response);
-        await response.body?.cancel();
+        await readResponseBody(response);
         continue;
       }
       if (!response.ok) {
@@ -454,7 +457,7 @@ export async function readVendorModelList(
           await errorExcerpt(response, request.headers),
         );
       }
-      return await response.json();
+      return await readResponseJson(response);
     } finally {
       clearTimeout(timer);
     }

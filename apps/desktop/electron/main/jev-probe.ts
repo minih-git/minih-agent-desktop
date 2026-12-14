@@ -17,6 +17,7 @@ import {
   TYPESAFE_SYSTEM_ONE_URL,
   type JevKeyCheckResult,
 } from "@minih-agent/shared";
+import { readResponseExcerpt } from "./http-response-body.ts";
 
 export const JEV_PROBE_TIMEOUT_MS = 20_000;
 
@@ -76,7 +77,7 @@ export async function probeJevApiKey(
       signal,
     });
     if (response.ok) return { ok: true, status: response.status };
-    const body = await response.text().catch(() => "");
+    const body = await readResponseExcerpt(response, 10_000);
     const detail = redact(body.slice(0, MAX_DETAIL_LENGTH).trim(), key);
     return {
       ok: false,

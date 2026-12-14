@@ -49,9 +49,19 @@ async function hostCertificate() {
 }
 
 function jsonResponse(status, payload) {
+  const text = JSON.stringify(payload);
   return {
     ok: status >= 200 && status < 300,
     status,
+    body: {
+      async *[Symbol.asyncIterator]() {
+        yield new TextEncoder().encode(text);
+      },
+      cancel: async () => {},
+    },
+    async text() {
+      return text;
+    },
     async json() {
       return payload;
     },
