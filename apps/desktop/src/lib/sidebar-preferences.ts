@@ -3,6 +3,9 @@ import {
   normalizeOrigins,
   type SessionOrigin,
 } from "../features/sessions/session-origin-tags.ts";
+
+/** Which session list a project group renders: the plain list, or branches. */
+export type SessionListMode = "recent" | "branches";
 export type { SessionSort } from "@minih-agent/shared";
 export { sortSessions, sessionIsPinned, sessionIsArchived } from "@minih-agent/shared";
 
@@ -44,6 +47,13 @@ export type SidebarPreferences = {
      * written before the filter existed has no such key, which reads as "all".
      */
     origins: SessionOrigin[];
+    /**
+     * Which list the project groups render. A copy written before branch mode
+     * existed has no such key, which reads as the plain recent list.
+     */
+    listMode: SessionListMode;
+    /** Folded branch ids; absent means every branch starts open. */
+    branchCollapsed: Record<string, true>;
   };
   openProjectPaths: string[];
 };
@@ -175,6 +185,27 @@ function projectSort(value: unknown): ProjectSort {
     : "recent";
 }
 
+/**
+ * A stored list mode.
+ *
+ * An unknown or absent value reads as `recent`: every record written before
+ * branch mode existed, and every record this build cannot interpret, must open
+ * the list the person already knows.
+ */
+function sessionListMode(value: unknown): SessionListMode {
+  return value === "branches" ? "branches" : "recent";
+}
+
+/** Folded branch ids, dropping anything that is not a `true` flag on a real id. */
+function cleanBranchCollapsed(value: unknown): Record<string, true> {
+  if (!object(value)) return {};
+  const output: Record<string, true> = {};
+  for (const [id, folded] of Object.entries(value)) {
+    if (id && folded === true) output[id] = true;
+  }
+  return output;
+}
+
 export function loadSidebarPreferences(raw: unknown = read(SIDEBAR_PREFERENCES_KEY)): SidebarPreferences {
   const root = object(raw) ? raw : {};
   const view = object(root.sessionView) ? root.sessionView : {};
@@ -191,6 +222,8 @@ export function loadSidebarPreferences(raw: unknown = read(SIDEBAR_PREFERENCES_K
             ? view.showArchived
             : false,
       origins: normalizeOrigins(view.origins),
+      listMode: sessionListMode(view.listMode),
+      branchCollapsed: cleanBranchCollapsed(view.branchCollapsed),
     },
     openProjectPaths: cleanPaths(root.openProjectPaths),
   };
@@ -226,6 +259,8 @@ export function saveSidebarPreferences(value: SidebarPreferences): void {
       sort: sessionSort(value.sessionView.sort),
       archived: value.sessionView.archived === true,
       origins: normalizeOrigins(value.sessionView.origins),
+      listMode: sessionListMode(value.sessionView.listMode),
+      branchCollapsed: cleanBranchCollapsed(value.sessionView.branchCollapsed),
     },
     openProjectPaths: cleanPaths(value.openProjectPaths),
   };
@@ -293,6 +328,8 @@ export function sidebarPreferencesState(preferences: SidebarPreferences) {
       ...preferences.sessionView,
       sortBy: preferences.sessionView.sort,
       showArchived: preferences.sessionView.archived,
+      listMode: preferences.sessionView.listMode,
+      branchCollapsed: preferences.sessionView.branchCollapsed,
       origins: preferences.sessionView.origins,
     },
     openProjects: preferences.openProjectPaths.map(path => {

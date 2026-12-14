@@ -266,6 +266,52 @@ destination, chat as the home surface, tools and permissions inline.
   discoverable and reversible. The selection persists with the other sidebar
   preferences, and a preference written before the filter existed selects
   everything.
+- **Session list view** (session branch graph): the `Sessions` toolbar carries a
+  two-item view switch — `Branches` | `Recent` — before its sort and new-session
+  actions. `Recent` is the default and the list this sidebar has always shown:
+  time-grouped rows, one page of five per project group. `Branches` renders each
+  project's creation tree instead: a session created by another session appears
+  under it, one 15px indent step per creation level up to four levels, with a
+  1.5px Git-style connector arc into every child and a full-height lane for an
+  ancestor whose branch continues below. Only the host's creation record
+  (`originSession`) draws an edge — never a `SessionSend`, a message, or a title.
+  A creator that is missing, unavailable, filtered out, archived, or in another
+  project leaves the row a root: it keeps its origin tag, draws no arc, and reads
+  weak beside a linked row. Within a branch a parent always precedes its children
+  and siblings order by latest activity; roots order by the latest activity
+  anywhere inside their branch, so a busy child lifts its whole group. Each root
+  keeps one low-saturation palette tone for its entire group, and that tone never
+  carries status: running, waiting and failed stay on their own status marks.
+  A round `+ / −` node on the connector column folds a row's descendants; a
+  folded row states how many sessions it hides and how many of those are running,
+  and the group's branch toolbar offers collapse-all / expand-all in one write.
+  Reaching a conversation — from the list, search, a hover card or the header
+  crumb — opens its trail once and saves that opening; folding an ancestor
+  afterwards sticks, because a later manual fold is the newer decision than the
+  navigation that revealed it. Hovering a row highlights its root path until the
+  pointer leaves; clicking a title still selects it.
+
+  Branch mode pages by whole root groups, not by rows: three groups per page, one
+  more group per "load more" click, and the label states exactly the rows that
+  click adds. A page therefore never ends between a parent and its child. A
+  session reached from outside the list keeps its whole root group on screen for
+  as long as it is the reached session, so navigation never lands on a page the
+  person did not load; that group visibility is independent of folding, so
+  folding an ancestor broken out this way still hides its subtree. Shift-click
+  ranges walk the rendered order only — a collapsed project, a folded branch and
+  an unloaded page contribute no rows — so a range can never select a session the
+  person cannot see. Both views share one row renderer, so pin, archive, drag,
+  the context menu, multi-select and the hover card behave identically. The view
+  choice and the folded branch ids persist with the other sidebar preferences; a
+  record written before the switch existed opens `Recent` with every branch open.
+- **Conversation provenance crumb**: the conversation header names the sessions
+  that created the open conversation as a compact chain of buttons above the
+  title, each opening that session; a conversation nothing created shows none.
+  Every hop must be a reachable creation record — a creator the host reports as
+  deleted ends the chain instead of linking to nothing — and the chain never
+  contains the conversation itself or a loop. A chain deeper than three keeps the
+  branch root and the direct creator. The crumb is dropped before the title on a
+  narrow bar.
 - **Project actions**: open folder reveals the primary project directory; Edit
   project changes the host-owned logical group name and adjusts eligible
   non-primary roots (keeping renderer metadata in sync); pin/unpin changes

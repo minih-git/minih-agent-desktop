@@ -566,3 +566,33 @@ test("home switcher collapses aliased paths and follows retained-tab recency", (
   );
   assert.equal(projects.length, 2);
 });
+
+test("a stored list mode and its folded branches survive a reload", () => {
+  // A record written by this build: branch mode with two folded branches.
+  const saved = loadSidebarPreferences({
+    sessionView: { sort: "recent", archived: false, listMode: "branches", branchCollapsed: { a: true, b: true } },
+    openProjectPaths: [],
+  });
+  assert.equal(saved.sessionView.listMode, "branches");
+  assert.deepEqual(saved.sessionView.branchCollapsed, { a: true, b: true });
+
+  // A record written before branch mode existed has no such keys: it must open
+  // the plain list with every branch open, not fail or guess.
+  const legacy = loadSidebarPreferences({
+    sessionView: { sort: "recent", archived: false, origins: ["user"] },
+    openProjectPaths: [],
+  });
+  assert.equal(legacy.sessionView.listMode, "recent");
+  assert.deepEqual(legacy.sessionView.branchCollapsed, {});
+
+  // An unreadable value falls back to the default the person already knows, and
+  // a malformed fold map drops only the entries it cannot read.
+  const repaired = loadSidebarPreferences({
+    sessionView: {
+      listMode: "tree",
+      branchCollapsed: { keep: true, drop: false, blank: true, "": true },
+    },
+  });
+  assert.equal(repaired.sessionView.listMode, "recent");
+  assert.deepEqual(repaired.sessionView.branchCollapsed, { keep: true, blank: true });
+});

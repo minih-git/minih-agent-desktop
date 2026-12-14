@@ -86,6 +86,58 @@ picker screenshot in its reported scratch directory.
   in older employee scenarios below; standalone employee-component probes do
   not imply that the shell mounts that entry.
 
+## E2E-SIDEBAR-session-branch-graph
+
+- **Preconditions:** Request worktree with reused dependencies. A project whose
+  sessions include a creator and two of its children, a grandchild, a session
+  created by a session in another project, and a session with no creation
+  record.
+- **Steps:** 1) Open the sidebar and confirm the default `Recent` list is
+  unchanged. 2) Switch the `Sessions` toolbar to `Branches`. 3) Follow the
+  connectors from the creator to each child and the grandchild. 4) Fold the
+  creator, read the badge, then use the branch toolbar to fold and open all.
+  5) Select the grandchild and confirm its whole trail stays open and
+  highlighted, then hover a sibling and move the pointer away. 6) Restart the
+  renderer and reopen the sidebar.
+- **Expected:** Branch mode nests only host-recorded creation: each child sits
+  one 15px step under its creator behind a 1.5px arc in the group's own tone,
+  one tone per group, and status marks keep their own colours. The
+  cross-project session and the record-less session are roots here and draw no
+  arc. A parent precedes its children, siblings order by activity, and a branch
+  is ordered by the latest activity anywhere inside it. A folded row hides its
+  subtree and states how many sessions and how many running sessions it hides.
+  Selection opens the trail; hover highlights it and releases on pointer leave.
+  The view choice and the folded ids survive the restart, and both views page,
+  pin, archive, drag and open the hover card identically.
+- **Automation:** `apps/desktop/test/sidebar-session-graph.test.mjs` covers the
+  pure rules (creation-only edges, ordering, external creators, cycles, folding,
+  group paging with the exact load-more increment, a page-outside navigation
+  target, a transient reveal that a later manual fold overrides, forced group
+  visibility that never opens a saved fold, the visible-row projection Shift
+  ranges walk, depth ceiling);
+  `apps/desktop/test/sidebar-session-branch-view.test.mjs` renders the real
+  Sidebar from the real store and asserts the default view, the connectors, the
+  fold badge and the fold-all control;
+  `apps/desktop/test/sidebar-visible-order.test.mjs` pins the rendered order the
+  ranges walk (pinned, temporary, projects, remote) and that a range from the last
+  temporary row to the first project row spans no later project;
+  `apps/desktop/test/sidebar-session-branch-clicks.test.mjs` drives a real
+  Electron window with real clicks: mode switch and its persistence, folding and
+  reopening from the fold node, a manual fold surviving navigation, a navigation
+  into the fourth root group whose parent and child both stay rendered after the
+  effect settles, Shift ranges across a fold and across the temporary/project
+  boundary, a "load more" label equal to the real row difference over seven
+  uneven groups, hover trails replaced by a later hover and released on leave,
+  and the header crumb opening its creator;
+  `apps/desktop/test/session-origin-breadcrumb.test.mjs` covers the crumb rules
+  (unreachable creators, self-reference, cycles, deep chains);
+  `apps/desktop/test/sidebar-preferences.test.mjs` covers persistence and the
+  legacy default.
+- **Specs:** `04-ux/01-ui-ia.md` §3.2 (session list view, provenance crumb),
+  `04-ux/08-component-spec.md` §3.9 (session list view row).
+- **Status / scope:** Development regression coverage; no claim of installed-app
+  acceptance or of a real renderer restart.
+
 ## E2E-PLUGIN-session-titles-configurable-model
 
 - **Preconditions:** Isolated profile, the official `minih.session-titles`

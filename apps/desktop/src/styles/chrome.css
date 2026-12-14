@@ -608,6 +608,47 @@
   white-space: nowrap;
 }
 
+/*
+ * Provenance crumb: the sessions that created this conversation, one quiet chain
+ * between the project crumb and the title. It never wraps and never widens the
+ * bar; a long chain truncates from the left-most link, so the direct creator
+ * stays readable.
+ */
+.conversation-topbar .ct-origin {
+  display: inline-flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+  color: var(--ds-text-faint);
+}
+
+.conversation-topbar .ct-origin > svg {
+  flex: 0 0 auto;
+}
+
+.conversation-topbar .ct-origin-link {
+  max-width: 14ch;
+  overflow: hidden;
+  color: inherit;
+  font-size: var(--text-xs);
+  line-height: var(--leading-compact);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation-topbar .ct-origin-link:hover {
+  color: var(--ds-text-secondary);
+  text-decoration: underline;
+}
+
+/* The chain is context, not a control: a narrow bar drops it before the title. */
+@media (max-width: 900px) {
+  .conversation-topbar .ct-origin {
+    display: none;
+  }
+}
+
 .conversation-topbar .ct-sep {
   flex: 0 0 auto;
   color: var(--ds-border-strong);

@@ -1,0 +1,216 @@
+/*
+  Sidebar session branch view (D-session-branch-graph).
+
+  Branch mode adds three things to a session row and nothing else: a Git-style
+  connector arc in the group's own low-saturation tone, a round +/- fold node on
+  the connector column, and a badge stating what a folded row hides. The row's
+  selection, hover, drag, and menu behaviour stays with the plain list, so the
+  two views cannot drift apart.
+
+  Geometry is per row: `--session-branch-gutter` is set inline by
+  `SessionBranchRows.tsx` from the row's depth, so an indent step, a title that
+  wraps, or a larger type scale cannot misalign the graph.
+*/
+
+/*
+  The row's lead-in becomes the connector gutter in branch mode, plus the fold
+  node's own half-width so the title never collides with the node's ring.
+*/
+.thread-item.has-branch .thread-item-main {
+  padding-left: calc(var(--session-branch-gutter) + 6px);
+}
+
+/* The gutter is the whole branch column: arcs, lanes and the fold node. */
+.session-branch-connectors {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  width: var(--session-branch-gutter);
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  color: var(--session-branch-tone);
+}
+
+.session-branch-connectors path,
+.session-branch-connectors line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  /* Quiet by default: the graph orients the eye, it does not compete with a
+     title. The selected and hovered trails raise it (`.is-branch-trail`). */
+  opacity: 0.5;
+}
+
+.thread-item.is-branch-trail .session-branch-connectors path,
+.thread-item.is-branch-trail .session-branch-connectors line {
+  opacity: 1;
+}
+
+.thread-item.is-branch-hover-trail .session-branch-connectors path,
+.thread-item.is-branch-hover-trail .session-branch-connectors line {
+  opacity: 0.9;
+}
+
+/*
+  The fold node: a small round control on the connector column. A leaf keeps an
+  empty slot so the column still lines up, and the arc ends in that space.
+*/
+.session-branch-node {
+  position: absolute;
+  top: 50%;
+  z-index: 2;
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  align-items: center;
+  justify-content: center;
+  margin-top: -8px;
+  border-radius: var(--radius-full);
+  background: var(--ds-bg-secondary);
+  color: var(--session-branch-tone);
+  font-size: var(--text-2xs);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--leading-none);
+  box-shadow: 0 0 0 1px var(--session-branch-tone);
+  transition:
+    background var(--motion-duration-fast) var(--motion-ease-out),
+    color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.session-branch-node.is-leaf {
+  background: transparent;
+  box-shadow: none;
+  pointer-events: none;
+}
+
+button.session-branch-node:hover {
+  background: var(--session-branch-tone);
+  color: var(--ds-bg-secondary);
+}
+
+button.session-branch-node:focus-visible {
+  outline: 2px solid var(--ds-focus);
+  outline-offset: 1px;
+}
+
+/*
+  A branch row's status dot keeps its own lane: the gutter belongs to the
+  connectors, so the mark moves to the row's trailing edge instead of sitting on
+  top of an arc. Status colours stay status colours — they never borrow a branch
+  tone.
+*/
+.thread-item.has-branch .thread-item-status {
+  left: auto;
+  right: 26px;
+}
+
+/*
+  A session nothing created and nothing was created from reads weaker in branch
+  mode: it draws no arc, and its title sits a step back so the branches keep the
+  eye. Selection and hover still lift it like any other row.
+*/
+.thread-item.is-branch-independent .thread-item-title {
+  color: var(--ds-text-muted);
+}
+
+.thread-item.is-branch-independent.active .thread-item-title,
+.thread-item.is-branch-independent:hover .thread-item-title {
+  color: var(--ds-text-primary);
+}
+
+/* What a folded row hides, stated next to its title. */
+.session-branch-fold-badge {
+  display: inline-flex;
+  flex: 0 0 auto;
+  height: 16px;
+  align-items: center;
+  gap: 3px;
+  padding: 0 4px;
+  border-radius: var(--radius-2xs);
+  background: var(--ds-tile);
+  color: var(--ds-text-muted);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--leading-none);
+}
+
+/* Running descendants keep the status vocabulary, never the branch tone. */
+.session-branch-fold-badge-sep {
+  color: var(--ds-text-faint);
+}
+
+.session-branch-fold-badge-running {
+  display: inline-flex;
+  min-width: 12px;
+  height: 12px;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-full);
+  background: var(--ds-warning);
+  color: var(--ds-bg-primary);
+  font-size: var(--text-2xs);
+}
+
+/* The branch group's own toolbar: how much it holds, and fold-all. */
+.sidebar-branch-toolbar {
+  display: flex;
+  min-height: 22px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 6px 2px 20px;
+  color: var(--ds-text-muted);
+  font-size: var(--text-2xs);
+}
+
+.sidebar-branch-count {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/*
+  The list-mode switch sits in the Sessions toolbar. It is the shared segmented
+  control at the toolbar's scale: two compact items, never a second control
+  language of its own.
+*/
+.sidebar-session-mode.settings-segment {
+  height: 22px;
+  padding: 1px;
+  flex: 0 0 auto;
+}
+
+.sidebar-session-mode .settings-segment-item {
+  gap: 4px;
+  padding: 0 7px;
+  font-size: var(--text-2xs);
+  line-height: var(--leading-none);
+}
+
+.sidebar-session-mode .settings-segment-item.active svg {
+  color: var(--ds-text-primary);
+}
+
+/*
+  A narrow sidebar keeps the connectors but drops the words on the switch: the
+  icons still say which view is active, and the title carries the full label.
+*/
+@media (max-width: 1150px) {
+  .sidebar-session-mode .settings-segment-item span {
+    display: none;
+  }
+
+  .sidebar-session-mode .settings-segment-item {
+    padding: 0 5px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .session-branch-node {
+    transition-duration: 0.01ms;
+  }
+}

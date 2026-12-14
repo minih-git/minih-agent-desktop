@@ -39,6 +39,7 @@ import type { TranscriptReadingPosition } from "../lib/transcript-reading-positi
 import type {
   ProjectMeta,
   ProjectSort,
+  SessionListMode,
   SessionMeta,
   SessionSort,
 } from "../lib/sidebar-preferences";
@@ -378,6 +379,17 @@ export type AppState = {
   setSessionSort: (sort: SessionSort) => void;
   setSessionArchiveVisibility: (show: boolean) => void;
   setSessionView: (view: Partial<SessionView> | boolean) => void;
+  /** Which list the session groups render: the plain recent list, or branches. */
+  setSessionListMode: (mode: SessionListMode) => void;
+  /** Fold or open one branch inside the project group that owns it. */
+  setSessionBranchCollapsed: (sessionId: string, collapsed: boolean) => void;
+  /**
+   * Fold or open many branches in one write.
+   *
+   * "Collapse all" and the one-time unfold of a navigated-to session must each
+   * persist once, not once per session.
+   */
+  setSessionBranchFolds: (sessionIds: readonly string[], collapsed: boolean) => void;
   setSessionOrigins: (origins: SessionOrigin[]) => void;
   setShowArchived: (show: boolean) => void;
   renameProject: (path: string, name: string) => void;
@@ -535,4 +547,22 @@ export type SessionView = {
   showArchived?: boolean;
   /** Origins the sidebar lists; every origin is selected by default. */
   origins: SessionOrigin[];
+  /**
+   * Which list the project session groups render (D-session-branch-graph).
+   *
+   * `recent` is the plain activity list the sidebar has always shown and stays
+   * the default; `branches` draws each project's creation tree with Git-style
+   * connectors. The choice is a view preference, so it persists with the rest of
+   * `sessionView` and never touches stored sessions.
+   */
+  listMode: SessionListMode;
+  /**
+   * Folded branch ids, keyed by the session that owns the children.
+   *
+   * Only a fold in `branches` mode writes here, so switching back to `recent`
+   * never loses which branches the person had folded.
+   */
+  branchCollapsed: Record<string, true>;
 };
+
+export type { SessionListMode } from "../lib/sidebar-preferences";

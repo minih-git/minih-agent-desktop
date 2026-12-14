@@ -32,6 +32,7 @@ import {
   IconSearch,
 } from "./icons";
 import { Button, Input, TooltipButton } from "./ui";
+import { SessionOriginBreadcrumb } from "./SessionOriginBreadcrumb";
 import { useBots } from "../features/bots/use-bots";
 import { useBotHome } from "../features/bots/use-bot-home";
 import { api } from "../lib/api";
@@ -383,6 +384,9 @@ export function ConversationTopbar({
             </h1>
           )}
           {remoteSession && <span className="thread-item-source">{t("remote:remote")} · {activeSession?.remoteHostLabel}</span>}
+          {/* Where this conversation came from, when the host recorded a creator:
+              one compact chain, each ancestor one click away. */}
+          <SessionOriginBreadcrumb session={activeSession} />
           {task ? (
             <div className="ct-task-meta" data-task-header={task.id}>
               {/* The only chip a narrow header keeps is this one, so it is also

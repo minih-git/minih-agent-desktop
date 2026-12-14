@@ -2,6 +2,21 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const enEntries: ChangelogEntry[] = [
   {
+    version: "1.17.0",
+    date: "2026-12-14",
+    highlights: [
+      "The session list can now be read as a graph. A Branches / Recent switch in the Sessions toolbar redraws each project as a tree of who created whom, using only the creation records the host already kept. Recent stays the default, so the list looks exactly as it did.",
+      "A conversation that another one created sits one step under its creator behind a compact arc, with a lane down every branch that continues past the row. Each branch keeps one quiet colour of its own, so a whole tree reads as one group and never borrows the colours that mean status.",
+      "A branch folds from the round control on its own column. A folded row states how many conversations it hides and how many of those are running, and one control in the group header folds or opens every branch at once.",
+      "Arriving at a conversation from search, a hover card or the header opens the path above it once and saves that opening. Folding an ancestor afterwards sticks, and opening a conversation whose branch was not loaded yet keeps that branch on screen instead of leaving you on a page that does not contain it.",
+      "The conversation header now names where it came from: a compact chain of the conversations that created it, each one click away, shortened to the root and the direct creator on a long chain, and absent when the creator was deleted.",
+      "A Shift-click range covers exactly the rows on screen, in the order they are drawn — across the temporary and project sections too — and never reaches into a project or a folded branch you did not touch.",
+      "The window no longer stays permanently black after the renderer keeps crashing: an isolated crash still reloads, and three crashes inside a minute now restart the app, which is the only thing that clears the browser-side failure behind it.",
+      "A long-running session no longer grows the main process by a large block of shared memory per request: every response body the main process opens is now released, so a session that had reached gigabytes of virtual shared memory stays flat.",
+      "A reply the main process is told up front is too large is now refused before it is downloaded, so a slow or endless stream from an untrusted MCP server fails as a clean size error instead of a timeout.",
+    ],
+  },
+  {
     version: "1.16.0",
     date: "2026-12-12",
     highlights: [

@@ -256,6 +256,9 @@ export function createProjectSlice({
   | "setSessionArchiveVisibility"
   | "setSessionView"
   | "setSessionOrigins"
+  | "setSessionListMode"
+  | "setSessionBranchCollapsed"
+  | "setSessionBranchFolds"
   | "setShowArchived"
   | "archiveProject"
   | "toggleProjectPinned"
@@ -632,11 +635,50 @@ export function createProjectSlice({
       persistCurrentSidebar(get);
     },
 
+    setSessionListMode: (mode) => {
+      // A view preference only: no session, no host record, and no transcript is
+      // touched, so switching views can never mutate stored history.
+      set((state) => ({
+        sessionView: { ...state.sessionView, listMode: mode },
+      }));
+      persistCurrentSidebar(get);
+    },
+
+    setSessionBranchCollapsed: (sessionId, collapsed) => {
+      if (!sessionId) return;
+      set((state) => {
+        // A `sessionView` object built without the branch keys (a test fixture, a
+        // host that restored a partial view) must gain them here rather than
+        // write `undefined` into the preference.
+        const branchCollapsed = { ...(state.sessionView.branchCollapsed ?? {}) };
+        if (collapsed) branchCollapsed[sessionId] = true;
+        else delete branchCollapsed[sessionId];
+        return { sessionView: { ...state.sessionView, branchCollapsed } };
+      });
+      persistCurrentSidebar(get);
+    },
+
+    setSessionBranchFolds: (sessionIds, collapsed) => {
+      const ids = [...new Set(sessionIds.filter(Boolean))];
+      if (ids.length === 0) return;
+      set((state) => {
+        const branchCollapsed = { ...(state.sessionView.branchCollapsed ?? {}) };
+        for (const sessionId of ids) {
+          if (collapsed) branchCollapsed[sessionId] = true;
+          else delete branchCollapsed[sessionId];
+        }
+        return { sessionView: { ...state.sessionView, branchCollapsed } };
+      });
+      // One write for the whole batch: a fold-all is one decision, not N.
+      persistCurrentSidebar(get);
+    },
+
     setSessionView: (view) => {
       if (typeof view === "boolean") {
         get().setSessionArchiveVisibility(view);
         return;
       }
+      if (view.listMode) get().setSessionListMode(view.listMode);
       if (view.origins) get().setSessionOrigins(view.origins);
       if (view.sort || view.sortBy) {
         get().setSessionSort(view.sort ?? view.sortBy ?? get().sessionView.sort);

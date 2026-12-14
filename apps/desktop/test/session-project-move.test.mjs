@@ -13,6 +13,10 @@ const mcpControl = read("../electron/main/mcp-control.ts");
 const api = read("../src/lib/api.ts");
 const store = readStoreSourceSync();
 const sidebar = read("../src/components/Sidebar.tsx");
+// The row markup and its drag wiring live in their own modules; the Sidebar is a
+// shrink-or-stay-stable file, so a rule must be checked where it is written.
+const sessionRow = read("../src/components/SidebarSessionRow.tsx");
+const sessionRowHandlers = read("../src/components/useSessionRowHandlers.ts");
 const sidebarPreferences = read("../src/lib/sidebar-preferences.ts");
 const composer = readComposerSourceSync();
 const sessionsCss = read("../src/styles/sessions.css");
@@ -89,11 +93,11 @@ test("renderer api and store expose one guarded move action", () => {
 
 test("sidebar sessions drag onto project groups without a menu fallback", () => {
   assert.match(sidebar, /const SESSION_DRAG_MIME = "application\/x-minih-agent-desktop-session";/);
-  assert.match(sidebar, /draggable=\{!running && !isRemoteSession\(session\)\}/);
-  assert.match(sidebar, /if \(running \|\| isRemoteSession\(session\)\)[\s\S]*?event\.preventDefault\(\)/);
-  assert.match(sidebar, /beginSessionDrag\(event, session\.id\)/);
-  assert.match(sidebar, /onDragEnd=\{endSessionDrag\}/);
-  assert.match(sidebar, /is-dragging/);
+  assert.match(sessionRow, /draggable=\{!running && !remote\}/);
+  assert.match(sessionRowHandlers, /if \(Boolean\(runningSessions\[session\.id\]\) \|\| isRemoteSession\(session\)\) \{[\s\S]*?event\.preventDefault\(\)/);
+  assert.match(sessionRowHandlers, /beginSessionDrag\(event, session\.id\)/);
+  assert.match(sessionRowHandlers, /onDragEnd: endSessionDrag/);
+  assert.match(sessionRow, /is-dragging/);
   assert.match(sidebar, /onProjectDropTargetOver\(event, entry\)/);
   assert.match(sidebar, /onProjectDropTargetDrop\(event, entry\)/);
   assert.match(sidebar, /dropProjectKey === entry\.key \? "is-drop-target" : ""/);

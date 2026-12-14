@@ -8,6 +8,19 @@ const sidebarSource = await readFile(
   new URL("../src/components/Sidebar.tsx", import.meta.url),
   "utf8",
 );
+/*
+ * The sidebar's own row markup and its row handler bundle live in dedicated
+ * modules (the Sidebar is a shrink-or-stay-stable file). Contract checks read
+ * both sides so a rule cannot be dodged by moving code between them.
+ */
+const sessionRowSource = await readFile(
+  new URL("../src/components/SidebarSessionRow.tsx", import.meta.url),
+  "utf8",
+);
+const sessionRowHandlersSource = await readFile(
+  new URL("../src/components/useSessionRowHandlers.ts", import.meta.url),
+  "utf8",
+);
 const hoverSource = await readFile(
   new URL("../src/features/sessions/SessionHoverCard.tsx", import.meta.url),
   "utf8",
@@ -176,8 +189,10 @@ test("sidebar section toolbars open create actions from context menus", () => {
 });
 
 test("sidebar floating menus stay anchored to triggers and pointer positions", () => {
+  // The trigger placement lives on `placeMenuAtTrigger`: a row's actions button
+  // and a row right-click anchor to the same element.
   const triggerPlacement = sidebarSource.match(
-    /const placeMenu = useCallback\([\s\S]*?\n  }, \[\]\);/,
+    /const placeMenuAtTrigger = useCallback\([\s\S]*?\n  }, \[\]\);/,
   )?.[0] ?? "";
   const pointPlacement = sidebarSource.match(
     /const placeMenuAtPoint = useCallback\([\s\S]*?\n  }, \[\]\);/,
@@ -274,13 +289,16 @@ test("sidebar row menus omit project reassignment and switching actions", () => 
 });
 
 test("session title buttons use hover cards without native title tooltips", () => {
-  const sessionMainStart = sidebarSource.indexOf('className="thread-item-main"');
-  const sessionMainEnd = sidebarSource.indexOf(">\n          {sessionPinned", sessionMainStart);
+  const sessionMainStart = sessionRowSource.indexOf('className="thread-item-main"');
+  const sessionMainEnd = sessionRowSource.indexOf(">\n        {pinned", sessionMainStart);
   const sessionMain = sessionMainStart >= 0 && sessionMainEnd >= 0
-    ? sidebarSource.slice(sessionMainStart, sessionMainEnd)
+    ? sessionRowSource.slice(sessionMainStart, sessionMainEnd)
     : "";
 
-  assert.match(sessionMain, /showSessionHoverCard\(/);
+  // The row reports the hover and focus gestures; the handler bundle the Sidebar
+  // builds turns them into the hover card, so both halves must agree.
+  assert.match(sessionMain, /callbacks\.onRowHover\(/);
+  assert.match(sessionRowHandlersSource, /showSessionHoverCard\(/);
   assert.doesNotMatch(sessionMain, /\btitle=\{/);
   assert.match(hoverSource, /className="sidebar-session-hover-card selectable"/);
   assert.match(hoverSource, /className="sidebar-session-hover-card-title"/);
