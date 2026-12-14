@@ -33,11 +33,14 @@
  * Scope, measured — do not read this file as the whole story. A long-lived SSE
  * body drained one small chunk per second leaks nothing (0 regions over 20 s),
  * and Main-to-renderer IPC leaks nothing either, at 2 KB or at 1 MB per message.
- * The live process still accumulates about one 2 MB read-only `SM=SHM` region per
- * second, and those regions are virtual only: a 15 000-region process shows
- * 29.6 GB of shared-memory address space against 1.5 MB resident. So this module
- * fixes a real per-request leak on the Main `fetch` paths; it is not a claim to
- * have explained that per-second growth.
+ * The live process still accumulates 2 MB read-only `SM=SHM` regions, and they are
+ * never released: a process at the crash threshold held 16 094 of them, 31 GB of
+ * reserved shared memory against a few MB resident. Low residency does not make
+ * that harmless — Chromium's shared-memory quota counts the reservation, and
+ * exhausting it is what makes a renderer's image-decode allocation fail "browser
+ * side". Judge this leak by region count and reserved bytes, never by residency.
+ * So this module fixes a real per-request leak on the Main `fetch` paths; it is
+ * not a claim to have explained that growth.
  */
 /** Read a body to the end and discard it. Never throws, never leaves a pipe mapped. */
 export async function readResponseBody(response: Response): Promise<void> {
