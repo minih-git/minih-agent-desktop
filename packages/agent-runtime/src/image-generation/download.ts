@@ -6,6 +6,7 @@ import {
   isProxyFakeIpAddress,
 } from "@minih-agent/shared";
 import { Agent, fetch as fetchPinned } from "undici";
+import { releaseResponseBody } from "../release-response-body.js";
 
 export const MAX_IMAGE_BYTES = 16 * 1024 * 1024;
 export type ImageDownloadOptions = {
@@ -21,12 +22,9 @@ export function imageError(code: string): Error & { errorCode: string } {
 export async function boundedBytes(
   response: Pick<Response, "headers" | "body">,
   max: number,
-  controller?: AbortController,
 ): Promise<Uint8Array> {
   if (Number(response.headers.get("content-length")) > max) {
-    // Abort rather than cancel: cancelling leaves the response data pipe mapped
-    // under Electron's `net.fetch`, and the body is too large to drain.
-    controller?.abort();
+    await releaseResponseBody(response as Pick<Response, "body">);
     throw imageError("IMAGE_TOO_LARGE");
   }
   if (!response.body) throw imageError("IMAGE_EMPTY_RESPONSE");

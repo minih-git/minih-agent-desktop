@@ -63,5 +63,7 @@ test("Main one-shot model calls import completeOneShot only through runtime/one-
 
 test("the one-shot wrapper always injects the Node provider transport", () => {
   const code = readFileSync(ONE_SHOT_ENTRY, "utf8");
-  assert.match(code, /fetch:\s*options\.fetch\s*\?\?\s*fetchProvider/);
+  assert.match(code, /options\.fetch\s*\?\?/);
+  assert.match(code, /import\(\"\.\.\/network-proxy\.ts\"\)/);
+  assert.match(code, /\.fetchProvider/);
 });

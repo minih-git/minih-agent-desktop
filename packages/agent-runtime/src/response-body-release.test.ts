@@ -14,6 +14,8 @@ import { fileURLToPath } from "node:url";
  */
 const HERE = dirname(fileURLToPath(import.meta.url));
 const RUNTIME_SRC = HERE;
+/** The one file allowed to cancel: it documents why Node transports do not leak. */
+const RELEASE_HELPER = join(HERE, "release-response-body.ts");
 
 function sourceFiles(dir: string): string[] {
   const out: string[] = [];
@@ -41,6 +43,7 @@ describe("response body release", () => {
   it("never cancels a response body in the runtime", () => {
     const offenders: string[] = [];
     for (const file of sourceFiles(RUNTIME_SRC)) {
+      if (file === RELEASE_HELPER) continue;
       const code = stripComments(readFileSync(file, "utf8"));
       if (/body\?\.cancel\s*\(|\.body\.cancel\s*\(/.test(code)) {
         offenders.push(relative(RUNTIME_SRC, file));

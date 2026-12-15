@@ -3,6 +3,7 @@ import {
   boundedBytes, downloadGeneratedImage, generatedImageType, imageError, MAX_IMAGE_BYTES,
   type ImageDownloadOptions,
 } from "./download.js";
+import { releaseResponseBody } from "../release-response-body.js";
 
 /** Private wire API, not a provider identity or a second model catalog. */
 export const OPENAI_IMAGES_API = "minih-agent-desktop-openai-images";
@@ -52,8 +53,7 @@ export function openAIImagesAdapter(
         output: [], stopReason: "stop", timestamp: Date.now(),
       };
       try {
-        const controller = new AbortController();
-        const signal = options?.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
+        const signal = options?.signal ?? new AbortController().signal;
         signal.throwIfAborted();
         const headers = new Headers(model.headers);
         if (options?.apiKey) headers.set("Authorization", `Bearer ${options.apiKey}`);
@@ -102,11 +102,11 @@ export function openAIImagesAdapter(
         });
         await options?.onResponse?.({ status: response.status, headers: Object.fromEntries(response.headers) }, model);
         if (!response.ok) {
-          controller.abort();
+          await releaseResponseBody(response as Pick<Response, "body">);
           throw imageError(response.status === 401 || response.status === 403 ? "IMAGE_AUTH_FAILED" : `IMAGE_HTTP_${response.status}`);
         }
         // A response may contain several images. Bound the entire JSON as well as every image.
-        const raw = await boundedBytes(response, Math.ceil(MAX_IMAGE_BYTES * 4 / 3) * 10 + 65536, controller);
+        const raw = await boundedBytes(response, Math.ceil(MAX_IMAGE_BYTES * 4 / 3) * 10 + 65536);
         let payload: unknown;
         try { payload = JSON.parse(Buffer.from(raw).toString("utf8")); }
         catch { throw imageError("IMAGE_INVALID_RESPONSE"); }

@@ -4,6 +4,7 @@ import { IMAGE_GENERATION_TIMEOUT_MS, imageGenerationItems, type GeneratedImageR
 import { boundedBytes, generatedImageType, imageError, MAX_IMAGE_BYTES, type ImageDownloadOptions } from "./download.js";
 import { decodeImageBase64, safeImageError } from "./openai-images.js";
 import { createImageBinding, type ImageBinding, type ImageEndpoint } from "./binding.js";
+import { releaseResponseBody } from "../release-response-body.js";
 export { generatedImageType, MAX_IMAGE_BYTES } from "./download.js";
 export { createImageBinding, type ImageBinding, type ImageEndpoint } from "./binding.js";
 
@@ -74,10 +75,10 @@ export async function generateImageBatch(options: {
               const response = await (options.fetchImpl ?? fetch)(url, { ...init, signal, redirect: "error" });
               if (!response.ok) {
                 transportError = response.status === 401 || response.status === 403 ? "IMAGE_AUTH_FAILED" : `IMAGE_HTTP_${response.status}`;
-                controller.abort();
+                await releaseResponseBody(response as Pick<Response, "body">);
                 throw imageError(transportError);
               }
-              const bytes = await boundedBytes(response, Math.ceil(MAX_IMAGE_BYTES * 4 / 3) * 10 + 65536, controller);
+              const bytes = await boundedBytes(response, Math.ceil(MAX_IMAGE_BYTES * 4 / 3) * 10 + 65536);
               return new Response(new Uint8Array(bytes), { status: response.status, statusText: response.statusText, headers: response.headers });
             } catch (error) {
               transportError ??= safeImageError(error);
