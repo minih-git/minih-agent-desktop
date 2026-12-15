@@ -5,6 +5,8 @@ export const enEntries: ChangelogEntry[] = [
     version: "1.17.1",
     date: "2026-12-15",
     highlights: [
+      "A long-running window no longer turns black and stays unrecoverable after hours of use, after pasting images, or while the AI works with images: background reachability checks and helper model calls no longer pile up shared memory in the main process.",
+      "When an image request fails or answers with something too large, the failed response is now released immediately instead of holding memory until the window has to be restarted.",
       "Branch view now opens compact: each parent starts with its three most relevant direct children, ordered by attention first, running second, then activity, with five more revealed per click, a Show all action for that parent's direct children, and a Collapse action back to the compact three. Child paging resets on fold/reopen and never survives a restart.",
       "The branch toggle moved to the Projects toolbar as a single icon whose tooltip names its action, and the project header now carries the branch total and one fold-all control instead of a separate statistics row. Folded rows show a quiet trailing total (just the number when idle, or running/attention counts with the complete breakdown in the hover and accessible label), collapsing to icon, numbers and total in narrow sidebars.",
       "Branch geometry is calmer and never breaks: small double-ring or solid dots replace the big plus/minus glyphs, 14px indents and 1.25px arcs stay continuous through row gaps and paging footers, columns are neutral gray until they belong to the selected or hovered real ancestor trail, and redundant Agent tags hide only where a creator connector already states the provenance.",
