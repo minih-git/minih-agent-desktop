@@ -13,18 +13,19 @@ import test from "node:test";
 
 import {
   DEFAULT_VISIBLE_BRANCH_GROUP_COUNT,
-  SESSION_BRANCH_COLOUR_COUNT,
+  SESSION_BRANCH_CHILDREN_PAGE_STEP,
+  SESSION_BRANCH_VISIBLE_CHILDREN,
   SESSION_GRAPH_MAX_INDENT_DEPTH,
   buildSessionBranchGraph,
   growSessionGraphPage,
   sessionBranchActivity,
-  sessionBranchColourIndex,
   sessionFoldSummary,
   sessionGraphIndentDepth,
   sessionGraphPage,
   sessionGraphPageSize,
   sessionGraphPath,
   sessionGraphPathIds,
+  sessionGraphTrailGeometry,
   sessionGraphVisibleSessions,
   sessionRowHasBranchLink,
 } from "../src/lib/sidebar-session-graph.ts";
@@ -66,7 +67,9 @@ test("only a real creation record draws an edge", () => {
   // Same project, plausible titles, and a message-shaped relationship: nothing
   // but `originSession` may make this an edge.
   const stranger = session("stranger", { title: "child follow-up" });
-  const graph = buildSessionBranchGraph([parent, childSession, stranger]);
+  const graph = buildSessionBranchGraph([parent, childSession, stranger], {
+    expanded: new Set(["parent"]),
+  });
 
   assert.deepEqual(ids(graph.rows), ["stranger", "parent", "child"]);
   assert.deepEqual(depths(graph.rows), [0, 0, 1]);
@@ -81,7 +84,9 @@ test("a parent precedes its children and siblings order by recent activity", () 
   const second = child("second", "root", { updatedAt: "2026-01-09T00:00:00.000Z" });
   const grandchild = child("grandchild", "first", { updatedAt: "2026-01-02T00:00:00.000Z" });
 
-  const graph = buildSessionBranchGraph([grandchild, second, root, first]);
+  const graph = buildSessionBranchGraph([grandchild, second, root, first], {
+    expanded: new Set(["root", "first"]),
+  });
   assert.deepEqual(ids(graph.rows), ["root", "second", "first", "grandchild"]);
   assert.deepEqual(depths(graph.rows), [0, 1, 1, 2]);
 });
@@ -99,7 +104,9 @@ test("a branch is ordered by the latest activity anywhere inside it", () => {
     updatedAt: "2026-01-19T00:00:00.000Z",
   });
 
-  const graph = buildSessionBranchGraph([quiet, quietChild, loud]);
+  const graph = buildSessionBranchGraph([quiet, quietChild, loud], {
+    expanded: new Set(["quiet"]),
+  });
   // The quiet parent's branch is lifted by its busy child, and the parent still
   // comes first inside that branch.
   assert.deepEqual(ids(graph.rows), ["quiet", "quiet-child", "loud"]);
@@ -128,7 +135,7 @@ test("a self-reference and a two-session cycle stay reachable exactly once", () 
   const a = child("a", "b");
   const b = child("b", "a");
 
-  const graph = buildSessionBranchGraph([self, a, b]);
+  const graph = buildSessionBranchGraph([self, a, b], { expanded: new Set(["self", "a", "b"]) });
   assert.equal(graph.rows.length, 3);
   assert.deepEqual([...new Set(ids(graph.rows))].length, 3);
   assert.equal(graph.byId.get("self").parentInProject, null);
@@ -155,42 +162,51 @@ test("folding hides a subtree, keeps its counts, and never drops a session", () 
   assert.deepEqual(sessionFoldSummary(collapsed.byId.get("root")), {
     descendants: 3,
     running: 1,
+    attention: 0,
+    pending: 0,
+    failed: 0,
   });
   assert.deepEqual(collapsed.collapsibleIds.sort(), ["root", "second"]);
 
-  // The same sessions, opened again, are all rendered.
-  const open = buildSessionBranchGraph(sessions);
+  // The same sessions, opened again, render their visible direct children.
+  const open = buildSessionBranchGraph(sessions, { expanded: new Set(["root", "second"]) });
   assert.equal(open.rows.length, sessions.length);
+  // With no preference, every branch starts folded (D1).
+  const fresh = buildSessionBranchGraph(sessions);
+  assert.deepEqual(ids(fresh.rows), ["root"]);
 });
 
-test("the selected conversation always opens its own trail", () => {
+test("a reveal opens the target's ancestor chain but not the target itself", () => {
   const root = session("root", { updatedAt: "2026-01-01T00:00:00.000Z" });
   const middle = child("middle", "root", { updatedAt: "2026-01-02T00:00:00.000Z" });
   const leaf = child("leaf", "middle", { updatedAt: "2026-01-03T00:00:00.000Z" });
   const sibling = child("sibling", "root", { updatedAt: "2026-01-04T00:00:00.000Z" });
+  const leafChild = child("leaf-child", "leaf", { updatedAt: "2026-01-05T00:00:00.000Z" });
 
-  const graph = buildSessionBranchGraph([root, middle, leaf, sibling], {
-    // Every ancestor is folded, yet the trail to `leaf` must stay open.
-    collapsed: new Set(["root", "middle"]),
+  const graph = buildSessionBranchGraph([root, middle, leaf, leafChild, sibling], {
+    // Every ancestor is folded, yet the trail above `leaf` must stay open.
+    collapsed: new Set(["root", "middle", "leaf"]),
     revealIds: new Set(["leaf"]),
+    focusIds: new Set(["leaf"]),
   });
 
   assert.deepEqual(ids(graph.rows), ["root", "sibling", "middle", "leaf"]);
+  // The target itself is not expanded: its own child stays hidden.
+  assert.equal(graph.rows.find((row) => row.node.session.id === "leaf").expanded, false);
+  assert.equal(graph.rows.find((row) => row.node.session.id === "leaf").folded, true);
   assert.deepEqual(nodeIds(sessionGraphPath(graph, "leaf")), ["root", "middle", "leaf"]);
   assert.deepEqual(
     [...sessionGraphPathIds(graph, "leaf")].sort(),
     ["leaf", "middle", "root"],
   );
-  // An unrelated folded branch stays folded.
   assert.equal(graph.rows.find((row) => row.node.session.id === "root").folded, false);
 });
 
-test("a transient reveal opens the trail once; the saved fold then decides", () => {
+test("a transient reveal opens ancestors compactly once; the saved state then decides", () => {
   /*
-   * The decoupling this asserts is the defect the review reported: passing the
-   * reached row as a reveal on every render made folding an ancestor after a
-   * navigation a no-op, because the graph overrode the fold it found in the fold
-   * set. A reveal is a one-shot intent, spent by writing the opening into that set.
+   * The decoupling this asserts: a reveal is a one-shot intent spent by writing
+   * the ancestor opening into the expansion set. A later manual fold must win,
+   * and revealing a target never dumps every sibling into the compact view.
    */
   const root = session("root", { updatedAt: "2026-01-01T00:00:00.000Z" });
   const middle = child("middle", "root", { updatedAt: "2026-01-02T00:00:00.000Z" });
@@ -198,22 +214,28 @@ test("a transient reveal opens the trail once; the saved fold then decides", () 
   const sibling = child("sibling", "middle", { updatedAt: "2026-01-04T00:00:00.000Z" });
   const history = [root, middle, leaf, sibling];
 
-  // The pass in which the navigation writes its unfold: the trail is forced open.
+  // The pass in which navigation writes its unfold: ancestors force-open
+  // compactly even while manually folded; the target itself does not expand.
   const revealing = buildSessionBranchGraph(history, {
     collapsed: new Set(["root", "middle"]),
     revealIds: new Set(["leaf"]),
+    focusIds: new Set(["leaf"]),
   });
   assert.deepEqual(ids(revealing.rows), ["root", "middle", "sibling", "leaf"]);
+  assert.equal(revealing.rows.find((row) => row.node.session.id === "middle").expanded, true);
 
-  // Afterwards the intent is spent, so the fold set holds the decision alone.
+  // Afterwards the intent is spent, so the saved fold set decides alone.
   const spent = buildSessionBranchGraph(history, { collapsed: new Set(["root", "middle"]) });
   assert.deepEqual(ids(spent.rows), ["root"], "a folded ancestor hides the whole branch");
   assert.equal(spent.rows[0].folded, true);
 
-  // Folding only the middle ancestor still hides the reached row, as asked.
-  const middleFolded = buildSessionBranchGraph(history, { collapsed: new Set(["middle"]) });
+  // A manual fold of the middle ancestor still hides the reached row.
+  const middleFolded = buildSessionBranchGraph(history, {
+    expanded: new Set(["root", "middle"]),
+    collapsed: new Set(["middle"]),
+  });
   assert.deepEqual(ids(middleFolded.rows), ["root", "middle"]);
-  assert.equal(middleFolded.rows[1].folded, true, "the manual fold is obeyed, not overridden");
+  assert.equal(middleFolded.rows[1].folded, true, "the manual fold is obeyed");
 });
 
 test("a reached session keeps its group on screen without touching folds", () => {
@@ -227,7 +249,10 @@ test("a reached session keeps its group on screen without touching folds", () =>
     }));
     sessions.push(child(`${rootId}-child`, rootId));
   }
-  const graph = buildSessionBranchGraph(sessions, { collapsed: new Set(["root-4"]) });
+  const graph = buildSessionBranchGraph(sessions, {
+    expanded: new Set(["root-4"]),
+    collapsed: new Set(["root-4"]),
+  });
   const page = sessionGraphPage(graph, 1, { forcedSessionIds: new Set(["root-4"]) });
   const shown = ids(page.rows);
   const firstRoot = [...graph.rootRows.keys()][0];
@@ -248,7 +273,9 @@ test("a deep branch keeps a drawable depth and an honest real one", () => {
     sessions.push(child(`n${index}`, `n${index - 1}`));
   }
 
-  const graph = buildSessionBranchGraph(sessions);
+  const graph = buildSessionBranchGraph(sessions, {
+    expanded: new Set(sessions.map((item) => item.id)),
+  });
   const leafRow = graph.rows.at(-1);
   assert.equal(leafRow.node.session.id, "n8");
   assert.equal(leafRow.node.depth, 8, "the model keeps the real creation level");
@@ -259,44 +286,72 @@ test("a deep branch keeps a drawable depth and an honest real one", () => {
   assert.ok(leafRow.lanes.length <= SESSION_GRAPH_MAX_INDENT_DEPTH + 1);
 });
 
-test("a branch keeps one palette tone for its whole group", () => {
-  const root = session("root");
-  const first = child("first", "root");
-  const second = child("second", "first");
-  const graph = buildSessionBranchGraph([root, first, second]);
+test("branches carry no inline palette tone; ordering and counts use real status", () => {
+  const root = session("root", { updatedAt: "2026-01-01T00:00:00.000Z" });
+  const idle = child("idle", "root", { updatedAt: "2026-01-09T00:00:00.000Z" });
+  const running = child("running", "root", { updatedAt: "2026-01-02T00:00:00.000Z" });
+  const pending = child("pending", "root", { updatedAt: "2026-01-01T00:00:00.000Z" });
+  const failed = child("failed", "root", { updatedAt: "2026-01-01T00:00:00.000Z" });
+  const grandchild = child("grandchild", "running", { updatedAt: "2026-01-03T00:00:00.000Z" });
+  const graph = buildSessionBranchGraph([root, idle, running, pending, failed, grandchild], {
+    expanded: new Set(["root", "running"]),
+    isRunning: (item) => item.id === "running" || item.id === "grandchild",
+    isAttention: (item) => item.id === "pending" || item.id === "failed",
+  });
 
-  const tone = sessionBranchColourIndex(graph.byId.get("root").branchRootId);
-  for (const id of ["first", "second"]) {
-    assert.equal(
-      sessionBranchColourIndex(graph.byId.get(id).branchRootId),
-      tone,
-      `${id} keeps its group's tone`,
-    );
-  }
-  assert.ok(tone >= 0 && tone < SESSION_BRANCH_COLOUR_COUNT);
-  // A different group gets its own tone key rather than the previous sibling's.
-  assert.equal(
-    sessionBranchColourIndex("another-root"),
-    sessionBranchColourIndex("another-root"),
+  // Compact view shows three direct children: attention first, then running.
+  assert.deepEqual(
+    ids(graph.rows),
+    ["root", "failed", "pending", "running", "grandchild"],
   );
+  const rootRow = graph.rows.find((row) => row.node.session.id === "root");
+  assert.equal(rootRow.visibleChildCount, 3);
+  assert.equal(rootRow.hiddenChildCount, 1);
+  assert.equal(rootRow.pendingChildPage.hiddenCount, 1);
+  // Appending a child page reveals the next sibling while attention stays first.
+  const paged = buildSessionBranchGraph(
+    [root, idle, running, pending, failed, grandchild],
+    {
+      expanded: new Set(["root", "running"]),
+      childPages: { root: 1 },
+      isRunning: (item) => item.id === "running" || item.id === "grandchild",
+      isAttention: (item) => item.id === "pending" || item.id === "failed",
+    },
+  );
+  assert.deepEqual(
+    ids(paged.rows),
+    ["root", "failed", "pending", "running", "grandchild", "idle"],
+  );
+  assert.deepEqual(sessionFoldSummary(rootRow.node), {
+    descendants: 5,
+    running: 2,
+    attention: 2,
+    pending: 0,
+    failed: 0,
+  });
+  assert.ok(!("branchTone" in rootRow.node), "no palette tone is attached to the tree");
 });
 
 test("paging reveals whole branch groups, never half a tree", () => {
-  // Five independent groups of different sizes: 1, 3, 1, 2, 1 rows.
+  // Six independent groups of different sizes: 1, 3, 1, 2, 1, 2 rows; the
+  // initial page shows five root groups, so the sixth stays behind "load more".
   const sessions = [session("g0")];
   sessions.push(child("g1", "g1-parent"), child("g1-parent", "g1-root"), session("g1-root"));
   sessions.push(session("g2"));
   sessions.push(child("g3-child", "g3-root"), session("g3-root"));
   sessions.push(session("g4"));
-  const graph = buildSessionBranchGraph(sessions);
-  assert.equal(graph.rootRows.size, 5);
+  sessions.push(child("g5-child", "g5-root"), session("g5-root"));
+  const graph = buildSessionBranchGraph(sessions, {
+    expanded: new Set(sessions.map((item) => item.id)),
+  });
+  assert.equal(graph.rootRows.size, 6);
   assert.equal(graph.rows.length, sessions.length);
 
   // The initial page is a number of groups, so a page can end only between
   // branches — never between a parent and its child.
   const first = sessionGraphPage(graph, sessionGraphPageSize({}, "/p"));
   assert.equal(first.groupCount, DEFAULT_VISIBLE_BRANCH_GROUP_COUNT);
-  assert.equal(first.hiddenGroupCount, 2);
+  assert.equal(first.hiddenGroupCount, 1);
   const renderedRoots = new Set(first.rows.map((row) => row.rootId));
   assert.equal(renderedRoots.size, DEFAULT_VISIBLE_BRANCH_GROUP_COUNT);
   for (const rootId of renderedRoots) {
@@ -308,24 +363,22 @@ test("paging reveals whole branch groups, never half a tree", () => {
   }
 
   /*
-   * The "load more" count is exactly the rows the next click adds, measured
-   * against this page — a click reveals a whole step of groups, not just the
-   * first hidden one.
+   * The "load more" count is exactly the rows the next click adds: with five
+   * groups on the first page, the sixth group is the whole next step and its
+   * row count is what the label states.
    */
   const nextGroupRows = [...graph.rootRows.entries()]
     .filter(([rootId]) => !renderedRoots.has(rootId))
     .map(([, rows]) => rows.length);
   const stepGroups = DEFAULT_VISIBLE_BRANCH_GROUP_COUNT;
   assert.equal(first.loadMoreCount, nextGroupRows.slice(0, stepGroups).reduce((sum, n) => sum + n, 0));
-  assert.ok(
-    first.loadMoreCount > nextGroupRows[0],
-    "a click that adds two groups states both, not only the first",
-  );
+  assert.equal(nextGroupRows.length, 1);
+  assert.equal(first.loadMoreCount, nextGroupRows[0], "the label states the next group's rows");
 
   // One click adds its groups and the rest follow, without duplicating rows.
   const grown = growSessionGraphPage({}, "/p", graph.rootRows.size);
   const second = sessionGraphPage(graph, sessionGraphPageSize(grown, "/p"));
-  assert.equal(second.groupCount, 5);
+  assert.equal(second.groupCount, 6);
   assert.equal(second.hiddenGroupCount, 0);
   assert.equal(second.rows.length, graph.rows.length);
   assert.equal(
@@ -356,7 +409,9 @@ test("seven uneven groups load in steps and always state the real row difference
       sessions.push(child(`${rootId}-c${childIndex}`, childIndex === 1 ? rootId : `${rootId}-c${childIndex - 1}`));
     }
   });
-  const graph = buildSessionBranchGraph(sessions);
+  const graph = buildSessionBranchGraph(sessions, {
+    expanded: new Set(sessions.map((item) => item.id)),
+  });
   assert.equal(graph.rootRows.size, 7);
   assert.equal(graph.rows.length, sizes.reduce((sum, n) => sum + n, 0));
 
@@ -408,7 +463,10 @@ test("a session reached from outside the page brings its whole group", () => {
     sessions.push(session(`root-${index}`, { updatedAt: `2026-02-${String(index + 1).padStart(2, "0")}T00:00:00.000Z` }));
     sessions.push(child(`child-${index}`, `root-${index}`));
   }
-  const graph = buildSessionBranchGraph(sessions);
+  const graph = buildSessionBranchGraph(sessions, {
+    revealIds: new Set(["child-0"]),
+    expanded: new Set(sessions.map((item) => item.id)),
+  });
   const deepId = "child-0";
   const page = sessionGraphPage(graph, 1, { forcedSessionIds: new Set([deepId]) });
 
@@ -449,19 +507,20 @@ test("the visible-row projection is what Shift range selection walks", () => {
   const b = session("b", { updatedAt: "2026-02-01T00:00:00.000Z" });
   const history = [a, a1, a2, b];
 
-  const open = sessionGraphVisibleSessions(history, { pageSize: 10 });
+  const open = sessionGraphVisibleSessions(history, { pageSize: 10, expanded: new Set(["a"]) });
   assert.deepEqual(open.map((item) => item.id), ["a", "a2", "a1", "b"]);
 
   // A folded branch removes exactly its subtree from the walkable order.
   const folded = sessionGraphVisibleSessions(history, {
     pageSize: 10,
+    expanded: new Set(["a"]),
     collapsed: new Set(["a"]),
   });
   assert.deepEqual(folded.map((item) => item.id), ["a", "b"]);
 
   // A page that hides a group removes it too, so a range cannot span a row the
   // person never saw.
-  const paged = sessionGraphVisibleSessions(history, { pageSize: 1 });
+  const paged = sessionGraphVisibleSessions(history, { pageSize: 1, expanded: new Set(["a"]) });
   assert.deepEqual(paged.map((item) => item.id), ["a", "a2", "a1"]);
 });
 
@@ -473,4 +532,147 @@ test("an empty project renders no rows and no collapsible branch", () => {
   assert.equal(sessionGraphPage(graph, 20).hiddenCount, 0);
   assert.deepEqual(sessionGraphPath(graph, "missing"), []);
   assert.equal(sessionGraphPathIds(graph, null).size, 0);
+});
+
+test("branch mode expands compactly: three direct children, five per more click, skip-all does not recurse", () => {
+  const root = session("root", { updatedAt: "2026-06-01T00:00:00.000Z" });
+  const children = Array.from({ length: 32 }, (_, index) =>
+    child(`c${String(index + 1).padStart(2, "0")}`, "root", {
+      updatedAt: `2026-06-${String(2 + (index % 20)).padStart(2, "0")}T00:00:00.000Z`,
+    }),
+  );
+  const history = [root, ...children];
+  const base = buildSessionBranchGraph(history, { expanded: new Set(["root"]) });
+  const rootRow = base.rows[0];
+  assert.equal(rootRow.visibleChildCount, SESSION_BRANCH_VISIBLE_CHILDREN);
+  assert.equal(rootRow.hiddenChildCount, 29);
+  assert.equal(rootRow.pendingChildPage.hiddenCount, 29);
+  assert.equal(base.rows.length, 4);
+
+  const onePage = buildSessionBranchGraph(history, {
+    expanded: new Set(["root"]),
+    childPages: { root: 1 },
+  });
+  assert.equal(onePage.rows[0].visibleChildCount, 3 + SESSION_BRANCH_CHILDREN_PAGE_STEP);
+  assert.equal(onePage.rows[0].hiddenChildCount, 24);
+
+  const all = buildSessionBranchGraph(history, {
+    expanded: new Set(["root"]),
+    allChildrenExpanded: new Set(["root"]),
+  });
+  assert.equal(all.rows[0].visibleChildCount, 32);
+  assert.equal(all.rows[0].pendingChildPage.kind, "collapse-children");
+  assert.equal(all.rows[0].pendingChildPage.hiddenCount, 0);
+  assert.equal(all.rows.length, 33);
+});
+
+test("sibling ordering puts attention first, running second, then most recent", () => {
+  const root = session("root", { updatedAt: "2026-06-01T00:00:00.000Z" });
+  const idle = child("idle", "root", { updatedAt: "2026-06-09T00:00:00.000Z" });
+  const runOld = child("run-old", "root", { updatedAt: "2026-06-02T00:00:00.000Z" });
+  const runNew = child("run-new", "root", { updatedAt: "2026-06-08T00:00:00.000Z" });
+  const pending = child("pending", "root", { updatedAt: "2026-06-01T00:00:00.000Z" });
+  const failed = child("failed", "root", { updatedAt: "2026-06-01T00:00:00.000Z" });
+  const graph = buildSessionBranchGraph([root, idle, runOld, runNew, pending, failed], {
+    expanded: new Set(["root"]),
+    allChildrenExpanded: new Set(["root"]),
+    isRunning: (item) => item.id === "run-old" || item.id === "run-new",
+    isAttention: (item) => item.id === "pending" || item.id === "failed",
+  });
+  assert.deepEqual(
+    ids(graph.rows),
+    ["root", "failed", "pending", "run-new", "run-old", "idle"],
+  );
+});
+
+test("descendant statistics deduplicate a deep target and exclude the folded node itself", () => {
+  const root = session("root");
+  const middle = child("middle", "root");
+  const leaf = child("leaf", "middle");
+  const leafChild = child("leaf-child", "leaf");
+  const graph = buildSessionBranchGraph([root, middle, leaf, leafChild], {
+    isRunning: (item) => item.id === "leaf-child",
+    isAttention: (item) => item.id === "leaf-child",
+  });
+  assert.deepEqual(sessionFoldSummary(graph.byId.get("leaf")), {
+    descendants: 1,
+    running: 0,
+    attention: 1,
+    pending: 0,
+    failed: 0,
+  });
+  // A descendant needing attention is not double-counted as running as well.
+  assert.deepEqual(sessionFoldSummary(graph.byId.get("root")), {
+    descendants: 3,
+    running: 0,
+    attention: 1,
+    pending: 0,
+    failed: 0,
+  });
+});
+
+test("a 28th direct child reserves one compact slot in its ancestors without opening siblings", () => {
+  const root = session("root");
+  const children = Array.from({ length: 28 }, (_, index) =>
+    child(`c${String(index + 1).padStart(2, "0")}`, "root", {
+      updatedAt: `2026-07-${String(2 + (index % 20)).padStart(2, "0")}T00:00:00.000Z`,
+    }),
+  );
+  const history = [root, ...children];
+  const graph = buildSessionBranchGraph(history, {
+    expanded: new Set(["root"]),
+    revealIds: new Set(["c28"]),
+    focusIds: new Set(["c28"]),
+  });
+  const visible = ids(graph.rows).slice(1);
+  assert.equal(visible.length, SESSION_BRANCH_VISIBLE_CHILDREN);
+  assert.ok(visible.includes("c28"), "the target occupies one of the three slots");
+  assert.equal(graph.rows[0].hiddenChildCount, 25);
+  // The target itself is not expanded: it is a leaf, so it shows no fold node.
+  const targetRow = graph.rows.find((row) => row.node.session.id === "c28");
+  assert.equal(targetRow.hasChildren, false);
+  assert.equal(targetRow.expanded, false);
+  assert.equal(targetRow.folded, false);
+});
+
+test("trail geometry lights only real ancestor segments, including across a non-adjacent sibling", () => {
+  const root = session("root", { updatedAt: "2026-01-01T00:00:00.000Z" });
+  const a1 = child("a1", "root", { updatedAt: "2026-01-02T00:00:00.000Z" });
+  const a2 = child("a2", "root", { updatedAt: "2026-01-03T00:00:00.000Z" });
+  const b = session("b", { updatedAt: "2026-01-04T00:00:00.000Z" });
+  const h1 = child("h1", "a1", { updatedAt: "2026-01-05T00:00:00.000Z" });
+  const h2 = child("h2", "a1", { updatedAt: "2026-01-06T00:00:00.000Z" });
+  const graph = buildSessionBranchGraph([root, a1, a2, b, h1, h2], {
+    expanded: new Set(["root", "a1"]),
+  });
+  const light = sessionGraphTrailGeometry(graph, new Set(["h2"]));
+  // h2 sits after h1 under a1: root -> a1 -> h2 is the real path.
+  for (const [id, segment] of light) {
+    if (id === "h2") {
+      assert.equal(segment.arc, true, "target's own arc is lit");
+      continue;
+    }
+    const row = graph.rows.find((item) => item.node.session.id === id);
+    if (segment.arc) {
+      assert.ok(["a1", "h2"].includes(id), `only true path arcs light, got ${id}`);
+    }
+    for (const lane of segment.lanes) {
+      const ancestor = sessionGraphPath(graph, id)[lane];
+      assert.ok(ancestor, `lane ${lane} on ${id} resolves`);
+    }
+    assert.ok(row, id);
+  }
+  // The unrelated sibling branch b is not lit at all.
+  assert.ok(!light.has("b") || (!light.get("b").arc && !light.get("b").tail && light.get("b").lanes.length === 0));
+});
+
+test("the root group page starts at five and legacy prefs without branchExpanded stay folded", () => {
+  const sessions = Array.from({ length: 8 }, (_, index) =>
+    session(`root-${index}`, { updatedAt: `2026-08-${String(index + 1).padStart(2, "0")}T00:00:00.000Z` }),
+  );
+  const graph = buildSessionBranchGraph(sessions);
+  assert.equal(DEFAULT_VISIBLE_BRANCH_GROUP_COUNT, 5);
+  const first = sessionGraphPage(graph, DEFAULT_VISIBLE_BRANCH_GROUP_COUNT);
+  assert.equal(first.groupCount, 5);
+  assert.equal(first.hiddenGroupCount, 3);
 });

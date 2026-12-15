@@ -168,8 +168,8 @@ test("collapsing a project resets its paged session history", async () => {
   // group is left to reveal, and its label states the rows that click adds.
   assert.match(branchRowsSource, /if \(page\.hiddenGroupCount > 0\) \{/);
   assert.match(branchRowsSource, /count: Math\.min\(page\.loadMoreCount, page\.hiddenCount\)/);
-  assert.match(branchRowsSource, /onGrowPage\(projectKey, graph\.rootRows\.size, stepGroups\)/);
-  assert.match(branchRowsSource, /if \(page\.hiddenGroupCount === 0 && grownPages > 0\) \{/);
+  assert.match(branchRowsSource, /growPage\(projectKey, graph\.rootRows\.size, view\.pageStep\)/);
+  assert.match(branchRowsSource, /if \(page\.hiddenGroupCount === 0 && grownPages\(projectKey\) > 0\) \{/);
 });
 
 test("global search stays on the conversation topbar, not the sidebar header", () => {

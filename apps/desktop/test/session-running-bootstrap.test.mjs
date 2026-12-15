@@ -55,7 +55,7 @@ test("bootstrap restores sidebar organization before persisting the active works
    */
   assert.deepEqual(writes[0], {
     ...backup,
-    sessionView: { ...backup.sessionView, listMode: "recent", branchCollapsed: {} },
+    sessionView: { ...backup.sessionView, listMode: "recent", branchCollapsed: {}, branchExpanded: {} },
   });
   assert.deepEqual(state.openProjectPaths, ["/alpha", "/beta", "/active"]);
   assert.equal(state.openProjects.find((p) => p.path === "/alpha").name, "Retained Alpha");

@@ -37,7 +37,7 @@ test("icon-only actions expose localized hover tooltips", () => {
     ["components/extensions/ScopeControl.tsx", "common.close"],
     ["components/settings/AgentCapabilityLayout.tsx", "settings.clearSearch"],
     ["components/SidebarSessionRow.tsx", "nav.sessionActions"],
-    ["components/Sidebar.tsx", "project.openActions"],
+    ["features/sessions/projectBranchStatus.tsx", "project.openActions"],
     ["components/Sidebar.tsx", "nav.sortSessions"],
     ["components/workpanel/FilesTab.tsx", "panel.files.back"],
     ["components/workpanel/FilesTab.tsx", "panel.files.reveal"],

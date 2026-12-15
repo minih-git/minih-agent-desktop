@@ -11,6 +11,25 @@ export type SidebarSessionOutcome = Extract<
 
 export { latestSessionOutcomes } from "@minih-agent/shared";
 
+/**
+ * Whether a session needs the person's attention right now.
+ *
+ * Uses the same real signals as `sidebarSessionStatus`: a pending permission,
+ * a pending question card, or a failed outcome. Running without a pending
+ * decision is progress, never attention.
+ */
+export function sidebarSessionNeedsAttention({
+  outcome,
+  hasPendingPermission,
+  hasPendingAsk,
+}: {
+  outcome?: "completed" | "failed";
+  hasPendingPermission?: boolean;
+  hasPendingAsk?: boolean;
+}): boolean {
+  return Boolean(hasPendingPermission || hasPendingAsk || outcome === "failed");
+}
+
 export function sidebarSessionStatus({
   running,
   selected,

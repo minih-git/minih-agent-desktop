@@ -595,4 +595,43 @@ test("a stored list mode and its folded branches survive a reload", () => {
   });
   assert.equal(repaired.sessionView.listMode, "recent");
   assert.deepEqual(repaired.sessionView.branchCollapsed, { keep: true, blank: true });
+
+  // Branch mode now starts folded: expanded branches have their own persisted
+  // map, and an older record without it loads as every branch folded while the
+  // old manual folds stay intact.
+  const legacyFold = loadSidebarPreferences({
+    sessionView: {
+      listMode: "branches",
+      branchCollapsed: { old: true },
+    },
+  });
+  assert.deepEqual(legacyFold.sessionView.branchCollapsed, { old: true });
+  assert.deepEqual(legacyFold.sessionView.branchExpanded, {});
+
+  const expanded = loadSidebarPreferences({
+    sessionView: {
+      listMode: "branches",
+      branchExpanded: { open: true, bad: false, "": true },
+    },
+  });
+  assert.deepEqual(expanded.sessionView.branchExpanded, { open: true });
+
+  const expandedStore = new Map();
+  const previousExpandedStorage = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem(key) { return expandedStore.get(key) ?? null; },
+    setItem(key, value) { expandedStore.set(key, String(value)); },
+    removeItem(key) { expandedStore.delete(key); },
+  };
+  try {
+    saveSidebarPreferences({
+      ...expanded,
+      sessionView: { ...expanded.sessionView, listMode: "branches" },
+    });
+  } finally {
+    if (previousExpandedStorage) globalThis.localStorage = previousExpandedStorage;
+    else delete globalThis.localStorage;
+  }
+  const stored = JSON.parse([...expandedStore.values()][0]);
+  assert.deepEqual(stored.sessionView.branchExpanded, { open: true });
 });

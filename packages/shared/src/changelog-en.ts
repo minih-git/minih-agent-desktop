@@ -2,6 +2,16 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const enEntries: ChangelogEntry[] = [
   {
+    version: "1.17.1",
+    date: "2026-12-15",
+    highlights: [
+      "Branch view now opens compact: each parent starts with its three most relevant direct children, ordered by attention first, running second, then activity, with five more revealed per click, a Show all action for that parent's direct children, and a Collapse action back to the compact three. Child paging resets on fold/reopen and never survives a restart.",
+      "The branch toggle moved to the Projects toolbar as a single icon whose tooltip names its action, and the project header now carries the branch total and one fold-all control instead of a separate statistics row. Folded rows show a quiet trailing total (just the number when idle, or running/attention counts with the complete breakdown in the hover and accessible label), collapsing to icon, numbers and total in narrow sidebars.",
+      "Branch geometry is calmer and never breaks: small double-ring or solid dots replace the big plus/minus glyphs, 14px indents and 1.25px arcs stay continuous through row gaps and paging footers, columns are neutral gray until they belong to the selected or hovered real ancestor trail, and redundant Agent tags hide only where a creator connector already states the provenance.",
+      "Switching from Recent to Branches now locates the active deep conversation once, opening only its ancestor chain, keeping an otherwise-unloaded root group visible and reserving one compact child slot; a later manual fold, status refresh or plain re-render does not reopen it.",
+    ],
+  },
+  {
     version: "1.17.0",
     date: "2026-12-14",
     highlights: [

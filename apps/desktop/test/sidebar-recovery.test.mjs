@@ -15,6 +15,7 @@ const preferences = (paths = ["/work/alpha", "/work/beta"]) => ({
     // them, and recovery compares whole records.
     listMode: "recent",
     branchCollapsed: {},
+    branchExpanded: {},
   },
   openProjectPaths: paths,
 });

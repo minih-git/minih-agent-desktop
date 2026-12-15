@@ -557,12 +557,19 @@ export type SessionView = {
    */
   listMode: SessionListMode;
   /**
-   * Folded branch ids, keyed by the session that owns the children.
+   * Explicitly folded branch ids, keyed by the session that owns the children.
    *
-   * Only a fold in `branches` mode writes here, so switching back to `recent`
-   * never loses which branches the person had folded.
+   * Branch mode starts folded; this records a manual fold, which still beats a
+   * navigation reveal. Only `branches` mode writes here, so switching back to
+   * `recent` never loses which branches the person had folded.
    */
   branchCollapsed: Record<string, true>;
+  /**
+   * Explicitly expanded branch ids. A branch renders open when it is here and
+   * not in `branchCollapsed`; absence means folded. Child paging steps are not
+   * stored here (they reset on restart).
+   */
+  branchExpanded: Record<string, true>;
 };
 
 export type { SessionListMode } from "../lib/sidebar-preferences";

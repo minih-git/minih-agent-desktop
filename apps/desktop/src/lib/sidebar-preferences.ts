@@ -52,8 +52,17 @@ export type SidebarPreferences = {
      * existed has no such key, which reads as the plain recent list.
      */
     listMode: SessionListMode;
-    /** Folded branch ids; absent means every branch starts open. */
+    /**
+     * Explicitly folded branch ids. Branch mode now starts folded, so a folded
+     * entry records a manual fold (which still beats a reveal).
+     */
     branchCollapsed: Record<string, true>;
+    /**
+     * Explicitly expanded branch ids. A branch is open only when it is here
+     * and not in branchCollapsed; absent means folded. Old records without this
+     * key load as every branch folded.
+     */
+    branchExpanded: Record<string, true>;
   };
   openProjectPaths: string[];
 };
@@ -206,6 +215,16 @@ function cleanBranchCollapsed(value: unknown): Record<string, true> {
   return output;
 }
 
+/** Expanded branch ids, dropping anything that is not a `true` flag on a real id. */
+function cleanBranchExpanded(value: unknown): Record<string, true> {
+  if (!object(value)) return {};
+  const output: Record<string, true> = {};
+  for (const [id, open] of Object.entries(value)) {
+    if (id && open === true) output[id] = true;
+  }
+  return output;
+}
+
 export function loadSidebarPreferences(raw: unknown = read(SIDEBAR_PREFERENCES_KEY)): SidebarPreferences {
   const root = object(raw) ? raw : {};
   const view = object(root.sessionView) ? root.sessionView : {};
@@ -224,6 +243,7 @@ export function loadSidebarPreferences(raw: unknown = read(SIDEBAR_PREFERENCES_K
       origins: normalizeOrigins(view.origins),
       listMode: sessionListMode(view.listMode),
       branchCollapsed: cleanBranchCollapsed(view.branchCollapsed),
+      branchExpanded: cleanBranchExpanded(view.branchExpanded),
     },
     openProjectPaths: cleanPaths(root.openProjectPaths),
   };
@@ -261,6 +281,7 @@ export function saveSidebarPreferences(value: SidebarPreferences): void {
       origins: normalizeOrigins(value.sessionView.origins),
       listMode: sessionListMode(value.sessionView.listMode),
       branchCollapsed: cleanBranchCollapsed(value.sessionView.branchCollapsed),
+      branchExpanded: cleanBranchExpanded(value.sessionView.branchExpanded),
     },
     openProjectPaths: cleanPaths(value.openProjectPaths),
   };
@@ -330,6 +351,7 @@ export function sidebarPreferencesState(preferences: SidebarPreferences) {
       showArchived: preferences.sessionView.archived,
       listMode: preferences.sessionView.listMode,
       branchCollapsed: preferences.sessionView.branchCollapsed,
+      branchExpanded: preferences.sessionView.branchExpanded,
       origins: preferences.sessionView.origins,
     },
     openProjects: preferences.openProjectPaths.map(path => {
