@@ -4,25 +4,16 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /**
- * Mechanical gate for the 2 MB shared-memory leak class.
+ * Mechanical gate for the 2 MB shared-memory leak class inside this package.
  *
- * A Main process `net.fetch` response body arrives through a Chromium data pipe
- * (2 MB, read-only in this process). Leaking it is not a visible error: the
- * mapping simply stays until Chromium's shared-memory quota is exhausted. Two
- * rules therefore live here instead of in prose:
- *
- * 1. `body.cancel()` never releases that pipe — only draining the body or
- *    aborting the request does — so it is allowed only inside
- *    `http-response-body.ts`, where the alternatives are implemented.
- * 2. Every Main one-shot model call goes through `runtime/one-shot.ts` so the
- *    model HTTP runs on the Node transport, never on Electron's `net.fetch`.
+ * A Main `net.fetch` response body arrives through a Chromium data pipe that
+ * stays mapped unless the body is drained or the request is aborted; cancelling
+ * a body is the shape that leaks. The runtime is transport-agnostic, so the
+ * rule here is only "the runtime never cancels a body" — the Main-side rules
+ * live with the Main process (`apps/desktop/test/shm-pipe-release-gate.test.mjs`).
  */
 const HERE = dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = join(HERE, "..", "..", "..");
-const MAIN_DIR = join(REPO_ROOT, "apps", "desktop", "electron");
-const RUNTIME_DIR = join(REPO_ROOT, "packages", "agent-runtime", "src");
-const ONE_SHOT_ENTRY = join(MAIN_DIR, "main", "runtime", "one-shot.ts");
-const BODY_HELPER = join(MAIN_DIR, "main", "http-response-body.ts");
+const RUNTIME_SRC = HERE;
 
 function sourceFiles(dir: string): string[] {
   const out: string[] = [];
@@ -47,34 +38,14 @@ function stripComments(source: string): string {
 }
 
 describe("response body release", () => {
-  it("never cancels a response body outside the helper that owns the pipe", () => {
+  it("never cancels a response body in the runtime", () => {
     const offenders: string[] = [];
-    for (const file of [...sourceFiles(MAIN_DIR), ...sourceFiles(RUNTIME_DIR)]) {
-      if (file === BODY_HELPER) continue;
+    for (const file of sourceFiles(RUNTIME_SRC)) {
       const code = stripComments(readFileSync(file, "utf8"));
-      if (/\.body(?:\?\.)?\.?cancel\s*\(/.test(code) || /body\?\.cancel\s*\(/.test(code)) {
-        offenders.push(relative(REPO_ROOT, file));
+      if (/body\?\.cancel\s*\(|\.body\.cancel\s*\(/.test(code)) {
+        offenders.push(relative(RUNTIME_SRC, file));
       }
     }
     expect(offenders).toEqual([]);
-  });
-});
-
-describe("Main one-shot model calls", () => {
-  it("imports completeOneShot only through runtime/one-shot.ts", () => {
-    const offenders: string[] = [];
-    for (const file of sourceFiles(MAIN_DIR)) {
-      if (file === ONE_SHOT_ENTRY) continue;
-      const code = readFileSync(file, "utf8");
-      if (/import\s*\{[^}]*\bcompleteOneShot\b[^}]*\}\s*from\s*"@minih-agent\/agent-runtime"/.test(code)) {
-        offenders.push(relative(REPO_ROOT, file));
-      }
-    }
-    expect(offenders).toEqual([]);
-  });
-
-  it("always passes the Node provider transport", () => {
-    const code = readFileSync(ONE_SHOT_ENTRY, "utf8");
-    expect(code).toContain("fetch: options.fetch ?? fetchProvider");
   });
 });
