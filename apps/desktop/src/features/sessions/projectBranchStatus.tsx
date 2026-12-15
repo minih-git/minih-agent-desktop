@@ -151,7 +151,6 @@ export function ProjectHeaderActions({
   onCreate: () => void;
 }) {
   const { t } = useTranslation();
-  const openLabel = t("project.openActions", { name: entry.name });
   const createLabel = entry.active
     ? t("project.newTask")
     : t("project.openAndNewTask", { defaultValue: "Open project and create task" });
@@ -161,8 +160,8 @@ export function ProjectHeaderActions({
         <TooltipButton
           type="button"
           className="thread-item-more project-more"
-          tooltip={openLabel}
-          ariaLabel={openLabel}
+          tooltip={t("project.openActions", { name: entry.name })}
+          ariaLabel={t("project.openActions", { name: entry.name })}
           aria-haspopup="menu"
           aria-expanded={isMenuOpen}
           onClick={onOpenMenu}
