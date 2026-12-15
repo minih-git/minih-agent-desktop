@@ -2,6 +2,14 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const enEntries: ChangelogEntry[] = [
   {
+    version: "1.17.2",
+    date: "2026-12-15",
+    highlights: [
+      "A window that has been used for hours, has had images pasted into it, or has had the AI work with images no longer turns black and stays unrecoverable: background tunnel reachability checks now release their connection, and helper model calls use the Node transport instead of accumulating shared memory in the main process.",
+      "Image generation now runs on the Node transport as well, so a failed or oversized image answer is released immediately instead of holding memory until the window must be restarted.",
+    ],
+  },
+  {
     version: "1.17.1",
     date: "2026-12-15",
     highlights: [
