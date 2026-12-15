@@ -10,7 +10,8 @@
  * produced at all.
  */
 
-import { completeOneShot as completeOneShotImpl, type RuntimeProviderConfig } from "@minih-agent/agent-runtime";
+import type { RuntimeProviderConfig } from "@minih-agent/agent-runtime";
+import { completeOneShot as completeOneShotImpl } from "./runtime/one-shot.ts";
 import { formatModelKey, type AppSettings } from "@minih-agent/shared";
 import type { Context } from "@earendil-works/pi-ai";
 import { OAUTH_AUTH_KIND, type VendorOAuth } from "./oauth";

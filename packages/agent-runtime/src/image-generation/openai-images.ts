@@ -52,7 +52,8 @@ export function openAIImagesAdapter(
         output: [], stopReason: "stop", timestamp: Date.now(),
       };
       try {
-        const signal = options?.signal ?? new AbortController().signal;
+        const controller = new AbortController();
+        const signal = options?.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
         signal.throwIfAborted();
         const headers = new Headers(model.headers);
         if (options?.apiKey) headers.set("Authorization", `Bearer ${options.apiKey}`);
@@ -101,11 +102,11 @@ export function openAIImagesAdapter(
         });
         await options?.onResponse?.({ status: response.status, headers: Object.fromEntries(response.headers) }, model);
         if (!response.ok) {
-          await response.body?.cancel();
+          controller.abort();
           throw imageError(response.status === 401 || response.status === 403 ? "IMAGE_AUTH_FAILED" : `IMAGE_HTTP_${response.status}`);
         }
         // A response may contain several images. Bound the entire JSON as well as every image.
-        const raw = await boundedBytes(response, Math.ceil(MAX_IMAGE_BYTES * 4 / 3) * 10 + 65536);
+        const raw = await boundedBytes(response, Math.ceil(MAX_IMAGE_BYTES * 4 / 3) * 10 + 65536, controller);
         let payload: unknown;
         try { payload = JSON.parse(Buffer.from(raw).toString("utf8")); }
         catch { throw imageError("IMAGE_INVALID_RESPONSE"); }

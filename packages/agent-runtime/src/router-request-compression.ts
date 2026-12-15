@@ -179,7 +179,10 @@ export function withRouterRequestCompression(fetchFn: FetchFunction): FetchFunct
     // A Router older than its own content-coding support answers 415 and
     // advertises what it does decode in `Accept-Encoding`, rather than failing
     // the turn. This response belongs to the retry below, so release it first.
-    await response.body?.cancel().catch(() => undefined);
+    // Release the 415 body by reading it to the end: `body.cancel()` leaves the
+    // response data pipe mapped under Electron's `net.fetch` (one 2 MB region),
+    // and this body is a small error document.
+    await response.text().catch(() => undefined);
     refusedOrigins.add(origin);
     console.warn(
       `[provider] ${origin} refused a ${encoded.encoding} request body (415); sending uncompressed requests from now on`,

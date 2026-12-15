@@ -271,7 +271,12 @@ async function primaryEndpointAnswers(
       redirect: "manual",
       credentials: "omit",
     });
-    await response.body?.cancel().catch(() => undefined);
+    // Any HTTP answer proves the path is alive, so the body is never needed.
+    // Release it by aborting the request that opened it: `body.cancel()` leaves
+    // the response's data pipe mapped (one 2 MB region per probe under
+    // Electron's `net.fetch`), while an abort tears the request down under
+    // every fetch implementation. Semantics stay "any answer = alive".
+    controller.abort();
     return true;
   } catch {
     return false;

@@ -21,9 +21,12 @@ export function imageError(code: string): Error & { errorCode: string } {
 export async function boundedBytes(
   response: Pick<Response, "headers" | "body">,
   max: number,
+  controller?: AbortController,
 ): Promise<Uint8Array> {
   if (Number(response.headers.get("content-length")) > max) {
-    await response.body?.cancel();
+    // Abort rather than cancel: cancelling leaves the response data pipe mapped
+    // under Electron's `net.fetch`, and the body is too large to drain.
+    controller?.abort();
     throw imageError("IMAGE_TOO_LARGE");
   }
   if (!response.body) throw imageError("IMAGE_EMPTY_RESPONSE");

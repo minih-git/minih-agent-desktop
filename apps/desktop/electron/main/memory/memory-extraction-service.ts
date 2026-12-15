@@ -16,7 +16,8 @@
  * do, because a refused credential is exactly the content a log must not keep.
  */
 
-import { completeOneShot as completeOneShotImpl, type RuntimeProviderConfig } from "@minih-agent/agent-runtime";
+import type { RuntimeProviderConfig } from "@minih-agent/agent-runtime";
+import { completeOneShot as completeOneShotImpl } from "../runtime/one-shot.ts";
 import {
   errorCodeOf,
   learnedMemoryBudgetDay,

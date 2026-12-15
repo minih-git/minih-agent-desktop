@@ -74,10 +74,10 @@ export async function generateImageBatch(options: {
               const response = await (options.fetchImpl ?? fetch)(url, { ...init, signal, redirect: "error" });
               if (!response.ok) {
                 transportError = response.status === 401 || response.status === 403 ? "IMAGE_AUTH_FAILED" : `IMAGE_HTTP_${response.status}`;
-                await response.body?.cancel();
+                controller.abort();
                 throw imageError(transportError);
               }
-              const bytes = await boundedBytes(response, Math.ceil(MAX_IMAGE_BYTES * 4 / 3) * 10 + 65536);
+              const bytes = await boundedBytes(response, Math.ceil(MAX_IMAGE_BYTES * 4 / 3) * 10 + 65536, controller);
               return new Response(new Uint8Array(bytes), { status: response.status, statusText: response.statusText, headers: response.headers });
             } catch (error) {
               transportError ??= safeImageError(error);
