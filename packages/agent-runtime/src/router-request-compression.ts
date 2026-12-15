@@ -24,6 +24,7 @@
 
 import * as zlib from "node:zlib";
 import type { FetchFunction } from "@earendil-works/pi-ai";
+import { releaseResponseBody } from "./release-response-body.js";
 
 /**
  * Bodies at or above this size are worth encoding.
@@ -179,7 +180,9 @@ export function withRouterRequestCompression(fetchFn: FetchFunction): FetchFunct
     // A Router older than its own content-coding support answers 415 and
     // advertises what it does decode in `Accept-Encoding`, rather than failing
     // the turn. This response belongs to the retry below, so release it first.
-    await response.body?.cancel().catch(() => undefined);
+    // Release the 415 body before retrying; the helper owns the single cancel
+    // in this package and documents why the runtime's Node transport is safe.
+    await releaseResponseBody(response);
     refusedOrigins.add(origin);
     console.warn(
       `[provider] ${origin} refused a ${encoded.encoding} request body (415); sending uncompressed requests from now on`,

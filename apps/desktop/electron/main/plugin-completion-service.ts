@@ -1,5 +1,6 @@
 /** Host-owned one-shot plugin completions, independent of session launch/lifecycle. */
-import { completeOneShot as completeOneShotImpl, type RuntimeProviderConfig } from "@minih-agent/agent-runtime";
+import type { RuntimeProviderConfig } from "@minih-agent/agent-runtime";
+import { completeOneShot as completeOneShotImpl } from "./runtime/one-shot.ts";
 import type { PluginCompleteInput, PluginCompleteResult } from "@minih-agent/plugin-sdk";
 import { formatModelKey, parseModelKey, type AppSettings } from "@minih-agent/shared";
 import { OAUTH_AUTH_KIND, type VendorOAuth } from "./oauth";

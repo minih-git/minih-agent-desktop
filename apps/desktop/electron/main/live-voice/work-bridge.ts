@@ -1,5 +1,6 @@
 import type { Context } from "@earendil-works/pi-ai";
-import { completeOneShot, type RuntimeProviderConfig } from "@minih-agent/agent-runtime";
+import type { RuntimeProviderConfig } from "@minih-agent/agent-runtime";
+import { completeOneShot } from "../runtime/one-shot.ts";
 import {
   createLiveWorkBackendPort,
   listLiveWorkSessions,

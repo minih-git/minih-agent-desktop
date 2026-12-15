@@ -3,6 +3,7 @@ import {
   boundedBytes, downloadGeneratedImage, generatedImageType, imageError, MAX_IMAGE_BYTES,
   type ImageDownloadOptions,
 } from "./download.js";
+import { releaseResponseBody } from "../release-response-body.js";
 
 /** Private wire API, not a provider identity or a second model catalog. */
 export const OPENAI_IMAGES_API = "minih-agent-desktop-openai-images";
@@ -101,7 +102,7 @@ export function openAIImagesAdapter(
         });
         await options?.onResponse?.({ status: response.status, headers: Object.fromEntries(response.headers) }, model);
         if (!response.ok) {
-          await response.body?.cancel();
+          await releaseResponseBody(response as Pick<Response, "body">);
           throw imageError(response.status === 401 || response.status === 403 ? "IMAGE_AUTH_FAILED" : `IMAGE_HTTP_${response.status}`);
         }
         // A response may contain several images. Bound the entire JSON as well as every image.

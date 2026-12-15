@@ -1887,6 +1887,11 @@ describe("Minih Router rows", () => {
       expect(probe?.init?.method).toBe("GET");
       expect(probe?.init?.body).toBeUndefined();
       expect(new Headers(probe?.init?.headers).get("authorization")).toBeNull();
+      // The probe consumes its answer as a boolean, so it must release the body
+      // by aborting the request that opened it. `body.cancel()` leaves the
+      // response's data pipe mapped — under Electron's `net.fetch` that is one
+      // leaked 2 MB region per probe, once every PRIMARY_LIVENESS_RECHECK_MS.
+      expect(probe?.init?.signal?.aborted).toBe(true);
     } finally {
       vi.useRealTimers();
     }
