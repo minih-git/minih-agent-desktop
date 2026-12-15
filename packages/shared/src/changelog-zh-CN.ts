@@ -2,6 +2,14 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const zhCNEntries: ChangelogEntry[] = [
   {
+    version: "1.17.2",
+    date: "2026-12-15",
+    highlights: [
+      "长时间使用、粘贴过图片或让 AI 处理过图片之后，窗口不再变黑且无法恢复：后台的隧道连通性探测现在会及时释放连接，辅助模型调用改走 Node 传输，不再在主进程中累积共享内存。",
+      "图片生成同样改走 Node 传输，失败或返回过大的图片响应会被立即释放，不再占用内存直到必须重启窗口。",
+    ],
+  },
+  {
     version: "1.17.1",
     date: "2026-12-15",
     highlights: [
