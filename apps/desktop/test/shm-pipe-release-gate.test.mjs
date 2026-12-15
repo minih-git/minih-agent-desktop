@@ -67,3 +67,45 @@ test("the one-shot wrapper always injects the Node provider transport", () => {
   assert.match(code, /import\(\"\.\.\/network-proxy\.ts\"\)/);
   assert.match(code, /\.fetchProvider/);
 });
+
+/*
+ * Agent-runtime entry points that perform network I/O and are executed in Main.
+ * Each must be called with an explicit transport; the default would be Electron
+ * `net.fetch`, whose unread bodies keep 2 MB data-pipe regions mapped.
+ */
+const RUNTIME_NETWORK_ENTRY_POINTS = ["completeOneShot", "createImageBinding", "generateImageBatch"];
+
+test("Main injects the Node transport into every image entry point", () => {
+  const imageService = join(ELECTRON_DIR, "main", "services", "image-generation-service.ts");
+  const service = stripComments(readFileSync(imageService, "utf8"));
+  // createImageBinding gets the transport through its download options, and
+  // generateImageBatch takes it directly; both feed API calls and downloads.
+  // createImageBinding and generateImageBatch share one downloadOptions object,
+  // and that object carries the transport for generated-image downloads.
+  assert.match(service, /const downloadOptions = \{[\s\S]*?fetchImpl:\s*options\.fetchImpl/);
+  assert.match(service, /createImageBinding\([\s\S]*?downloadOptions\)/);
+  assert.match(service, /generateImageBatch\(\{[\s\S]*?fetchImpl:\s*options\.fetchImpl/);
+  assert.match(service, /generateImageBatch\(\{[\s\S]*?downloadOptions,/);
+
+  const sidecar = stripComments(readFileSync(join(ELECTRON_DIR, "main", "runtime", "sidecar.ts"), "utf8"));
+  assert.match(sidecar, /createImageGenerationTool\(\{[\s\S]*?fetchImpl:\s*lazyProviderFetch/);
+});
+
+test("Main never calls a runtime network entry point without a transport", () => {
+  const offenders = [];
+  for (const file of sourceFiles(ELECTRON_DIR)) {
+    if (file === ONE_SHOT_ENTRY) continue;
+    const code = stripComments(readFileSync(file, "utf8"));
+    for (const entry of RUNTIME_NETWORK_ENTRY_POINTS) {
+      const calls = code.split(new RegExp(`\\b${entry}\\s*\\(`)).slice(1);
+      for (const rest of calls) {
+        // The call is compliant when a transport is passed within its argument list.
+        const args = rest.slice(0, 2000);
+        if (!/fetchImpl|fetch:|providerFetch|lazyProviderFetch/.test(args)) {
+          offenders.push(`${relative(ELECTRON_DIR, file)}: ${entry}`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(offenders, []);
+});

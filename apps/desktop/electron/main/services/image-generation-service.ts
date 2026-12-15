@@ -63,7 +63,11 @@ export function createImageGenerationTool(options: {
       : await host.call<{ value?: string }>("providers.getSecret", { id: provider.id });
     if (provider.authKind !== "none" && provider.authKind !== "oauth" && !value)
       return failure("IMAGE_AUTH_FAILED", "The image provider needs an API key.");
-    const downloadOptions = { allowFakeIp: options.allowFakeIp?.() === true };
+    const downloadOptions = {
+      allowFakeIp: options.allowFakeIp?.() === true,
+      // Generated-image downloads use the same transport as the API call.
+      ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+    };
     // A signed-in Codex account serves images on the vendor's Codex routes and
     // identifies the calling client with `originator`, the header its chat
     // traffic sends. A configured header still wins.
@@ -109,7 +113,7 @@ export function createImageGenerationTool(options: {
       onOperation: operation => { operations.push(operation); },
       signal,
       fetchImpl: options.fetchImpl,
-      downloadOptions: { allowFakeIp: options.allowFakeIp?.() === true },
+      downloadOptions,
       loadImages: imageInputLoader({
         dataDir: options.dataDir,
         scratchPath: realDir,
