@@ -104,6 +104,45 @@ const pagingSessions = [];
     }));
   }
 });
+/*
+ * One parent with eight direct children: compacts to three, pages five more,
+ * offers an explicit collapse, and resets to three after a fold/reopen.
+ */
+const manySessions = [
+  session("many-root", { projectPath: "/many", updatedAt: "2026-06-01T00:00:00Z" }),
+];
+for (let index = 1; index <= 8; index += 1) {
+  manySessions.push(child("many-" + index, "many-root", {
+    projectPath: "/many",
+    updatedAt: "2026-06-0" + (9 - index) + "T00:00:00Z",
+  }));
+}
+
+/*
+ * Six root groups in one project, with the newest one on the initial page of
+ * five. The sixth group has a parent with eight children; the eighth child
+ * (outside the compact three and in an unloaded root group) is the active
+ * session when the person switches from Recent to Branches.
+ */
+const switchSessions = [];
+for (let group = 0; group < 6; group += 1) {
+  const rootId = "switch-root-" + group;
+  const stamp = "2026-08-" + String(20 - group).padStart(2, "0") + "T00:00:00Z";
+  switchSessions.push(session(rootId, { projectPath: "/switch", updatedAt: stamp }));
+  if (group !== 5) continue;
+  const parentId = "switch-parent";
+  switchSessions.push(child(parentId, rootId, {
+    projectPath: "/switch",
+    updatedAt: "2026-08-10T00:00:00Z",
+  }));
+  for (let index = 1; index <= 8; index += 1) {
+    switchSessions.push(child("switch-child-" + index, parentId, {
+      projectPath: "/switch",
+      updatedAt: "2026-08-0" + String(9 - (index - 1)) + "T00:00:00Z",
+    }));
+  }
+}
+
 // Choosing a conversation reads its detail and its workspace; both are inert
 // here, and nothing else is allowed to reach the host.
 const calls = [];
@@ -131,7 +170,7 @@ useAppStore.setState({ sessions, sessionMeta: {}, projectMeta: { "/alpha": { nam
     origins: ["user", "agent", "plugin", "task", "scheduled"],
     // A real store always carries the branch keys; the fixture must too, or the
     // probe cannot tell a missing key from a broken fold.
-    listMode: "recent", branchCollapsed: {} } });
+    listMode: "recent", branchCollapsed: {}, branchExpanded: {} } });
 
 const settle = async (frames = 3) => {
   for (let index = 0; index < frames; index += 1) {
@@ -186,18 +225,25 @@ window.branchProbe = async () => {
   // ---- 1. The default view is the plain list, and it offers the switch.
   check(!document.querySelector("[data-session-branch-arc]"), "default view draws no branch");
   check(rows().includes("root") && rows().includes("grandchild"), "default list shows every session");
-  const switchToBranches = document.querySelector('[data-session-list-mode-option="branches"]');
-  check(switchToBranches, "the Sessions toolbar offers the branch view");
+  const switchToBranches = document.querySelector('[data-session-list-mode-toggle]');
+  check(switchToBranches, "the Projects toolbar offers the branch view toggle");
+  check(!document.querySelector('[data-session-list-mode-option]'), "no two-item text capsule remains");
 
   // ---- 2. Switching the mode is one click, and it persists.
   clickIf(switchToBranches, "the branch-view switch");
   await settle();
-  check(document.querySelector("[data-session-branch-arc]"), "branch view draws connectors");
   check(document.querySelector('[data-session-list-mode="branches"]'), "the switch shows the active mode");
+  check(switchToBranches.getAttribute("aria-pressed") === "true", "the switch reports pressed");
   check(loadSidebarPreferences().sessionView.listMode === "branches",
     "the chosen mode is saved with the sidebar preferences");
-  check(!("root" === rows()[0]) || rows().indexOf("root") < rows().indexOf("first"),
-    "a parent is drawn before its children");
+  check(Boolean(row("root")?.querySelector('[data-session-branch-node="root"]')), "branch roots start folded");
+  check(!row("second"), "a folded root hides its children by default");
+  check(!document.querySelector("[data-session-branch-arc]"), "folded defaults draw no child connectors");
+  clickIf(row("root")?.querySelector('[data-session-branch-node="root"]'), "the root node to expand");
+  await settle();
+  check(document.querySelector("[data-session-branch-arc]"), "expanding draws connectors");
+  check(row("second") && row("first"), "expanding shows the compact direct children");
+  check(rows().indexOf("root") < rows().indexOf("second"), "a parent is drawn before its children");
 
   // ---- 3. A branch folds from its own node, without opening the row.
   const foldNode = () => row("root").querySelector('[data-session-branch-node="root"]');
@@ -353,6 +399,8 @@ window.branchProbe = async () => {
    */
   pointerIf(row("first"), "pointerenter", "the first row");
   pointerIf(row("first"), "pointerleave", "the first row");
+  flushSync(() => useAppStore.getState().setSessionBranchFolds(["plugin-root"], false));
+  await settle();
   pointerIf(row("plugin-child"), "pointerenter", "the plugin child row");
   await settle();
   const moved = [...document.querySelectorAll(".thread-item.is-branch-hover-trail")]
@@ -396,11 +444,13 @@ window.branchProbe = async () => {
    * row flashing in and vanishing one render later. A manual fold afterwards
    * must still fold that parent.
    */
-  clickIf(document.querySelector('[data-session-list-mode-option="branches"]'), "the branch-view switch");
-  await settle();
+  if (useAppStore.getState().sessionView.listMode !== "branches") {
+    clickIf(document.querySelector("[data-session-list-mode-toggle]"), "the branch-view switch");
+    await settle();
+  }
   flushSync(() => useAppStore.setState({ sessions: deepSessions, openProjectPaths: ["/deep"],
     projectMeta: { "/deep": { name: "Deep" } }, activeSessionId: null, selectingSessionId: null,
-    sessionView: { ...useAppStore.getState().sessionView, listMode: "branches", branchCollapsed: {} } }));
+    sessionView: { ...useAppStore.getState().sessionView, listMode: "branches", branchCollapsed: {}, branchExpanded: {} } }));
   await settle();
   check(!row("deep-4-child"), "the fourth root group starts outside the page; rows " + JSON.stringify(rows()));
 
@@ -416,7 +466,9 @@ window.branchProbe = async () => {
   await settle(12);
   check(row("deep-4") && row("deep-4-child"), "the trail survives further renders");
   check(loadSidebarPreferences().sessionView.branchCollapsed["deep-4"] === undefined,
-    "the navigation opened the trail by writing the fold, not by overriding it");
+    "the navigation opened the trail by writing the expansion, not by leaving a fold");
+  check(loadSidebarPreferences().sessionView.branchExpanded["deep-4"] === true,
+    "the ancestor's open state is saved with the sidebar preferences");
 
   // A manual fold of that parent still folds it.
   const deepFourNode = () => row("deep-4")?.querySelector('[data-session-branch-node="deep-4"]');
@@ -430,6 +482,164 @@ window.branchProbe = async () => {
   clickIf(deepFourNode(), "the deep-4 fold node (open)");
   await settle();
 
+  // ---- 9b. D1/D2: compact three, page five, show all, collapse back, and a
+  // fold/reopen resets to compact; a status refresh never force-opens children.
+  flushSync(() => useAppStore.setState({ sessions: manySessions, openProjectPaths: ["/many"],
+    projectMeta: { "/many": { name: "Many" } }, activeSessionId: null, selectingSessionId: null,
+    runningSessions: {}, sessionView: { ...useAppStore.getState().sessionView,
+      listMode: "branches", branchCollapsed: {}, branchExpanded: {} } }));
+  await settle();
+  const manyRows = () => rows().filter((id) => id.startsWith("many-") && id !== "many-root");
+  check(manyRows().length === 0, "a branch starts folded and shows only its parent");
+  clickIf(row("many-root")?.querySelector('[data-session-branch-node="many-root"]'), "the many root node");
+  await settle();
+  check(manyRows().length === 3, "expanding shows the compact three direct children, got " + manyRows().length);
+  check(Boolean(document.querySelector('[data-session-branch-more="many-root"]')),
+    "a parent with hidden children offers the more action");
+  clickIf(document.querySelector('[data-session-branch-more="many-root"]'), "the more-children action");
+  await settle();
+  check(manyRows().length === 8, "the more action appends five more direct children, got " + manyRows().length);
+  check(!document.querySelector('[data-session-branch-more="many-root"]'), "no more action remains once every direct child shows");
+  const collapseChild = () => document.querySelector('[data-session-branch-collapse-children="many-root"]');
+  check(Boolean(collapseChild()), "showing every direct child leaves a reversible collapse action");
+  clickIf(collapseChild(), "the collapse-children action");
+  await settle();
+  check(manyRows().length === 3, "collapsing returns to the compact three, got " + manyRows().length);
+  check(Boolean(document.querySelector('[data-session-branch-more="many-root"]')), "the more action returns after collapse");
+  clickIf(document.querySelector('[data-session-branch-more="many-root"]'), "the more-children action again");
+  await settle();
+  check(manyRows().length === 8, "more can be requested again after collapsing");
+  flushSync(() => useAppStore.setState({ runningSessions: { "many-1": true } }));
+  await settle();
+  check(manyRows().length === 8, "a status refresh does not change child paging on its own");
+  clickIf(row("many-root")?.querySelector('[data-session-branch-node="many-root"]'), "the many root node to fold");
+  await settle();
+  clickIf(row("many-root")?.querySelector('[data-session-branch-node="many-root"]'), "the many root node to reopen");
+  await settle();
+  check(manyRows().length === 3, "fold/reopen resets the parent to the compact three, got " + manyRows().length);
+  // Shift range walks rendered rows only; the paging action row has no session row and never joins.
+  clickIf(title("many-1"), "the first many child title");
+  await settle();
+  clickIf(title("many-3"), "the third many child title (shift)", { shiftKey: true });
+  await settle();
+  const manySelected = [...document.querySelectorAll(".thread-item.selected")]
+    .map((item) => item.dataset.sidebarSessionRow);
+  check(manySelected.length === 3 && ["many-1", "many-2", "many-3"].every((id) => manySelected.includes(id)),
+    "Shift range selects only the three rendered children, got " + JSON.stringify(manySelected));
+  check(Boolean(document.querySelector('[data-session-branch-page-action]')) &&
+    !manySelected.some((id) => id === "undefined"),
+    "the paging action row does not join multi-select");
+
+  // ---- 9b2. Narrow paging labels stay whole and localized; wide keeps original copy.
+  const sidebarEl = document.querySelector(".sidebar");
+  sidebarEl.style.setProperty("--ds-sidebar-width", "240px");
+  sidebarEl.style.width = "240px";
+  document.documentElement.style.setProperty("--font-scale", "1.5");
+  flushSync(() => useAppStore.setState({ sessions: manySessions, openProjectPaths: ["/many"],
+    projectMeta: { "/many": { name: "Many" } }, activeSessionId: null, selectingSessionId: null,
+    runningSessions: {}, sessionView: { ...useAppStore.getState().sessionView,
+      listMode: "branches", branchCollapsed: {}, branchExpanded: { "many-root": true } } }));
+  await settle();
+  const moreBtn = () => document.querySelector('[data-session-branch-more="many-root"]');
+  const allBtn = () => document.querySelector('[data-session-branch-show-all="many-root"]');
+  const narrowMeasure = () => {
+    const more = moreBtn();
+    const all = allBtn();
+    const row = more?.closest("[data-session-branch-page-action]");
+    if (!more || !all || !row) return null;
+    const mr = more.getBoundingClientRect();
+    const ar = all.getBoundingClientRect();
+    const rr = row.getBoundingClientRect();
+    return {
+      moreText: more.innerText.trim(),
+      allText: all.innerText.trim(),
+      moreFits: more.scrollWidth <= more.clientWidth + 1,
+      allFits: all.scrollWidth <= all.clientWidth + 1,
+      noOverlap: mr.right <= ar.left + 0.5,
+      insideRow: ar.right <= rr.right + 0.5,
+      moreTitle: more.getAttribute("title") || "",
+      moreAria: more.getAttribute("aria-label") || "",
+      allTitle: all.getAttribute("title") || "",
+      allAria: all.getAttribute("aria-label") || "",
+    };
+  };
+  const narrow = narrowMeasure();
+  check(Boolean(narrow), "narrow action row has both paging buttons");
+  if (narrow) {
+    check(narrow.moreText === "+5 more", "narrow more label uses the compact localized form, got " + narrow.moreText);
+    check(narrow.allText === "All", "narrow show-all label uses the compact localized form, got " + narrow.allText);
+    check(narrow.moreFits && narrow.allFits, "narrow paging labels do not clip, got " + JSON.stringify(narrow));
+    check(narrow.noOverlap && narrow.insideRow, "narrow paging buttons do not overlap or overflow, got " + JSON.stringify(narrow));
+    check(/Show 5 more/.test(narrow.moreTitle) && /remaining/.test(narrow.moreTitle),
+      "narrow more accessible label explains the five-item step, got " + narrow.moreTitle);
+    check(narrow.moreAria === narrow.moreTitle, "narrow more aria-label matches the full tooltip");
+    check(/Show all 8 direct sub-sessions/.test(narrow.allTitle),
+      "narrow show-all tooltip names the full direct-child count, got " + narrow.allTitle);
+    check(narrow.allAria === narrow.allTitle, "narrow show-all aria-label matches the full tooltip");
+  }
+  sidebarEl.style.setProperty("--ds-sidebar-width", "443px");
+  sidebarEl.style.width = "443px";
+  document.documentElement.style.setProperty("--font-scale", "1");
+  await settle();
+  const wide = narrowMeasure();
+  check(Boolean(wide), "wide action row has both paging buttons");
+  if (wide) {
+    check(wide.moreText === "5 more sub-sessions", "wide more label keeps the full copy, got " + wide.moreText);
+    check(wide.allText === "Show all", "wide show-all label keeps the full copy, got " + wide.allText);
+    check(wide.noOverlap && wide.insideRow && wide.moreFits, "wide paging row stays unclipped and unshifted");
+  }
+  sidebarEl.style.setProperty("--ds-sidebar-width", "320px");
+  sidebarEl.style.width = "320px";
+
+  // ---- 9c. Recent -> Branches with the SAME active deep session locates it
+  // once: reveal its ancestor chain, keep its root group across the root page,
+  // reserve one compact child slot, then respect a later manual fold, status
+  // refresh and plain re-render without reopening.
+  flushSync(() => useAppStore.setState({ sessions: switchSessions,
+    openProjectPaths: ["/switch"], projectMeta: { "/switch": { name: "Switch" } },
+    activeSessionId: "switch-child-8", selectingSessionId: null, page: "chat",
+    runningSessions: {}, sessionOutcomes: {}, pendingPermissions: {}, pendingAsks: {},
+    sessionView: { ...useAppStore.getState().sessionView, listMode: "recent",
+      branchCollapsed: {}, branchExpanded: {} } }));
+  await settle();
+  check(useAppStore.getState().sessionView.listMode === "recent", "starts in Recent with the deep session active");
+  const modeToggle = document.querySelector("[data-session-list-mode-toggle]");
+  clickIf(modeToggle, "the Projects toolbar mode toggle");
+  await settle(12);
+  check(useAppStore.getState().sessionView.listMode === "branches", "switched to Branches");
+  check(Boolean(row("switch-root-5")), "the active session's root group is rendered beyond the initial five-group page");
+  check(Boolean(row("switch-child-8")), "the active deep session is visible after switching from Recent");
+  check(rows().filter((id) => id.startsWith("switch-child-") && id !== "switch-child-8").length >= 2 &&
+      rows().filter((id) => id.startsWith("switch-child-")).length <= 3,
+    "the active child occupies one compact slot instead of spilling all siblings, got " + JSON.stringify(rows()));
+  check(Boolean(row("switch-child-8")) && row("switch-child-8").className.includes("is-branch-trail"),
+    "the active deep session is lit on its real ancestor path");
+  check(Boolean(row("switch-parent")?.querySelector('[data-session-branch-node="switch-parent"]')) &&
+      row("switch-parent").querySelector('[data-session-branch-node="switch-parent"]').getAttribute("aria-expanded") === "true",
+    "the ancestor chain is expanded");
+  check(loadSidebarPreferences().sessionView.branchExpanded["switch-root-5"] === true &&
+      loadSidebarPreferences().sessionView.branchExpanded["switch-parent"] === true,
+    "the one-shot switch reveal writes ancestor expansion to preferences");
+  // A later manual fold wins, and neither a status refresh nor a plain re-render reopens it.
+  flushSync(() => useAppStore.getState().setSessionBranchFolds(["switch-parent"], true));
+  await settle();
+  check(!row("switch-child-8") && loadSidebarPreferences().sessionView.branchCollapsed["switch-parent"] === true,
+    "manual fold after the switch hides the active child");
+  flushSync(() => useAppStore.setState({ runningSessions: { "switch-child-1": true } }));
+  await settle();
+  check(!row("switch-child-8"), "status refresh does not reopen a manually folded ancestor");
+  flushSync(() => useAppStore.setState({ sessionOutcomes: { "switch-child-2": "failed" } }));
+  await settle();
+  check(!row("switch-child-8") && loadSidebarPreferences().sessionView.branchCollapsed["switch-parent"] === true,
+    "plain re-render/status update keeps the manual fold");
+  // Switching back to Recent and explicitly into Branches again locates the same active session once more.
+  flushSync(() => useAppStore.setState({ sessionView: { ...useAppStore.getState().sessionView, listMode: "recent" } }));
+  await settle();
+  const modeToggle2 = document.querySelector("[data-session-list-mode-toggle]");
+  clickIf(modeToggle2, "the Projects toolbar mode toggle again");
+  await settle(12);
+  check(Boolean(row("switch-child-8")), "an explicit Recent -> Branches switch reveals the same active session again");
+
   // ---- 10. Shift ranges follow the rendered order across the temporary section.
   /*
    * The sidebar mounts pinned, then temporary sessions, then projects, then
@@ -440,7 +650,7 @@ window.branchProbe = async () => {
   flushSync(() => useAppStore.setState({ sessions: rangeSessions, openProjectPaths: ["/r1", "/r2", "/r3"],
     projectMeta: { "/r1": { name: "R1" }, "/r2": { name: "R2" }, "/r3": { name: "R3" } },
     activeSessionId: null, selectingSessionId: null,
-    sessionView: { ...useAppStore.getState().sessionView, listMode: "recent", branchCollapsed: {} } }));
+    sessionView: { ...useAppStore.getState().sessionView, listMode: "recent", branchCollapsed: {}, branchExpanded: {} } }));
   await settle();
   const tempLast = [...document.querySelectorAll('[data-sidebar-session-row="tmp-2"]')];
   check(tempLast.length === 1, "the last temporary row is rendered");
@@ -470,7 +680,7 @@ window.branchProbe = async () => {
   flushSync(() => useAppStore.setState({ sessions: pagingSessions,
     openProjectPaths: ["/pages"], projectMeta: { "/pages": { name: "Pages" } },
     activeSessionId: null, selectingSessionId: null,
-    sessionView: { ...useAppStore.getState().sessionView, listMode: "branches", branchCollapsed: {} } }));
+    sessionView: { ...useAppStore.getState().sessionView, listMode: "branches", branchCollapsed: {}, branchExpanded: {} } }));
   await settle();
   const pageRows = () => [...document.querySelectorAll("[data-sidebar-session-row]")]
     .filter(node => node.closest('[data-sidebar-project-group="/pages"]'))

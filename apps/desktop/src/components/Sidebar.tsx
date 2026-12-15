@@ -45,16 +45,15 @@ import {
   resetProjectSessionPage,
   showMoreProjectSessions,
 } from "../lib/sidebar-project-sessions";
-import type { SessionGraphRow } from "../lib/sidebar-session-graph";
+import type { SessionGraphRow, SessionGraphSegmentLight } from "../lib/sidebar-session-graph";
 import { SessionBranchRows } from "../features/sessions/SessionBranchRows";
-import { SessionRecentRows } from "../features/sessions/SessionRecentRows";
 import {
-  SessionBranchConnectors,
-  SessionBranchFoldBadge,
-  SessionBranchFoldNode,
-  SessionListModeSwitch,
-  sessionBranchRowStyle,
-} from "../features/sessions/SessionBranchRow";
+  ProjectCollapsedStatus,
+  ProjectHeaderActions,
+  projectBranchStatus,
+} from "../features/sessions/projectBranchStatus";
+import { SessionRecentRows } from "../features/sessions/SessionRecentRows";
+import { SessionListModeSwitch } from "../features/sessions/SessionBranchRow";
 import { useSessionBranchView } from "../features/sessions/useSessionBranchView";
 import { SidebarSessionRow } from "./SidebarSessionRow";
 import { useSessionRowHandlers } from "./useSessionRowHandlers";
@@ -1348,13 +1347,19 @@ export function Sidebar({
   const branchView = useSessionBranchView({
     mode: sessionView.listMode ?? "recent",
     branchCollapsed: sessionView.branchCollapsed ?? EMPTY_BRANCH_FOLDS,
+    branchExpanded: sessionView.branchExpanded ?? EMPTY_BRANCH_FOLDS,
     selectedSessionId,
     sessions,
     onSetListMode: setSessionListMode,
     onSetBranchCollapsed: setSessionBranchCollapsed,
     onSetBranchFolds: setSessionBranchFolds,
   });
-  const { branchMode, collapsed: branchCollapsed, hoverId: branchHoverId } = branchView;
+  const {
+    branchMode,
+    collapsed: branchCollapsed,
+    expanded: branchExpanded,
+    hoverId: branchHoverId,
+  } = branchView;
 
   /*
    * Flat ordered list of the session ids actually on screen, for Shift+click
@@ -1373,10 +1378,17 @@ export function Sidebar({
     projectCollapsed,
     branchMode,
     branchCollapsed,
+    branchExpanded,
+    branchChildPages: branchView.childPages,
+    branchAllChildrenExpanded: branchView.allChildrenExpanded,
     branchForcedSessionId: branchView.forcedSessionId,
     branchRevealSessionId: branchView.revealSessionId,
+    branchSelectedSessionId: selectedSessionId,
     branchPageSize: branchView.pageSize,
     runningSessions,
+    sessionOutcomes,
+    pendingPermissions,
+    pendingAsks,
     remoteProjectGroups,
     temporarySessionHistory,
   });
@@ -1966,6 +1978,7 @@ export function Sidebar({
       branches?: ReadonlyMap<string, SessionGraphRow<SessionListRow>>;
       selectedTrail?: ReadonlySet<string>;
       hoverTrail?: ReadonlySet<string>;
+      trailByNode?: ReadonlyMap<string, SessionGraphSegmentLight>;
     },
   ) => items.map((session) => {
     const meta = sessionMeta[session.id] ?? {};
@@ -1991,7 +2004,8 @@ export function Sidebar({
       : null;
     const active = page === "chat" && selectedSessionId === session.id;
     const running = Boolean(runningSessions[session.id]);
-    return (
+    const branchRow = options?.branches?.get(session.id);
+    const row = (
       <SidebarSessionRow
         key={session.id}
         session={session}
@@ -2011,7 +2025,8 @@ export function Sidebar({
         isActivity={isActivity}
         owningProject={owningProject}
         activityPreview={activityPreview}
-        branchRow={options?.branches?.get(session.id)}
+        branchRow={branchRow}
+        branchTrail={options?.trailByNode?.get(session.id)}
         onBranchTrail={Boolean(options?.selectedTrail?.has(session.id))}
         onHoverTrail={Boolean(options?.hoverTrail?.has(session.id))}
         dragging={draggingSessionId === session.id}
@@ -2021,6 +2036,7 @@ export function Sidebar({
         callbacks={sessionRowCallbacks}
       />
     );
+    return row;
   });
 
 
@@ -2053,6 +2069,12 @@ export function Sidebar({
     const history = entry.sessions.filter((session) => !pinnedSessionIds.has(session.id));
     const { visibleSessions, hiddenCount, loadMoreCount, collapseAvailable } =
       projectSessionPage(history, projectSessionPages, entry.key);
+    // One graph per project serves both the header summary and the rows.
+    const branchStatus = branchMode
+      ? projectBranchStatus({ history, t, branchView, selectedSessionId, runningSessions,
+          sessionOutcomes, pendingPermissions, pendingAsks })
+      : null;
+    const branchGraph = branchStatus?.branchGraph ?? null;
 
     return (
       <section
@@ -2148,21 +2170,10 @@ export function Sidebar({
               <IconFolder size={13} aria-hidden />
             )}
             <span>{entry.name}</span>
+            {branchStatus?.headerCount}
             {entry.active ? <span className="sidebar-project-active-dot" aria-label={t("project.active", { defaultValue: "Active" })} /> : null}
             {collapsedProjectStatus && collapsedStatusLabel ? (
-              <span
-                className={`sidebar-project-status ${collapsedProjectStatus.kind}`}
-                data-sidebar-project-status={collapsedProjectStatus.kind}
-                aria-label={collapsedStatusLabel}
-                title={collapsedStatusLabel}
-              >
-                <span className="sidebar-project-status-dot" aria-hidden />
-                {collapsedProjectStatus.runningCount > 1 ? (
-                  <span className="sidebar-project-status-count" aria-hidden>
-                    {collapsedProjectStatus.runningCount}
-                  </span>
-                ) : null}
-              </span>
+              <ProjectCollapsedStatus status={collapsedProjectStatus} label={collapsedStatusLabel} />
             ) : null}
           </TooltipButton>
           <span id={`${projectId}-path-description`} className="sr-only">
@@ -2170,36 +2181,18 @@ export function Sidebar({
             {". "}
             {t("project.reorder", { name: entry.name, defaultValue: "Reorder {{name}}" })}
           </span>
-          <div className="sidebar-menu-wrap">
-            <TooltipButton
-              type="button"
-              className="thread-item-more project-more"
-              tooltip={t("project.openActions", { name: entry.name })}
-              ariaLabel={t("project.openActions", { name: entry.name })}
-              aria-haspopup="menu"
-              aria-expanded={isMenuOpen}
-              onClick={(event) => {
-                event.stopPropagation();
-                if (isMenuOpen) {
-                  closeMenus();
-                  return;
-                }
-                placeMenu(event);
-                openProjectRowMenu(entry.key, event.currentTarget);
-              }}
-            >
-              <IconMore size={14} />
-            </TooltipButton>
-          </div>
-          <TooltipButton
-            type="button"
-            className="sidebar-session-group-add"
-            tooltip={entry.active ? t("project.newTask") : t("project.openAndNewTask", { defaultValue: "Open project and create task" })}
-            ariaLabel={entry.active ? t("project.newTask") : t("project.openAndNewTask", { defaultValue: "Open project and create task" })}
-            onClick={() => void createProjectSession(entry.path)}
-          >
-            <IconNewSession size={13} />
-          </TooltipButton>
+          {branchStatus?.headerFoldAll}
+          <ProjectHeaderActions
+            entry={entry}
+            isMenuOpen={isMenuOpen}
+            onOpenMenu={(event) => {
+              event.stopPropagation();
+              if (isMenuOpen) { closeMenus(); return; }
+              placeMenu(event);
+              openProjectRowMenu(entry.key, event.currentTarget);
+            }}
+            onCreate={() => void createProjectSession(entry.path)}
+          />
         </div>
         <div
           id={`${projectId}-sessions`}
@@ -2220,19 +2213,12 @@ export function Sidebar({
                    */
                   <SessionBranchRows
                     projectKey={entry.key}
+                    graph={branchGraph ?? undefined}
                     history={history}
-                    collapsed={branchCollapsed}
-                    forcedSessionId={branchView.forcedSessionId}
-                    revealSessionId={branchView.revealSessionId}
-                    stepGroups={branchView.pageStep}
-                    pageSize={branchView.pageSize(entry.key)}
-                    grownPages={branchView.grownPages(entry.key)}
-                    isRunning={(sessionId) => Boolean(runningSessions[sessionId])}
+                    view={branchView}
+                    status={branchStatus!}
                     hoverId={branchHoverId}
                     selectedSessionId={selectedSessionId}
-                    onGrowPage={branchView.growPage}
-                    onCollapsePage={branchView.collapsePage}
-                    onSetFolds={branchView.setFolds}
                     renderRows={(sessions, options) =>
                       renderSessionRows(sessions, { projectPath: entry.path, ...options })
                     }
@@ -2813,8 +2799,6 @@ export function Sidebar({
               {t("nav.sessions", { defaultValue: "Sessions" })}
             </span>
             <div className="sidebar-toolbar-actions">
-              {/* The same sessions, read as the recent list or as branches. */}
-              <SessionListModeSwitch mode={branchView.mode} onChange={setSessionListMode} />
               <div className="sidebar-menu-wrap">
                 <TooltipButton
                   type="button"
@@ -2897,16 +2881,20 @@ export function Sidebar({
           }}
         >
           <span className="sidebar-list-label">{t("nav.projects")}</span>
-          <TooltipButton
-            type="button"
-            className="sidebar-toolbar-button"
-            data-action="new-project"
-            tooltip={t("nav.newProject")}
-            ariaLabel={t("nav.newProject")}
-            onClick={() => void openProjectPicker()}
-          >
-            <IconNewProject size={14} />
-          </TooltipButton>
+          <div className="sidebar-toolbar-actions">
+            {/* The same sessions, read as the recent list or as branches. */}
+            <SessionListModeSwitch mode={branchView.mode} onChange={setSessionListMode} />
+            <TooltipButton
+              type="button"
+              className="sidebar-toolbar-button"
+              data-action="new-project"
+              tooltip={t("nav.newProject")}
+              ariaLabel={t("nav.newProject")}
+              onClick={() => void openProjectPicker()}
+            >
+              <IconNewProject size={14} />
+            </TooltipButton>
+          </div>
         </div>
 
         <div

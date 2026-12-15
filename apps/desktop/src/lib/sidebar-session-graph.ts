@@ -1,17 +1,18 @@
 /*
   [INPUT]: The SessionSummary rows one sidebar project group lists, with the
-           host's `originSession` creation record plus the sessions the caller
-           wants revealed (the selected conversation, and one opened from search
-           or from a hover card).
-  [OUTPUT]: That group's branch forest — rows in render order with depth, each
-           row's branch colour key and continuing ancestor lanes, descendant and
-           running-descendant counts for a folded parent, a root-to-session
-           trail, and the collapsible id set.
+           host's `originSession` creation record, the branch fold sets, the
+           child-page state, the status callbacks (running / needs attention),
+           and the sessions the caller focuses or reveals.
+  [OUTPUT]: That group's branch forest — rows in render order with depth,
+           expanded/folded state, continuing ancestor lanes, visible direct
+           children and their trailing paging actions, descendant and status
+           counts for a folded parent (attention / running), root-to-session
+           trails, connector trail lighting, and the collapsible id set.
   [POS]: Pure projection from host session summaries to the sidebar's branch
          list. Sidebar.tsx renders what this module returns. No store read, no
          transcript request, no inference: a creator edge exists only when the
-         host recorded one in `originSession`, never from a message, a
-         SessionSend, or a shared title.
+         host recorded one in `originSession`, never from a message, a SessionSend,
+         or a shared title.
 */
 import type { SessionSummary } from "@minih-agent/shared";
 
@@ -40,10 +41,29 @@ export type SessionGraphNode<T extends SessionSummary = SessionSummary> = {
   descendants: SessionGraphNode<T>[];
   /** Descendant count, shown on a folded row. */
   descendantCount: number;
-  /** Descendants running right now, shown on a folded row. */
+  /** Descendants needing attention (pending permission/ask or failed). */
+  attentionDescendantCount: number;
+  /** Descendants waiting for a permission or a question card. */
+  pendingDescendantCount: number;
+  /** Descendants whose last outcome failed. */
+  failedDescendantCount: number;
+  /** Descendants running right now, excluding those needing attention. */
   runningDescendantCount: number;
   /** Creator inside this project, or null when this row is a root here. */
   parentInProject: SessionGraphNode<T> | null;
+};
+
+/**
+ * One trailing child-paging action, rendered after the last rendered row of a
+ * parent's visible direct children. It is an action row, never a session row.
+ */
+export type SessionGraphChildPageAction = {
+  /** `more-children` pages five more direct children; `collapse-children` returns to the compact three. */
+  kind: "more-children" | "collapse-children";
+  parentId: string;
+  totalCount: number;
+  visibleCount: number;
+  hiddenCount: number;
 };
 
 export type SessionGraphRow<T extends SessionSummary = SessionSummary> = {
@@ -51,9 +71,9 @@ export type SessionGraphRow<T extends SessionSummary = SessionSummary> = {
   depth: number;
   /** True when this project lists at least one child, so the row can fold. */
   hasChildren: boolean;
-  /** True when this row's branch is open: its children are rendered below it. */
+  /** True when this row's branch is open: its visible children are rendered. */
   expanded: boolean;
-  /** True when the row shows a folded descendant badge instead of its subtree. */
+  /** True when the row shows its folded summary instead of its subtree. */
   folded: boolean;
   /** Root of this row's branch: the group paging counts, one page at a time. */
   rootId: string;
@@ -65,12 +85,22 @@ export type SessionGraphRow<T extends SessionSummary = SessionSummary> = {
    * a set of indented rows.
    */
   lanes: number[];
+  /** Direct children rendered under this row right now. */
+  visibleChildCount: number;
+  /** Direct children still hidden behind a "more children" action row. */
+  hiddenChildCount: number;
+  /**
+   * The child page not yet fully shown after this row's rendered subtree, when
+   * this row is an expanded parent with hidden direct children. The row list
+   * pushes it as one trailing action after the last rendered descendant row.
+   */
+  pendingChildPage: SessionGraphChildPageAction | null;
 };
 
 export type SessionBranchGraph<T extends SessionSummary = SessionSummary> = {
   /** Roots ordered by the most recent activity anywhere inside their branch. */
   roots: SessionGraphNode<T>[];
-  /** Rows in render order, after folding and revealing. */
+  /** Session rows in render order, after folding, paging and revealing. */
   rows: SessionGraphRow<T>[];
   byId: Map<string, SessionGraphNode<T>>;
   /**
@@ -92,31 +122,54 @@ export type SessionBranchGraph<T extends SessionSummary = SessionSummary> = {
 };
 
 /** One stable indent step per creation level, in pixels. */
-export const SESSION_GRAPH_INDENT_STEP = 15;
+export const SESSION_GRAPH_INDENT_STEP = 14;
 
 /** Deepest level the sidebar indents; deeper branches keep this level. */
 export const SESSION_GRAPH_MAX_INDENT_DEPTH = 4;
 
-/** Size of the branch palette. A root keeps one tone for its whole group. */
-export const SESSION_BRANCH_COLOUR_COUNT = 6;
+/** Direct children a parent shows at first when it is expanded. */
+export const SESSION_BRANCH_VISIBLE_CHILDREN = 3;
+
+/** Extra direct children one "more children" click adds. */
+export const SESSION_BRANCH_CHILDREN_PAGE_STEP = 5;
 
 export type SessionGraphOptions<T extends SessionSummary = SessionSummary> = {
-  /** Collapsed session ids. Only a row with children can be folded. */
+  /** Explicitly folded session ids. Manual fold beats an expanded entry. */
   collapsed?: ReadonlySet<string>;
+  /** Explicitly expanded session ids. Empty means every branch starts folded. */
+  expanded?: ReadonlySet<string>;
   /**
-   * Sessions whose own trail is force-opened for this render pass.
-   *
-   * Transient by contract: the caller passes this only while a navigation is
-   * still writing the opened ancestors into its fold state, then drops it. The
-   * reached session and its ancestors are rendered even when a fold would hide
-   * them, because a row whose creator is invisible reads as an orphan. Nothing
-   * else is opened, so a manual fold elsewhere keeps hiding its subtree — and a
-   * fold the reader makes after navigation is not overridden by a permanent
-   * force-open rule.
+   * Sessions reached by a navigation (the selected row, a search jump). For the
+   * render pass that consumes the intent, each target's ancestors above it are
+   * force-expanded compactly; the target itself is not expanded.
    */
   revealIds?: ReadonlySet<string> | null;
+  /**
+   * Sessions whose own ancestor path reserves a compact direct-child slot in
+   * every expanded ancestor. A deep target therefore occupies one of the three
+   * first slots instead of opening all its siblings.
+   */
+  focusIds?: ReadonlySet<string> | null;
+  /**
+   * Extra child pages per parent, keyed by parent session id. One page adds
+   * `SESSION_BRANCH_CHILDREN_PAGE_STEP` direct children. Ephemeral: never saved
+   * with sidebar preferences.
+   */
+  childPages?: Readonly<Record<string, number>>;
+  /** Parents whose direct children are all shown at once (ephemeral). */
+  allChildrenExpanded?: ReadonlySet<string>;
   /** Whether this session is running right now. */
   isRunning?: (session: T) => boolean;
+  /**
+   * Whether this session needs attention right now: a pending permission or
+   * question card, or a failed outcome. Status semantics live in
+   * `sidebar-session-status.ts`; this projection only aggregates them.
+   */
+  isAttention?: (session: T) => boolean;
+  /** Whether this session waits on a permission or question card. */
+  isPending?: (session: T) => boolean;
+  /** Whether this session's last outcome failed. */
+  isFailed?: (session: T) => boolean;
 };
 
 function toParent(session: SessionSummary): SessionGraphParent | null {
@@ -165,6 +218,69 @@ export function sessionBranchActivity<T extends SessionSummary>(
   return latest;
 }
 
+/** The ancestor node of `node` at an absolute creation depth, if any. */
+function ancestorAtDepth<T extends SessionSummary>(
+  node: SessionGraphNode<T>,
+  depth: number,
+): SessionGraphNode<T> | null {
+  let current: SessionGraphNode<T> | null = node;
+  let guard = 0;
+  while (current && current.depth > depth && guard < 1024) {
+    current = current.parentInProject;
+    guard += 1;
+  }
+  return current && current.depth === depth ? current : null;
+}
+
+/** Root-to-node path, bounded so a malformed chain cannot loop. */
+function nodePath<T extends SessionSummary>(
+  node: SessionGraphNode<T>,
+): SessionGraphNode<T>[] {
+  const path: SessionGraphNode<T>[] = [];
+  const seen = new Set<string>();
+  let current: SessionGraphNode<T> | null = node;
+  while (current && !seen.has(current.session.id)) {
+    seen.add(current.session.id);
+    path.unshift(current);
+    current = current.parentInProject;
+  }
+  return path;
+}
+
+/**
+ * One expanded parent's visible direct children for the current page, with the
+ * focused child's path reserving a slot when it falls outside the page window.
+ */
+function visibleDirectChildren<T extends SessionSummary>(
+  node: SessionGraphNode<T>,
+  options: {
+    childPages: Readonly<Record<string, number>>;
+    allChildrenExpanded: ReadonlySet<string>;
+    forcedChildId: string | null;
+    compact: boolean;
+  },
+): SessionGraphNode<T>[] {
+  const children = node.children;
+  if (children.length === 0) return [];
+  if (!options.compact && options.allChildrenExpanded.has(node.session.id)) {
+    return children;
+  }
+  const pages = options.compact
+    ? 0
+    : Math.max(Math.trunc(options.childPages[node.session.id] ?? 0), 0);
+  const limit = SESSION_BRANCH_VISIBLE_CHILDREN + pages * SESSION_BRANCH_CHILDREN_PAGE_STEP;
+  if (children.length <= limit) return children;
+  const visible = children.slice(0, limit);
+  const forcedId = options.forcedChildId;
+  if (forcedId && !visible.some((child) => child.session.id === forcedId)) {
+    const forced = children.find((child) => child.session.id === forcedId);
+    if (forced) {
+      return [...visible.slice(0, Math.max(limit - 1, 0)), forced];
+    }
+  }
+  return visible;
+}
+
 /**
  * Build one project group's branch forest.
  *
@@ -177,13 +293,30 @@ export function buildSessionBranchGraph<T extends SessionSummary>(
   sessions: readonly T[],
   options: SessionGraphOptions<T> = {},
 ): SessionBranchGraph<T> {
-  const isRunning = options.isRunning;
   const collapsed = options.collapsed ?? new Set<string>();
+  const expandedSet = options.expanded ?? new Set<string>();
   const revealIds = options.revealIds ?? null;
+  const focusIds = options.focusIds ?? null;
+  const childPages = options.childPages ?? {};
+  const allChildrenExpanded = options.allChildrenExpanded ?? new Set<string>();
 
+  // Status is read once per session; attention outranks running, matching the
+  // row status priority in `sidebar-session-status.ts`.
+  const attentionById = new Map<string, boolean>();
+  const pendingById = new Map<string, boolean>();
+  const failedById = new Map<string, boolean>();
+  const runningById = new Map<string, boolean>();
   const byId = new Map<string, SessionGraphNode<T>>();
   for (const session of sessions) {
     if (byId.has(session.id)) continue;
+    const pending = options.isPending?.(session) === true;
+    const failed = !pending && options.isFailed?.(session) === true;
+    const attention = pending || failed || options.isAttention?.(session) === true;
+    const running = !attention && options.isRunning?.(session) === true;
+    attentionById.set(session.id, attention);
+    pendingById.set(session.id, pending);
+    failedById.set(session.id, failed);
+    runningById.set(session.id, running);
     byId.set(session.id, {
       session,
       parent: toParent(session),
@@ -192,6 +325,9 @@ export function buildSessionBranchGraph<T extends SessionSummary>(
       children: [],
       descendants: [],
       descendantCount: 0,
+      attentionDescendantCount: 0,
+      pendingDescendantCount: 0,
+      failedDescendantCount: 0,
       runningDescendantCount: 0,
       parentInProject: null,
     });
@@ -240,20 +376,41 @@ export function buildSessionBranchGraph<T extends SessionSummary>(
     mark(node);
   }
 
+  /** Children order: needs-attention first, running next, then recent activity. */
+  const compareChildren = (left: SessionGraphNode<T>, right: SessionGraphNode<T>): number => {
+    const leftAttention = attentionById.get(left.session.id) === true;
+    const rightAttention = attentionById.get(right.session.id) === true;
+    if (leftAttention !== rightAttention) return leftAttention ? -1 : 1;
+    const leftRunning = runningById.get(left.session.id) === true;
+    const rightRunning = runningById.get(right.session.id) === true;
+    if (leftRunning !== rightRunning) return leftRunning ? -1 : 1;
+    return compareSiblings(left.session, right.session);
+  };
+
   const visit = (node: SessionGraphNode<T>, depth: number, branchRootId: string) => {
     node.depth = depth;
     node.branchRootId = branchRootId;
-    node.children.sort((left, right) => compareSiblings(left.session, right.session));
+    node.children.sort(compareChildren);
     const descendants: SessionGraphNode<T>[] = [];
+    let attentionCount = 0;
+    let pendingCount = 0;
+    let failedCount = 0;
+    let runningCount = 0;
     for (const child of node.children) {
       visit(child, depth + 1, branchRootId);
       descendants.push(child, ...child.descendants);
+      const id = child.session.id;
+      attentionCount += (attentionById.get(id) ? 1 : 0) + child.attentionDescendantCount;
+      pendingCount += (pendingById.get(id) ? 1 : 0) + child.pendingDescendantCount;
+      failedCount += (failedById.get(id) ? 1 : 0) + child.failedDescendantCount;
+      runningCount += (runningById.get(id) ? 1 : 0) + child.runningDescendantCount;
     }
     node.descendants = descendants;
     node.descendantCount = descendants.length;
-    node.runningDescendantCount = isRunning
-      ? descendants.filter((item) => isRunning(item.session)).length
-      : 0;
+    node.attentionDescendantCount = attentionCount;
+    node.pendingDescendantCount = pendingCount;
+    node.failedDescendantCount = failedCount;
+    node.runningDescendantCount = runningCount;
   };
   for (const root of roots) visit(root, 0, root.session.id);
 
@@ -266,52 +423,101 @@ export function buildSessionBranchGraph<T extends SessionSummary>(
   });
 
   /*
-   * A reached session keeps only its own trail open. `forcedOpen` holds the
-   * reached row and every ancestor above it; a fold on any other row is obeyed,
-   * so manual folding stays meaningful next to a forced reveal.
+   * Navigation reveal force-opens only the ancestors above each reached target,
+   * compactly (ignoring saved child pages); the target itself is not expanded.
+   * A focus target only reserves a slot in its ancestors' visible direct
+   * children. Both maps are derived from the host's parent chain.
    */
-  const forcedOpen = new Set<string>();
-  if (revealIds) {
-    for (const sessionId of revealIds) {
-      let current: SessionGraphNode<T> | null = byId.get(sessionId) ?? null;
-      // Bounded by the node count: a malformed parent chain cannot hang the
-      // render loop the way an unbounded walk could.
-      for (let step = 0; current && step <= byId.size; step += 1) {
-        forcedOpen.add(current.session.id);
-        current = current.parentInProject;
+  const revealAncestors = new Set<string>();
+  const forcedChildByParent = new Map<string, string>();
+  const reservePath = (sessionId: string, forceExpand: boolean) => {
+    const target = byId.get(sessionId);
+    if (!target) return;
+    const path = nodePath(target);
+    for (let index = 0; index < path.length - 1; index += 1) {
+      const ancestor = path[index];
+      const child = path[index + 1];
+      if (forceExpand) revealAncestors.add(ancestor.session.id);
+      if (!forcedChildByParent.has(ancestor.session.id)) {
+        forcedChildByParent.set(ancestor.session.id, child.session.id);
       }
     }
-  }
+  };
+  if (revealIds) for (const id of revealIds) reservePath(id, true);
+  if (focusIds) for (const id of focusIds) reservePath(id, false);
 
   const rows: SessionGraphRow<T>[] = [];
-  // Every node with children can fold, including one inside a folded subtree:
-  // "expand all" must be able to open a branch a person never saw.
   const collapsibleIds = [...byId.values()]
     .filter((node) => node.children.length > 0)
     .map((node) => node.session.id);
+
   const walk = (node: SessionGraphNode<T>, lanes: number[], rootId: string) => {
     const hasChildren = node.children.length > 0;
-    const folded =
-      hasChildren && collapsed.has(node.session.id) && !forcedOpen.has(node.session.id);
-    rows.push({
+    const forcedOpen = revealAncestors.has(node.session.id);
+    const expanded =
+      hasChildren &&
+      (forcedOpen || (expandedSet.has(node.session.id) && !collapsed.has(node.session.id)));
+    const folded = hasChildren && !expanded;
+    const row: SessionGraphRow<T> = {
       node,
       depth: node.depth,
       hasChildren,
-      expanded: hasChildren && !folded,
+      expanded,
       folded,
       rootId,
       lanes,
+      visibleChildCount: 0,
+      hiddenChildCount: 0,
+      pendingChildPage: null,
+    };
+    rows.push(row);
+    if (!expanded) return;
+
+    const visible = visibleDirectChildren(node, {
+      childPages,
+      allChildrenExpanded,
+      forcedChildId: forcedChildByParent.get(node.session.id) ?? null,
+      compact: forcedOpen,
     });
-    for (let index = 0; index < node.children.length; index += 1) {
-      const child = node.children[index];
-      // A folded row hides its subtree, but a reached session still shows the one
-      // child that leads to it: hiding that child would make the reached row an
-      // orphan of a collapsed parent.
-      if (folded && !forcedOpen.has(child.session.id)) continue;
-      // This node's own lane continues below only while a later sibling follows,
-      // so a last child closes its column instead of drawing a dangling line.
-      const continues = index < node.children.length - 1;
+    row.visibleChildCount = visible.length;
+    row.hiddenChildCount = node.children.length - visible.length;
+
+    for (let index = 0; index < visible.length; index += 1) {
+      const child = visible[index];
+      // This node's own lane continues below only while a later visible sibling
+      // follows, so the last visible child closes its column instead of drawing
+      // a dangling line into a paging action row.
+      const continues = index < visible.length - 1;
       walk(child, continues ? [...lanes, node.depth] : lanes, rootId);
+    }
+
+    if (row.hiddenChildCount > 0) {
+      // The action row follows the whole rendered subtree of this parent's
+      // visible children, so it is emitted as a separate render action after
+      // this subtree's rows, never as a session row inside `rows`.
+      row.pendingChildPage = {
+        kind: "more-children",
+        parentId: node.session.id,
+        totalCount: node.children.length,
+        visibleCount: visible.length,
+        hiddenCount: row.hiddenChildCount,
+      };
+    } else if (
+      !forcedOpen &&
+      node.children.length > SESSION_BRANCH_VISIBLE_CHILDREN &&
+      (allChildrenExpanded.has(node.session.id) ||
+        Math.max(Math.trunc(childPages[node.session.id] ?? 0), 0) > 0)
+    ) {
+      // Explicitly showing every direct child (or paging past the compact
+      // three) keeps a reversible trailing "collapse" action, so opening the
+      // list never strands the reader with no way back to the compact view.
+      row.pendingChildPage = {
+        kind: "collapse-children",
+        parentId: node.session.id,
+        totalCount: node.children.length,
+        visibleCount: visible.length,
+        hiddenCount: 0,
+      };
     }
   };
   for (const root of roots) {
@@ -358,6 +564,145 @@ export function sessionGraphPathIds<T extends SessionSummary>(
   return new Set(sessionGraphPath(graph, sessionId).map((node) => node.session.id));
 }
 
+/** Which connector segments of one row belong to an active trail. */
+export type SessionGraphSegmentLight = {
+  arc: boolean;
+  tail: boolean;
+  lanes: readonly number[];
+};
+
+/**
+ * Connector segments on the real root-to-target path of one or more targets.
+ *
+ * A row carries lanes for unrelated ancestors; lighting a whole row would paint
+ * those edges too. Here a lane is lit only when it belongs to the target's path
+ * and the next path child renders after this row, which keeps a long lane across
+ * earlier sibling subtrees continuous without touching any unrelated edge.
+ */
+export function sessionGraphTrailGeometry<T extends SessionSummary>(
+  graph: SessionBranchGraph<T>,
+  targetSessionIds: ReadonlySet<string> | readonly string[] | null | undefined,
+): Map<string, SessionGraphSegmentLight> {
+  const accumulated = new Map<string, { arc: boolean; tail: boolean; lanes: Set<number> }>();
+  if (!targetSessionIds) return new Map();
+  const order = new Map<string, number>();
+  graph.rows.forEach((row, index) => order.set(row.node.session.id, index));
+  const targets = targetSessionIds instanceof Set ? [...targetSessionIds] : [...targetSessionIds];
+  for (const targetId of targets) {
+    if (!graph.byId.has(targetId)) continue;
+    const path = sessionGraphPath(graph, targetId);
+    const trailIds = new Set(path.map((node) => node.session.id));
+    const targetRowOrder = order.get(targetId);
+    if (targetRowOrder === undefined) continue;
+    for (const row of graph.rows) {
+      const rowOrder = order.get(row.node.session.id);
+      if (rowOrder === undefined) continue;
+      let entry = accumulated.get(row.node.session.id);
+      const ensure = () => {
+        if (!entry) {
+          entry = { arc: false, tail: false, lanes: new Set<number>() };
+          accumulated.set(row.node.session.id, entry);
+        }
+        return entry;
+      };
+      if (trailIds.has(row.node.session.id) && row.node.parentInProject !== null) {
+        ensure().arc = true;
+      }
+      if (row.expanded && trailIds.has(row.node.session.id)) {
+        const next = path[row.depth + 1];
+        if (next && next.parentInProject?.session.id === row.node.session.id) {
+          ensure().tail = true;
+        }
+      }
+      for (const laneDepth of row.lanes) {
+        const ancestor = ancestorAtDepth(row.node, laneDepth);
+        if (!ancestor) continue;
+        const pathAncestor = path[laneDepth];
+        if (!pathAncestor || pathAncestor.session.id !== ancestor.session.id) continue;
+        const next = path[laneDepth + 1];
+        if (!next || next.parentInProject?.session.id !== ancestor.session.id) continue;
+        const nextOrder = order.get(next.session.id);
+        if (nextOrder === undefined) continue;
+        if (rowOrder < nextOrder) ensure().lanes.add(laneDepth);
+      }
+    }
+    // Keep the target row readable in the path even if no segment was added.
+    if (!accumulated.has(targetId)) {
+      accumulated.set(targetId, { arc: false, tail: false, lanes: new Set<number>() });
+    }
+  }
+  const result = new Map<string, SessionGraphSegmentLight>();
+  for (const [id, entry] of accumulated) {
+    result.set(id, { arc: entry.arc, tail: entry.tail, lanes: [...entry.lanes] });
+  }
+  return result;
+}
+
+/**
+ * Ancestor lanes that must continue across the paging action row(s) emitted
+ * before `nextSessionId`.
+ *
+ * The action row is not a session row, but the columns of ancestors whose
+ * branches continue into the next session row still have to pass through it;
+ * otherwise the graph breaks at every "N more sub-sessions" footer. The column
+ * that connects to the next row's own arc is included even when that row is the
+ * last sibling, because its arc starts at that column's top edge.
+ */
+export function sessionGraphBoundaryLanes<T extends SessionSummary>(
+  graph: SessionBranchGraph<T>,
+  nextSessionId: string | null | undefined,
+): number[] {
+  if (!nextSessionId) return [];
+  const nextRow = graph.rows.find((row) => row.node.session.id === nextSessionId);
+  if (!nextRow) return [];
+  const depths = new Set<number>(nextRow.lanes);
+  if (nextRow.node.parentInProject !== null && nextRow.depth > 0) {
+    depths.add(nextRow.depth - 1);
+  }
+  return [...depths]
+    .filter((depth) => depth >= 0 && depth < nextRow.depth)
+    .sort((left, right) => left - right);
+}
+
+/**
+ * Which of the boundary lanes before `nextSessionId` belong to an active
+ * root-to-target trail. Uses the same rule as session rows, except the boundary
+ * sits at the top of the next row: a lane is on the path when the next row is
+ * at or before the path's child under that ancestor.
+ */
+export function sessionGraphBoundaryTrailLanes<T extends SessionSummary>(
+  graph: SessionBranchGraph<T>,
+  targetSessionIds: ReadonlySet<string> | readonly string[] | null | undefined,
+  nextSessionId: string | null | undefined,
+): Set<number> {
+  const result = new Set<number>();
+  if (!targetSessionIds || !nextSessionId) return result;
+  const nextRow = graph.rows.find((row) => row.node.session.id === nextSessionId);
+  if (!nextRow) return result;
+  const order = new Map<string, number>();
+  graph.rows.forEach((row, index) => order.set(row.node.session.id, index));
+  const nextOrder = order.get(nextSessionId);
+  if (nextOrder === undefined) return result;
+  const active = sessionGraphBoundaryLanes(graph, nextSessionId);
+  if (active.length === 0) return result;
+  const targets = targetSessionIds instanceof Set ? [...targetSessionIds] : [...targetSessionIds];
+  for (const targetId of targets) {
+    if (!graph.byId.has(targetId)) continue;
+    const path = sessionGraphPath(graph, targetId);
+    for (const depth of active) {
+      const ancestor = ancestorAtDepth(nextRow.node, depth);
+      const pathAncestor = path[depth];
+      if (!ancestor || !pathAncestor || pathAncestor.session.id !== ancestor.session.id) continue;
+      const next = path[depth + 1];
+      if (!next) continue;
+      const nextChildOrder = order.get(next.session.id);
+      if (nextChildOrder === undefined) continue;
+      if (nextOrder <= nextChildOrder) result.add(depth);
+    }
+  }
+  return result;
+}
+
 /** How many indent steps a depth may draw, so a deep branch cannot eat the width. */
 export function sessionGraphIndentDepth(depth: number): number {
   if (!Number.isFinite(depth)) return 0;
@@ -365,29 +710,14 @@ export function sessionGraphIndentDepth(depth: number): number {
 }
 
 /**
- * The branch palette index of a root.
- *
- * Keyed by the root's own id, so a group keeps one low-saturation tone across
- * renders and reorderings instead of changing hue when its siblings change.
- */
-export function sessionBranchColourIndex(rootId: string): number {
-  let hash = 2166136261;
-  for (let index = 0; index < rootId.length; index += 1) {
-    hash ^= rootId.charCodeAt(index);
-    hash = Math.imul(hash, 16777619);
-  }
-  return (hash >>> 0) % SESSION_BRANCH_COLOUR_COUNT;
-}
-
-/**
  * Branch groups one page reveals.
  *
  * A branch is paged by its root group, not by row: half a tree is not a smaller
  * tree, and a page that ended between a parent and its child would read as if
- * the child had no creator. Three groups is roughly the row count the plain
+ * the child had no creator. Five groups is roughly the row count the plain
  * list's initial page holds.
  */
-export const DEFAULT_VISIBLE_BRANCH_GROUP_COUNT = 3;
+export const DEFAULT_VISIBLE_BRANCH_GROUP_COUNT = 5;
 
 /** Stored groups-per-page of one project: the initial page, or a grown one. */
 export function sessionGraphPageSize(counts: Record<string, number>, projectKey: string): number {
@@ -513,26 +843,21 @@ export function sessionGraphPage<T extends SessionSummary>(
  * The sessions branch mode actually renders for one project group, in order.
  *
  * Shift-click range selection walks the order on screen, so it must be this
- * function's answer and not the group's full history: a folded branch and an
- * unloaded page hold rows the person cannot see. `SessionBranchRows` renders
- * exactly these ids.
+ * function's answer and not the group's full history: a folded branch, hidden
+ * direct children and an unloaded page hold rows the person cannot see.
+ * `SessionBranchRows` renders exactly these ids; child-paging action rows are
+ * not sessions and never appear here.
  */
 export function sessionGraphVisibleSessions<T extends SessionSummary>(
   history: readonly T[],
-  options: {
-    collapsed?: ReadonlySet<string>;
-    revealIds?: ReadonlySet<string> | null;
-    isRunning?: (session: T) => boolean;
+  options: SessionGraphOptions<T> & {
     pageSize: number;
     /** Sessions reached from outside the list; their groups are rendered too. */
     forcedSessionIds?: ReadonlySet<string> | null;
     stepGroups?: number;
   },
 ): T[] {
-  const graph = buildSessionBranchGraph(history, {
-    collapsed: options.collapsed,
-    isRunning: options.isRunning,
-  });
+  const graph = buildSessionBranchGraph(history, options);
   return sessionGraphPage(graph, options.pageSize, {
     forcedSessionIds: options.forcedSessionIds,
     stepGroups: options.stepGroups,
@@ -554,11 +879,23 @@ export function sessionRowHasBranchLink<T extends SessionSummary>(
 /**
  * The fold state an expanded/collapsed pair of badges reports.
  *
- * A folded row states how much work it hides; the count comes from the graph,
+ * A folded row states how much work it hides; the counts come from the graph,
  * so the badge can never claim a descendant the list dropped.
  */
 export function sessionFoldSummary<T extends SessionSummary>(
   node: SessionGraphNode<T>,
-): { descendants: number; running: number } {
-  return { descendants: node.descendantCount, running: node.runningDescendantCount };
+): {
+  descendants: number;
+  running: number;
+  attention: number;
+  pending: number;
+  failed: number;
+} {
+  return {
+    descendants: node.descendantCount,
+    running: node.runningDescendantCount,
+    attention: node.attentionDescendantCount,
+    pending: node.pendingDescendantCount,
+    failed: node.failedDescendantCount,
+  };
 }

@@ -1,107 +1,210 @@
 /*
   Sidebar session branch view (D-session-branch-graph).
 
-  Branch mode adds three things to a session row and nothing else: a Git-style
-  connector arc in the group's own low-saturation tone, a round +/- fold node on
-  the connector column, and a badge stating what a folded row hides. The row's
-  selection, hover, drag, and menu behaviour stays with the plain list, so the
-  two views cannot drift apart.
+  Branch mode adds only what a creation tree needs to a session row: continuous
+  neutral connector segments, a small node on the connector column, a compact
+  trailing statistic on folded parents, and the trailing child-paging actions.
+  Selection, hover, drag, menu and hover-card behaviour stays with the plain
+  list, so the two views cannot drift apart.
 
-  Geometry is per row: `--session-branch-gutter` is set inline by
-  `SessionBranchRows.tsx` from the row's depth, so an indent step, a title that
-  wraps, or a larger type scale cannot misalign the graph.
+  Geometry is CSS percentages: every vertical segment reaches one row gap below
+  its row (`--session-branch-row-gap`) and the incoming arc ends at 50% of the
+  real row height. A wrapped title, a larger type scale (100/125/150%) or the
+  1px flex gap therefore cannot open a seam or pull a dot off its line.
 */
 
-/*
-  The row's lead-in becomes the connector gutter in branch mode, plus the fold
-  node's own half-width so the title never collides with the node's ring.
-*/
-.thread-item.has-branch .thread-item-main {
-  padding-left: calc(var(--session-branch-gutter) + 6px);
+:root {
+  --session-branch-row-gap: 1px;
+  --session-branch-line-width: 1.25px;
+  --session-branch-indent: 14px;
+  --session-branch-arc-radius: 5px;
 }
 
-/* The gutter is the whole branch column: arcs, lanes and the fold node. */
+/* The branch list is a named inline-size container so narrow compression is
+   driven by the sidebar's real available width, not the window width. */
+.sidebar-session-groups {
+  container-type: inline-size;
+  container-name: sidebar-branches;
+}
+
+/* The row's lead-in becomes the connector gutter in branch mode. */
+.thread-item.has-branch .thread-item-main {
+  padding-left: calc(var(--session-branch-gutter) + 6px);
+  position: relative;
+  padding-right: var(--session-branch-right-lane, 26px);
+}
+
+/* The row lets its connector segments reach one gap below its own box. */
+.thread-item.has-branch {
+  overflow: visible;
+}
+
+/* Title keeps its original type, and fills the row so the statistic sits at the trailing edge. */
+.thread-item.has-branch .thread-item-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-md);
+  line-height: var(--leading-row);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/*
+  Connector geometry layer. It is decorative and never eats pointer events; its
+  children are absolutely positioned from the row's own custom properties.
+*/
 .session-branch-connectors {
   position: absolute;
   top: 0;
   left: 0;
+  bottom: calc(var(--session-branch-row-gap) * -1);
   z-index: 1;
   width: var(--session-branch-gutter);
-  height: 100%;
   overflow: visible;
   pointer-events: none;
-  color: var(--session-branch-tone);
+  color: color-mix(in oklab, var(--ds-text-muted) 62%, transparent);
 }
 
-.session-branch-connectors path,
-.session-branch-connectors line {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  /* Quiet by default: the graph orients the eye, it does not compete with a
-     title. The selected and hovered trails raise it (`.is-branch-trail`). */
-  opacity: 0.5;
+.session-branch-segment {
+  position: absolute;
+  display: block;
+  color: color-mix(in oklab, var(--ds-text-muted) 62%, transparent);
 }
 
-.thread-item.is-branch-trail .session-branch-connectors path,
-.thread-item.is-branch-trail .session-branch-connectors line {
-  opacity: 1;
+.session-branch-segment.is-lit {
+  color: var(--ds-accent);
 }
 
-.thread-item.is-branch-hover-trail .session-branch-connectors path,
-.thread-item.is-branch-hover-trail .session-branch-connectors line {
-  opacity: 0.9;
+/* A continuing ancestor lane spans the whole row and the gap below it. */
+.session-branch-lane {
+  top: 0;
+  bottom: 0;
+  left: var(--branch-lane-x);
+  width: var(--session-branch-line-width);
+  transform: translateX(-50%);
+  background: currentColor;
 }
 
 /*
-  The fold node: a small round control on the connector column. A leaf keeps an
-  empty slot so the column still lines up, and the arc ends in that space.
+  A parent's tail starts at the node centre and runs to the row bottom and the
+  gap below, meeting the first child's arc at the child's top edge.
+*/
+.session-branch-tail {
+  top: 50%;
+  bottom: 0;
+  left: var(--branch-x);
+  width: var(--session-branch-line-width);
+  transform: translateX(-50%);
+  background: currentColor;
+}
+
+/*
+  Incoming arc: from the parent column at the row's top down to the row centre,
+  then curving into this row's own column. The border radii give the 5px arc.
+*/
+.session-branch-arc {
+  top: 0;
+  left: var(--branch-parent-x);
+  width: calc(var(--branch-arc-width) + var(--session-branch-line-width));
+  height: 50%;
+  border-left: var(--session-branch-line-width) solid currentColor;
+  border-bottom: var(--session-branch-line-width) solid currentColor;
+  border-bottom-left-radius: var(--session-branch-arc-radius);
+  transform: translateX(calc(var(--session-branch-line-width) * -0.5));
+}
+
+/*
+  The node: a 20px transparent hit target centred on the column. The visible dot
+  is drawn by the inner span so the hit area stays generous without a big glyph.
 */
 .session-branch-node {
   position: absolute;
   top: 50%;
   z-index: 2;
   display: inline-flex;
-  width: 16px;
-  height: 16px;
+  width: 20px;
+  height: 20px;
   align-items: center;
   justify-content: center;
-  margin-top: -8px;
+  margin-top: -10px;
   border-radius: var(--radius-full);
-  background: var(--ds-bg-secondary);
-  color: var(--session-branch-tone);
-  font-size: var(--text-2xs);
-  font-weight: var(--font-weight-medium);
-  line-height: var(--leading-none);
-  box-shadow: 0 0 0 1px var(--session-branch-tone);
-  transition:
-    background var(--motion-duration-fast) var(--motion-ease-out),
-    color var(--motion-duration-fast) var(--motion-ease-out);
-}
-
-.session-branch-node.is-leaf {
   background: transparent;
-  box-shadow: none;
-  pointer-events: none;
+  color: var(--ds-text-muted);
+  transition: color var(--motion-duration-fast) var(--motion-ease-out);
 }
 
-button.session-branch-node:hover {
-  background: var(--session-branch-tone);
-  color: var(--ds-bg-secondary);
+.session-branch-node-dot {
+  display: block;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  border: 1.5px solid var(--ds-text-muted);
+  background: var(--ds-bg-secondary);
+  box-sizing: border-box;
+  transition:
+    border-color var(--motion-duration-fast) var(--motion-ease-out),
+    background var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+/* Expanded parent: 8px double-layer dot (outer ring + inner filled centre). */
+.session-branch-node.is-expanded .session-branch-node-dot {
+  position: relative;
+  border-color: var(--ds-text-muted);
+  background: var(--ds-bg-primary);
+}
+
+.session-branch-node.is-expanded .session-branch-node-dot::after {
+  position: absolute;
+  inset: 1.75px;
+  border-radius: var(--radius-full);
+  background: var(--ds-text-muted);
+  content: "";
+}
+
+/* Folded parent: a smaller single ring, plus its compact trailing statistic. */
+.session-branch-node.is-folded .session-branch-node-dot {
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid var(--ds-text-muted);
+  border-radius: var(--radius-full);
+  background: transparent;
+}
+
+/* Leaves: a 5px solid dot, no control semantics. */
+.session-branch-node.is-leaf {
+  pointer-events: none;
+  color: var(--ds-text-muted);
+}
+
+.session-branch-node.is-leaf .session-branch-node-dot {
+  width: 5px;
+  height: 5px;
+  border: 0;
+  background: var(--ds-text-muted);
+}
+
+/* Hover/focus on a parent gives its dot the theme accent; the tooltip names the fold action. */
+.session-branch-node.is-expanded:hover .session-branch-node-dot,
+.session-branch-node.is-expanded:focus-visible .session-branch-node-dot,
+.session-branch-node.is-folded:hover .session-branch-node-dot,
+.session-branch-node.is-folded:focus-visible .session-branch-node-dot {
+  border-color: var(--ds-accent);
+}
+
+.session-branch-node.is-expanded:hover .session-branch-node-dot::after,
+.session-branch-node.is-expanded:focus-visible .session-branch-node-dot::after {
+  background: var(--ds-accent);
 }
 
 button.session-branch-node:focus-visible {
   outline: 2px solid var(--ds-focus);
-  outline-offset: 1px;
+  outline-offset: 0;
 }
 
 /*
-  A branch row's status dot keeps its own lane: the gutter belongs to the
-  connectors, so the mark moves to the row's trailing edge instead of sitting on
-  top of an arc. Status colours stay status colours — they never borrow a branch
-  tone.
+  A branch row's status mark keeps its own lane at the row's trailing edge and
+  never borrows a branch tone.
 */
 .thread-item.has-branch .thread-item-status {
   left: auto;
@@ -109,53 +212,205 @@ button.session-branch-node:focus-visible {
 }
 
 /*
-  A session nothing created and nothing was created from reads weaker in branch
-  mode: it draws no arc, and its title sits a step back so the branches keep the
-  eye. Selection and hover still lift it like any other row.
+  A session with no creator and no children is genuinely on its own: no node,
+  no line, no folded statistic, and its title keeps the plain list's type and
+  colour — only the graph language stays absent.
 */
 .thread-item.is-branch-independent .thread-item-title {
-  color: var(--ds-text-muted);
+  font-size: var(--text-md);
+  line-height: var(--leading-row);
 }
 
-.thread-item.is-branch-independent.active .thread-item-title,
-.thread-item.is-branch-independent:hover .thread-item-title {
-  color: var(--ds-text-primary);
+/* An independent session has no graph at all: its title returns to the plain lead-in. */
+.thread-item.has-branch.is-branch-independent .thread-item-main {
+  padding-left: 20px;
+  padding-right: 6px;
 }
 
-/* What a folded row hides, stated next to its title. */
+/*
+  Folded statistics: existing secondary text with tabular numerals at the
+  trailing edge of the title. No pill background, no filled coloured number
+  circle, no slash. The gap to the row's status/more controls stays stable so
+  hovering the row (which reveals the more button) cannot shift the title.
+*/
 .session-branch-fold-badge {
   display: inline-flex;
   flex: 0 0 auto;
-  height: 16px;
+  max-width: 55%;
   align-items: center;
   gap: 3px;
-  padding: 0 4px;
-  border-radius: var(--radius-2xs);
-  background: var(--ds-tile);
+  margin-left: auto;
+  padding: 0;
+  background: transparent;
   color: var(--ds-text-muted);
+  font-size: var(--text-2xs);
+  font-weight: var(--font-weight-normal);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--leading-none);
+  white-space: nowrap;
+}
+
+.session-branch-stat-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  color: var(--ds-text-muted);
+}
+
+.session-branch-fold-badge.is-attention .session-branch-stat-icon {
+  color: var(--ds-warning);
+}
+
+.session-branch-stat-number {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.session-branch-stat-compact {
+  display: none;
+}
+
+/* Narrow sidebars compress the labelled statistic to icon + numbers. */
+@container sidebar-branches (max-width: 360px) {
+  .session-branch-fold-badge {
+    max-width: 52%;
+    min-width: 0;
+  }
+
+  .session-branch-stat-wide {
+    display: none;
+  }
+
+  .session-branch-stat-compact {
+    display: inline;
+  }
+
+  .session-branch-fold-badge .session-branch-stat-number {
+    min-width: 0;
+    font-size: var(--text-3xs);
+  }
+}
+
+/*
+  Trailing paging action row: "N more sub-sessions" + "Show all". It is an
+  action row in the list flow, never a session row, so multi-select ranges and
+  connectors never walk it. Its indent matches the parent's children depth.
+*/
+.session-branch-page-row {
+  position: relative;
+  display: flex;
+  min-height: 26px;
+  align-items: center;
+  padding: 0 6px 0 var(--session-branch-page-indent, 20px);
+  gap: 10px;
+  color: var(--ds-text-muted);
+  font-size: var(--text-2xs);
+  line-height: var(--leading-row);
+  white-space: nowrap;
+}
+
+/* Ancestor lanes pass through a paging footer so the graph never breaks at an action row. */
+.session-branch-page-lanes {
+  position: absolute;
+  top: calc(var(--session-branch-row-gap) * -1);
+  bottom: calc(var(--session-branch-row-gap) * -1);
+  left: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.session-branch-page-lane {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: var(--session-branch-line-width);
+  transform: translateX(-50%);
+  background: color-mix(in oklab, var(--ds-text-muted) 62%, transparent);
+}
+
+.session-branch-page-lane.is-lit {
+  background: var(--ds-accent);
+}
+
+.session-branch-more,
+.session-branch-show-all {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  padding: 2px 4px;
+  border-radius: var(--radius-2xs);
+  color: var(--ds-text-muted);
+  font-size: var(--text-2xs);
+  line-height: var(--leading-row);
+  white-space: nowrap;
+}
+
+.session-branch-page-compact {
+  display: none;
+}
+
+.session-branch-more:hover,
+.session-branch-show-all:hover,
+.session-branch-more:focus-visible,
+.session-branch-show-all:focus-visible {
+  background: var(--ds-bg-hover);
+  color: var(--ds-text-secondary);
+}
+
+.session-branch-more {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.session-branch-show-all {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+@container sidebar-branches (max-width: 360px) {
+  .session-branch-page-row {
+    gap: 4px;
+    padding-right: 4px;
+  }
+
+  .session-branch-page-wide {
+    display: none;
+  }
+
+  .session-branch-page-compact {
+    display: inline;
+  }
+
+  .session-branch-more,
+  .session-branch-show-all {
+    padding: 2px 3px;
+    font-size: var(--text-3xs);
+    line-height: var(--leading-row);
+  }
+
+  .session-branch-more {
+    flex: 0 1 auto;
+    overflow: visible;
+    text-overflow: clip;
+  }
+
+  .session-branch-show-all {
+    margin-left: auto;
+  }
+}
+
+/* Project header's compact weak branch count, right of the project name. */
+.sidebar-branch-count {
+  flex: 0 0 auto;
+  margin-left: 2px;
+  color: var(--ds-text-faint);
   font-size: var(--text-2xs);
   font-variant-numeric: tabular-nums;
   line-height: var(--leading-none);
+  white-space: nowrap;
 }
 
-/* Running descendants keep the status vocabulary, never the branch tone. */
-.session-branch-fold-badge-sep {
-  color: var(--ds-text-faint);
-}
-
-.session-branch-fold-badge-running {
-  display: inline-flex;
-  min-width: 12px;
-  height: 12px;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--radius-full);
-  background: var(--ds-warning);
-  color: var(--ds-bg-primary);
-  font-size: var(--text-2xs);
-}
-
-/* The branch group's own toolbar: how much it holds, and fold-all. */
+/* Fallback branch toolbar (only if a caller omits renderHeaderSummary). */
 .sidebar-branch-toolbar {
   display: flex;
   min-height: 22px;
@@ -167,50 +422,53 @@ button.session-branch-node:focus-visible {
   font-size: var(--text-2xs);
 }
 
-.sidebar-branch-count {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+/*
+  The single-icon list-mode toggle sits in the Projects toolbar beside its other
+  actions. When active it uses the theme accent; its tooltip is rendered by the
+  shared TooltipButton on hover and keyboard focus.
+*/
+.sidebar-session-mode-toggle.is-active {
+  color: var(--ds-accent);
+  opacity: 1;
 }
 
-/*
-  The list-mode switch sits in the Sessions toolbar. It is the shared segmented
-  control at the toolbar's scale: two compact items, never a second control
-  language of its own.
-*/
-.sidebar-session-mode.settings-segment {
-  height: 22px;
-  padding: 1px;
+.sidebar-session-mode-toggle.is-active:hover,
+.sidebar-session-mode-toggle.is-active:focus-visible {
+  background: var(--ds-bg-hover);
+  color: var(--ds-accent);
+}
+
+/* The fold-all control shares the toolbar button reveal but stays usable once visible. */
+.sidebar-branch-fold-all {
   flex: 0 0 auto;
-}
-
-.sidebar-session-mode .settings-segment-item {
-  gap: 4px;
-  padding: 0 7px;
-  font-size: var(--text-2xs);
-  line-height: var(--leading-none);
-}
-
-.sidebar-session-mode .settings-segment-item.active svg {
-  color: var(--ds-text-primary);
-}
-
-/*
-  A narrow sidebar keeps the connectors but drops the words on the switch: the
-  icons still say which view is active, and the title carries the full label.
-*/
-@media (max-width: 1150px) {
-  .sidebar-session-mode .settings-segment-item span {
-    display: none;
-  }
-
-  .sidebar-session-mode .settings-segment-item {
-    padding: 0 5px;
-  }
+  opacity: 1;
+  pointer-events: auto;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .session-branch-node {
+  .session-branch-node,
+  .session-branch-node-dot {
     transition-duration: 0.01ms;
+  }
+}
+
+/*
+  Narrow sidebar: the trailing statistic stays icon + compact numeric text,
+  the title is the only flex-shrinking piece and keeps its ellipsis. The
+  row's right padding reserves the status/more lane so revealing the more
+  button on hover never shifts the statistic or the title.
+*/
+.thread-item.has-branch .thread-item-main {
+  --session-branch-right-lane: 26px;
+}
+
+@container sidebar-branches (max-width: 360px) {
+  .thread-item.has-branch .thread-item-main {
+    gap: 4px;
+    padding-left: calc(var(--session-branch-gutter) + 4px);
+  }
+
+  .session-branch-fold-badge {
+    gap: 2px;
   }
 }

@@ -89,54 +89,101 @@ picker screenshot in its reported scratch directory.
 ## E2E-SIDEBAR-session-branch-graph
 
 - **Preconditions:** Request worktree with reused dependencies. A project whose
-  sessions include a creator and two of its children, a grandchild, a session
-  created by a session in another project, and a session with no creation
-  record.
+  sessions include a creator with many direct children (32), a deep branch
+  (multiple levels, including a 28th direct child), a session needing attention
+  and one running, a session created by a session in another project, a session
+  with no creation record, and a delegated role session.
 - **Steps:** 1) Open the sidebar and confirm the default `Recent` list is
-  unchanged. 2) Switch the `Sessions` toolbar to `Branches`. 3) Follow the
-  connectors from the creator to each child and the grandchild. 4) Fold the
-  creator, read the badge, then use the branch toolbar to fold and open all.
-  5) Select the grandchild and confirm its whole trail stays open and
-  highlighted, then hover a sibling and move the pointer away. 6) Restart the
-  renderer and reopen the sidebar.
+  unchanged and the `Projects` toolbar carries one single-icon view toggle.
+  2) Switch to `Branches`; confirm roots start folded with compact statistics
+  and the header count/fold-all control, and no separate statistics row exists.
+  3) Expand a parent; confirm three direct children ordered by needs-attention,
+  then running, then activity; click `N more sub-sessions` and confirm five
+  more direct children appear; use `Show all`, then `Collapse`, and confirm the
+  compact three return. In a narrow 240px sidebar (at 100/125/150% scale)
+  confirm deep paging actions show the compact localized labels (`+3 more` /
+  `All`), no glyph is half-clipped, buttons do not overlap, and full
+  `title`/`aria-label` still explain the five-per-click step and total direct
+  children; confirm the wide sidebar keeps the full copy. Delete and add
+  sessions and flip a child between running/idle; confirm counts update without
+  opening any parent. Fold and reopen; confirm the compact three return.
+  3b) Select a deep session in `Recent`, switch to `Branches` with the same
+  active session id; confirm only its ancestor chain opens, an otherwise
+  unloaded root group becomes visible, the target occupies one compact child
+  slot, and a later manual fold, status refresh or re-render does not reopen it. 4) Select or hover a deep
+  descendant; confirm only its real ancestor path is accented, unrelated edges
+  stay neutral, the path stays continuous across non-adjacent siblings and
+  paging action rows, and the target's siblings are not spilled open (the 28th
+  child takes one of the three compact slots). Fold an ancestor manually and
+  confirm the fold sticks. 5) Change the sidebar width between about 443px and
+  a narrow 240px bar and the font scale across 100/125/150%; confirm dot and
+  badge vertical centres stay on the line, titles stay single-line with
+  ellipsis, the narrow badge compresses to icon/number/separator/total while
+  `title`/`aria-label` keep full statistics and the pending/failed breakdown,
+  and hover does not shift the statistic. 6) Shift-click across visible rows
+  and across a paging action row; confirm the action row never joins selection.
+  7) Restart the renderer and reopen the sidebar.
 - **Expected:** Branch mode nests only host-recorded creation: each child sits
-  one 15px step under its creator behind a 1.5px arc in the group's own tone,
-  one tone per group, and status marks keep their own colours. The
-  cross-project session and the record-less session are roots here and draw no
-  arc. A parent precedes its children, siblings order by activity, and a branch
-  is ordered by the latest activity anywhere inside it. A folded row hides its
-  subtree and states how many sessions and how many running sessions it hides.
-  Selection opens the trail; hover highlights it and releases on pointer leave.
-  The view choice and the folded ids survive the restart, and both views page,
-  pin, archive, drag and open the hover card identically.
+  one 14px step under its creator behind a 1.25px arc in neutral gray with 5px
+  radius, continuous ancestor lanes and parent tails across the 1px row gap and
+  child-paging footers, and status marks keep their own colours. A parent row
+  carries a 20px-hit small node (8px double-ring dot open, 7px ring folded) with
+  no large `+ / −` glyph; leaves are 5px solid dots; independent rows draw no
+  graph. The cross-project session and the record-less session are roots here
+  and draw no arc. A parent precedes its children; siblings order
+  needs-attention, running, then activity, and a branch orders by the latest
+  activity anywhere inside it. Folded parents state the complete descendant
+  total compactly at the trailing edge (idle `24`, running `1 running · 24
+  total`, attention `1 attention · 24 total`; no pill, no filled number circle,
+  no slash; neutral gray for running, at most the semantic warning icon for
+  attention; complete `title`/`aria-label` with pending/failed breakdown when
+  both exist). Linked plain Agent rows hide the redundant tag while roles,
+  plugin/task/scheduled origins and the hover card keep provenance. Root-group
+  paging starts at five and states the exact rows one click adds; a reached
+  session keeps its root group visible independently of folds. Selection opens
+  only its ancestor chain compactly and saves it; a later manual fold sticks.
+  Hover lights only the hovered real path and releases on leave. Child paging
+  is ephemeral per parent, resets on fold/reopen, and survives no restart. The
+  view choice and folded/expanded ids survive the restart, legacy preferences
+  without expansion state keep their folds and load folded, and both views
+  page, pin, archive, drag and open the hover card identically.
 - **Automation:** `apps/desktop/test/sidebar-session-graph.test.mjs` covers the
-  pure rules (creation-only edges, ordering, external creators, cycles, folding,
-  group paging with the exact load-more increment, a page-outside navigation
-  target, a transient reveal that a later manual fold overrides, forced group
-  visibility that never opens a saved fold, the visible-row projection Shift
-  ranges walk, depth ceiling);
+  pure rules (creation-only edges, ordering with attention > running > recent,
+  external creators, cycles, default folding, 3+5 child paging, show-all and
+  collapse, deep-target slot reservation, descendant status deduplication and
+  fields, boundary trail geometry, group paging with the exact load-more
+  increment, a page-outside navigation target, a transient reveal that a later
+  manual fold overrides, forced group visibility that never opens a saved fold,
+  the visible-row projection Shift ranges walk, depth ceiling);
   `apps/desktop/test/sidebar-session-branch-view.test.mjs` renders the real
-  Sidebar from the real store and asserts the default view, the connectors, the
-  fold badge and the fold-all control;
+  Sidebar from the real store and asserts the default view, the single-icon
+  Projects toolbar toggle, the folded-by-default roots, the header count and
+  fold-all control, the connectors, the compact child paging action row, the
+  folded statistics (including pending/failed breakdown), and that redundant
+  Agent tags hide while delegated roles and other origins stay;
   `apps/desktop/test/sidebar-visible-order.test.mjs` pins the rendered order the
-  ranges walk (pinned, temporary, projects, remote) and that a range from the last
-  temporary row to the first project row spans no later project;
+  ranges walk (pinned, temporary, projects, remote) and that a folded branch,
+  hidden children and a paging action row stay out of selection;
   `apps/desktop/test/sidebar-session-branch-clicks.test.mjs` drives a real
   Electron window with real clicks: mode switch and its persistence, folding and
-  reopening from the fold node, a manual fold surviving navigation, a navigation
-  into the fourth root group whose parent and child both stay rendered after the
-  effect settles, Shift ranges across a fold and across the temporary/project
-  boundary, a "load more" label equal to the real row difference over seven
-  uneven groups, hover trails replaced by a later hover and released on leave,
-  and the header crumb opening its creator;
+  reopening from the fold node, compact three → append five → show all →
+  collapse → fold/reopen reset, status refresh not forcing expansion, Shift
+  ranges across a fold, across a paging action row and across the
+  temporary/project boundary, a manual fold surviving navigation, a navigation
+  into a later root group whose parent and child both stay rendered after the
+  effect settles, a "load more" label equal to the real row difference over
+  seven uneven groups, hover trails replaced by a later hover and released on
+  leave, and the header crumb opening its creator;
   `apps/desktop/test/session-origin-breadcrumb.test.mjs` covers the crumb rules
   (unreachable creators, self-reference, cycles, deep chains);
-  `apps/desktop/test/sidebar-preferences.test.mjs` covers persistence and the
-  legacy default.
+  `apps/desktop/test/sidebar-preferences.test.mjs` covers persistence, legacy
+  defaults, and the expanded/folded split.
 - **Specs:** `04-ux/01-ui-ia.md` §3.2 (session list view, provenance crumb),
   `04-ux/08-component-spec.md` §3.9 (session list view row).
 - **Status / scope:** Development regression coverage; no claim of installed-app
-  acceptance or of a real renderer restart.
+  acceptance or of a real renderer restart. Visual harness screenshots
+  (443/240px × 100/125/150% × light/dark, folded/expanded/hover) are captured in
+  the task scratch directory during development.
 
 ## E2E-PLUGIN-session-titles-configurable-model
 

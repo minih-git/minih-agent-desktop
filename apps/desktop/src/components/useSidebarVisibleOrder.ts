@@ -13,6 +13,7 @@ import type { SessionSummary } from "@minih-agent/shared";
 
 import { projectSessionPage } from "../lib/sidebar-project-sessions";
 import { sessionGraphVisibleSessions } from "../lib/sidebar-session-graph";
+import { sidebarSessionNeedsAttention } from "../lib/sidebar-session-status";
 
 export function useSidebarVisibleOrder({
   activityOpen,
@@ -24,10 +25,17 @@ export function useSidebarVisibleOrder({
   projectCollapsed,
   branchMode,
   branchCollapsed,
+  branchExpanded = new Set(),
+  branchChildPages = {},
+  branchAllChildrenExpanded = new Set(),
   branchForcedSessionId,
   branchRevealSessionId,
+  branchSelectedSessionId = null,
   branchPageSize,
   runningSessions,
+  sessionOutcomes = {},
+  pendingPermissions = {},
+  pendingAsks = {},
   remoteProjectGroups,
   temporarySessionHistory,
 }: {
@@ -44,10 +52,17 @@ export function useSidebarVisibleOrder({
   projectCollapsed: Record<string, boolean>;
   branchMode: boolean;
   branchCollapsed: ReadonlySet<string>;
+  branchExpanded?: ReadonlySet<string>;
+  branchChildPages?: Readonly<Record<string, number>>;
+  branchAllChildrenExpanded?: ReadonlySet<string>;
   branchForcedSessionId: string | null;
   branchRevealSessionId: string | null;
+  branchSelectedSessionId?: string | null;
   branchPageSize: (projectKey: string) => number;
   runningSessions: Readonly<Record<string, boolean>>;
+  sessionOutcomes?: Readonly<Record<string, "completed" | "failed" | undefined>>;
+  pendingPermissions?: Readonly<Record<string, readonly unknown[] | undefined>>;
+  pendingAsks?: Readonly<Record<string, readonly unknown[] | undefined>>;
   remoteProjectGroups: readonly { sessions: readonly Pick<SessionSummary, "id">[] }[];
   temporarySessionHistory: readonly Pick<SessionSummary, "id">[];
 }): string[] {
@@ -76,7 +91,10 @@ export function useSidebarVisibleOrder({
       if (branchMode) {
         for (const session of sessionGraphVisibleSessions(history, {
           collapsed: branchCollapsed,
-          // The navigation's one-shot unfold opens the trail it is revealing, so
+          expanded: branchExpanded,
+          childPages: branchChildPages,
+          allChildrenExpanded: branchAllChildrenExpanded,
+          // The navigation's one-shot reveal opens the trail it is revealing, so
           // those rows are walkable for that pass. The reached group is rendered
           // by paging alone, which `forcedSessionIds` answers.
           revealIds:
@@ -84,12 +102,23 @@ export function useSidebarVisibleOrder({
             history.some((item) => item.id === branchRevealSessionId)
               ? new Set([branchRevealSessionId])
               : null,
+          focusIds:
+            branchSelectedSessionId &&
+            history.some((item) => item.id === branchSelectedSessionId)
+              ? new Set([branchSelectedSessionId])
+              : null,
           forcedSessionIds:
             branchForcedSessionId &&
             history.some((item) => item.id === branchForcedSessionId)
               ? new Set([branchForcedSessionId])
               : null,
           isRunning: (item) => Boolean(runningSessions[item.id]),
+          isAttention: (item) =>
+            sidebarSessionNeedsAttention({
+              outcome: sessionOutcomes[item.id],
+              hasPendingPermission: (pendingPermissions[item.id]?.length ?? 0) > 0,
+              hasPendingAsk: (pendingAsks[item.id]?.length ?? 0) > 0,
+            }),
           pageSize: branchPageSize(entry.key),
         })) {
           ids.push(session.id);
@@ -117,10 +146,17 @@ export function useSidebarVisibleOrder({
     projectCollapsed,
     branchMode,
     branchCollapsed,
+    branchExpanded,
+    branchChildPages,
+    branchAllChildrenExpanded,
     branchForcedSessionId,
     branchRevealSessionId,
+    branchSelectedSessionId,
     branchPageSize,
     runningSessions,
+    sessionOutcomes,
+    pendingPermissions,
+    pendingAsks,
     remoteProjectGroups,
     temporarySessionHistory,
   ]);

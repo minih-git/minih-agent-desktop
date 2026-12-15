@@ -18,20 +18,30 @@ import {
  */
 export function SessionOriginTag({
   session,
+  hideAgentLabel = false,
 }: {
   session: Pick<
     SessionSummary,
     "origin" | "originSession" | "originTaskId" | "title" | "agentName"
   >;
+  /**
+   * Branch mode already draws the creator edge beside this row. The Agent word
+   * would repeat what the connector says, so branch-linked Agent rows hide the
+   * label while the hover card keeps the full provenance. Other origins (plugin,
+   * employee, scheduled), delegated roles and running status are never hidden.
+   */
+  hideAgentLabel?: boolean;
 }) {
   const { t } = useTranslation();
-  const labelKey = originLabelKey(sessionOrigin(session));
+  const origin = sessionOrigin(session);
+  const labelKey = originLabelKey(origin);
   if (!labelKey) return null;
   const tooltip = originTooltip(session);
+  if (hideAgentLabel && origin === "agent" && !tooltip.role) return null;
   return (
     <span
       className="thread-item-source"
-      data-origin={sessionOrigin(session)}
+      data-origin={origin}
       title={t(tooltip.key, {
         title: tooltip.title,
         role: tooltip.role,

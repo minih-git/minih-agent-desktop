@@ -24,6 +24,7 @@ import {
   SessionBranchFoldNode,
   sessionBranchRowStyle,
 } from "../features/sessions/SessionBranchRow";
+import type { SessionGraphSegmentLight } from "../lib/sidebar-session-graph";
 import { WorktreeBadge } from "../features/worktree/WorktreeSidebarParts";
 import type { SessionGraphRow } from "../lib/sidebar-session-graph";
 import type { SessionListRow } from "../features/sessions/scheduled-run-groups";
@@ -69,6 +70,8 @@ export type SidebarSessionRowProps = {
   activityPreview?: string | null;
   /** Branch projection, when the list renders as branches. */
   branchRow?: SessionGraphRow<SessionListRow>;
+  /** Which segments of this row's connectors belong to an active trail. */
+  branchTrail?: SessionGraphSegmentLight;
   /** True when this row is on the selected conversation's root path. */
   onBranchTrail: boolean;
   /** True when this row is on the temporarily hovered row's path. */
@@ -115,6 +118,7 @@ export function SidebarSessionRow({
   owningProject,
   activityPreview,
   branchRow,
+  branchTrail,
   onBranchTrail,
   onHoverTrail,
   dragging,
@@ -141,7 +145,7 @@ export function SidebarSessionRow({
   return (
     <div
       className={`thread-item${isActivity ? " thread-activity-item" : ""} ${active ? "active" : ""} ${branchRow ? " has-branch" : ""} ${branchRow && !branchLinked ? "is-branch-root" : ""} ${branchIndependent ? "is-branch-independent" : ""} ${onBranchTrail ? "is-branch-trail" : ""} ${onHoverTrail && !onBranchTrail ? "is-branch-hover-trail" : ""} ${archived ? "archived" : ""} ${dragging ? "is-dragging" : ""} ${selected ? "selected" : ""}`}
-      style={branchRow ? sessionBranchRowStyle(branchRow) : undefined}
+      style={branchRow ? sessionBranchRowStyle(branchRow, branchTrail) : undefined}
       data-sidebar-session-row={session.id}
       data-sidebar-activity-row={isActivity ? session.id : undefined}
       data-sidebar-branch-depth={branchRow ? branchRow.depth : undefined}
@@ -175,7 +179,7 @@ export function SidebarSessionRow({
         );
       }}
     >
-      {branchRow ? <SessionBranchConnectors row={branchRow} /> : null}
+      {branchRow ? <SessionBranchConnectors row={branchRow} light={branchTrail} /> : null}
       {branchRow ? (
         <SessionBranchFoldNode row={branchRow} onToggle={callbacks.onToggleBranchFold} />
       ) : null}
@@ -203,7 +207,10 @@ export function SidebarSessionRow({
         aria-describedby={hoverCardOpen ? `session-hover-${session.id}` : undefined}
       >
         {pinned ? <IconPin size={11} className="thread-item-pin" aria-hidden /> : null}
-        <SessionOriginTag session={session} />
+        <SessionOriginTag
+          session={session}
+          hideAgentLabel={Boolean(branchRow && branchLinked)}
+        />
         {session.source === "pi-native" ? (
           <span className="thread-item-source" title="Native Pi session">
             Pi

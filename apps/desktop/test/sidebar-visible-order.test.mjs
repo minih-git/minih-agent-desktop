@@ -163,9 +163,18 @@ test("branch mode contributes the rows it renders: folded and paged rows stay ou
   };
   const other = { ...row("other") };
 
+  const foldedDefault = orderFor({
+    ...base,
+    branchMode: true,
+    projectEntries: [project("/a", [parent, childA, childB, other])],
+  });
+  assert.deepEqual(foldedDefault.sort(), ["other", "parent"]);
+  assert.ok(!foldedDefault.includes("child-a"), "branch mode starts folded");
+
   const open = orderFor({
     ...base,
     branchMode: true,
+    branchExpanded: new Set(["parent"]),
     projectEntries: [project("/a", [parent, childA, childB, other])],
   });
   assert.deepEqual(open.sort(), ["child-a", "child-b", "other", "parent"]);
@@ -185,6 +194,7 @@ test("a folded branch drops its subtree from the walkable order", () => {
     ...base,
     branchMode: true,
     projectEntries: [project("/a", [parent, childA, other])],
+    branchExpanded: new Set(["parent"]),
     branchCollapsed: new Set(["parent"]),
   });
 
@@ -202,4 +212,32 @@ test("the activity stream replaces the grouped order entirely", () => {
   });
 
   assert.deepEqual(order, ["feed-1", "feed-2"]);
+});
+
+test("child paging actions never enter the walkable session order", () => {
+  const parent = row("parent");
+  const children = Array.from({ length: 32 }, (_, index) => ({
+    ...row(`child-${String(index + 1).padStart(2, "0")}`),
+    origin: "agent",
+    originSession: { sessionId: "parent", title: "parent", available: true },
+  }));
+  const order = orderFor({
+    ...base,
+    branchMode: true,
+    branchExpanded: new Set(["parent"]),
+    projectEntries: [project("/a", [parent, ...children])],
+  });
+  assert.equal(order.length, 4, "parent plus the compact three direct children");
+  assert.equal(order[0], "parent");
+  assert.ok(!order.includes("child-04"));
+  const paged = orderFor({
+    ...base,
+    branchMode: true,
+    branchExpanded: new Set(["parent"]),
+    branchChildPages: { parent: 1 },
+    projectEntries: [project("/a", [parent, ...children])],
+  });
+  assert.equal(paged.length, 9, "one page adds five direct children");
+  assert.ok(paged.includes("child-08"));
+  assert.ok(!paged.includes("child-09"));
 });

@@ -651,9 +651,15 @@ export function createProjectSlice({
         // host that restored a partial view) must gain them here rather than
         // write `undefined` into the preference.
         const branchCollapsed = { ...(state.sessionView.branchCollapsed ?? {}) };
-        if (collapsed) branchCollapsed[sessionId] = true;
-        else delete branchCollapsed[sessionId];
-        return { sessionView: { ...state.sessionView, branchCollapsed } };
+        const branchExpanded = { ...(state.sessionView.branchExpanded ?? {}) };
+        if (collapsed) {
+          branchCollapsed[sessionId] = true;
+          delete branchExpanded[sessionId];
+        } else {
+          delete branchCollapsed[sessionId];
+          branchExpanded[sessionId] = true;
+        }
+        return { sessionView: { ...state.sessionView, branchCollapsed, branchExpanded } };
       });
       persistCurrentSidebar(get);
     },
@@ -663,11 +669,17 @@ export function createProjectSlice({
       if (ids.length === 0) return;
       set((state) => {
         const branchCollapsed = { ...(state.sessionView.branchCollapsed ?? {}) };
+        const branchExpanded = { ...(state.sessionView.branchExpanded ?? {}) };
         for (const sessionId of ids) {
-          if (collapsed) branchCollapsed[sessionId] = true;
-          else delete branchCollapsed[sessionId];
+          if (collapsed) {
+            branchCollapsed[sessionId] = true;
+            delete branchExpanded[sessionId];
+          } else {
+            delete branchCollapsed[sessionId];
+            branchExpanded[sessionId] = true;
+          }
         }
-        return { sessionView: { ...state.sessionView, branchCollapsed } };
+        return { sessionView: { ...state.sessionView, branchCollapsed, branchExpanded } };
       });
       // One write for the whole batch: a fold-all is one decision, not N.
       persistCurrentSidebar(get);
