@@ -46,6 +46,7 @@ import type { RuntimeState } from "./context";
 import type { FinishTurn } from "./plans";
 import { formatSkillToolContent, type LoadedSkillDocument } from "../skill-document";
 import { currentSystemProxyRelayUrl } from "../network-proxy";
+import { lazyProviderFetch } from "./one-shot.ts";
 
 export type SidecarRuntimeDependencies = {
   runtimeState: RuntimeState;
@@ -810,6 +811,10 @@ export function createSidecarRuntime({
   s.setLocalTool("GenerateImages", createImageGenerationTool({
     dataDir,
     getHost: () => runtimeState.host,
+    // Image generation runs in Main: its requests and generated-image downloads
+    // must use the Node provider transport, not Electron's `net.fetch`, whose
+    // unread bodies keep 2 MB data-pipe regions mapped (http-response-body.ts).
+    fetchImpl: lazyProviderFetch,
     resolveAuth: providerId => vendorOAuth.resolveAuth(providerId),
     resolveImageModel: async (provider, modelId) => {
       await modelsDevCatalog.ensureLoaded();

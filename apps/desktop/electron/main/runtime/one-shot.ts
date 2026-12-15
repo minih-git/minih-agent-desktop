@@ -24,6 +24,16 @@ async function providerTransport(): Promise<ProviderTransport> {
 }
 
 /**
+ * The Node provider transport, resolved on first use.
+ *
+ * Callers that hold a `fetch`-shaped option (the image tool, for one) need the
+ * transport object rather than a one-shot call; resolving it lazily keeps
+ * `electron` out of modules that pure-Node tests import.
+ */
+export const lazyProviderFetch: typeof fetch = async (input, init) =>
+  (await providerTransport())(input, init);
+
+/**
  * One-shot completion on the Node provider transport.
  *
  * The runtime's own default would inherit whatever `globalThis.fetch` is; in
