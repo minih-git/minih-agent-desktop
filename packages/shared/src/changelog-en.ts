@@ -2,6 +2,14 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const enEntries: ChangelogEntry[] = [
   {
+    version: "1.17.3",
+    date: "2026-12-16",
+    highlights: [
+      "Workers no longer repeatedly report the same result while the coordinating conversation is busy. Inputs handled by one worker turn share one completion notice, and accumulated results are delivered together instead of waking the coordinator once per notice.",
+      "Independent results and failures remain visible and individually queryable, even when their text matches. Cancelling a carried delivery now stops its actual running turn, and buffered results stay held safely across a restart.",
+    ],
+  },
+  {
     version: "1.17.2",
     date: "2026-12-15",
     highlights: [
