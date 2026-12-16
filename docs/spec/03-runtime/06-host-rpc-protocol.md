@@ -701,7 +701,16 @@ to later refresh and inference; the vendor picker does not collect them.
   host-core atomically verifies that the queued collaboration delivery targets
   this session, rechecks its permission ceiling, claims the delivery, and binds
   the new turn to its message id. A collaboration turn cannot be started from
-  caller-supplied replacement text.
+  caller-supplied replacement text. The response includes `turnId` and nullable
+  `sessionMessageContent`: the Host-owned content **after** claiming. Both the
+  Electron prompt path and headless RuntimeService persist and send that content
+  rather than their pre-claim snapshot. For a completion wake, the same
+  transaction claims up to 64 queued receipts for the same target, owner and
+  permission ceiling. The primary body retains its existing outcome fields and
+  gains `completions: [{ origin, content }]`; each entry preserves its own ledger
+  identity and exact receipt body. Final serialized UTF-8 content is bounded to
+  96,000 bytes. Overflow stays queued. Ordinary tasks/messages and `send now`
+  steering do not acquire batch semantics.
 - `session.queuePush` / `session.queueList` / `session.queueRemove` /
   `session.queuePrioritize` / `session.queueReorder` — the Host-owned turn queue
   (D386 / ADR 0213 / ADR 0265, schema v18); push is idempotent per principal and
@@ -808,8 +817,11 @@ or general MCP operations:
 - `session.collaboration.pending` — list queued completion callbacks for the
   Electron drain; `fail` records a dispatch failure and creates the requested
   failure callback once; `settle` derives the result from the persisted turn
-  and creates at most one completion callback — for the row that owns the turn
-  and for every delivery the turn carried as steering input (`host_turn_id`).
+  and creates at most one completion callback per worker execution, requester,
+  owner, permission ceiling and terminal status. The execution includes both its
+  owning delivery and steering deliveries (`host_turn_id`); every original
+  delivery remains individually queryable. A final explicit answer to any
+  completed input suppresses the group's redundant success receipt.
   A delivery whose turn answered the sender through `SessionSend` as its last
   real work writes no callback: that answer is the report, and a receipt for
   the same settled row would wake the sender a second time. A reply the turn

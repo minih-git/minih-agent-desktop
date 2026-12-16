@@ -43,8 +43,12 @@ not receive the delivery origin, and a client-supplied `session_message` is
 stripped (D597).
 
 A requested completion callback produces at most one durable completion message
-to the originating session. It references the original delivery and the actual
-turn outcome. Completion messages never request another automatic callback.
+per execution/requester/owner/ceiling/outcome group, including inputs that joined
+the execution through steering. Each input keeps its own queryable result. A
+busy requester's receipts share a queued wake and are atomically batched when
+that wake starts; every receipt's provenance and error remains visible. See
+[completion buffering](session-completion-buffer.md). Completion messages never
+request another automatic callback.
 The host bounds autonomous communication chains and retains delivery failures for
 passive inspection. Cancellation preserves the session and its history.
 

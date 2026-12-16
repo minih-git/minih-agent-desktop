@@ -59,7 +59,10 @@ test("collaboration dispatch cannot acquire human edit, regenerate or attachment
   }
 });
 
-test("prompt IPC persists original session text, skips slash expansion and binds its durable ID", async () => {
+for (const claimedContent of [undefined, '{"completions":["result A","error B"]}']) test(`prompt IPC uses the claimed session body (${claimedContent ? "batch" : "legacy"}) and binds its durable ID`, async () => {
+  const ledgerMessage = claimedContent ? { ...message, kind: "completion", replyToMessageId: "task-1" } : message;
+  const expectedOrigin = claimedContent ? { ...origin, kind: "completion", replyToMessageId: "task-1" } : origin;
+  const expectedContent = claimedContent ?? message.content;
   const handlers = new Map();
   const calls = [];
   const events = [];
@@ -68,10 +71,10 @@ test("prompt IPC persists original session text, skips slash expansion and binds
   const host = {
     async call(method, params) {
       calls.push({ method, params });
-      if (method === "session.collaboration.message") return { message };
+      if (method === "session.collaboration.message") return { message: ledgerMessage };
       if (method === "settings.get") return {};
       if (method === "session.get") return { session: { id: "target", messages: [] } };
-      if (method === "session.beginTurn") return { turnId: "turn-1" };
+      if (method === "session.beginTurn") return { turnId: "turn-1", sessionMessageContent: claimedContent };
       if (method === "session.appendMessage") return {};
       assert.fail(`unexpected RPC ${method}`);
     },
@@ -89,6 +92,7 @@ test("prompt IPC persists original session text, skips slash expansion and binds
     persistenceOutbox: {}, dataDir: "/unused-for-no-attachments",
     activeTurns: new Map(), activeTurnUsages: new Map(), approvedExecutionIdsBySession: new Map(), claimedExecutionSessions: new Map(),
     recordTurnStart: (sessionId, turnId) => recordedTurns.push([sessionId, turnId]),
+    completionNoticeTurns: new Set(),
     resolveAgentRuntimeLaunch: async () => ({
       providerId: "provider", modelId: "model",
       sidecarParams: { sessionId: "target", provider: { modelConfig: { input: ["text"] } } },
@@ -104,11 +108,11 @@ test("prompt IPC persists original session text, skips slash expansion and binds
   const begin = calls.find((entry) => entry.method === "session.beginTurn");
   assert.equal(begin.params.sessionMessageId, message.id);
   const row = calls.find((entry) => entry.method === "session.appendMessage").params.message;
-  assert.equal(row.content, message.content);
-  assert.deepEqual(row.sessionMessage, origin);
+  assert.equal(row.content, expectedContent);
+  assert.deepEqual(row.sessionMessage, expectedOrigin);
   assert.equal(row.command, undefined);
-  assert.equal(sidecarCalls[0].params.content, message.content);
-  assert.deepEqual(sidecarCalls[0].params.sessionMessage, origin);
+  assert.equal(sidecarCalls[0].params.content, expectedContent);
+  assert.deepEqual(sidecarCalls[0].params.sessionMessage, expectedOrigin);
   assert.deepEqual(recordedTurns, [["target", "turn-1"]]);
   assert.equal(events.length, 2);
   assert.equal(released, true);

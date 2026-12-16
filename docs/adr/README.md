@@ -20,6 +20,7 @@ Each ADR includes:
 
 | ID | Title | Status |
 |---|---|---|
+| session-completion-buffer | [Execution-scoped completion receipts and bounded inbox consumption](session-completion-buffer.md) | Implemented candidate |
 | device-grant-installation-identity | [Installation-scoped remote device replacement](device-grant-installation-identity.md) | Accepted implementation candidate |
 | sidebar-layout-recovery | [Recover sidebar layout independently of Chromium storage](sidebar-layout-recovery.md) | Accepted for implementation |
 | native-project-path-alias-repair | [Native project alias repair and stored ownership](native-project-path-alias-repair.md) | Accepted implementation candidate |

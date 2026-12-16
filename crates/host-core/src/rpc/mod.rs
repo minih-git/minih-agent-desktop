@@ -1,3 +1,7 @@
+//! [INPUT]: Authenticated host RPC parameters and host-core domain services.
+//! [OUTPUT]: Host RPC dispatch and durable domain responses.
+//! [POS]: RPC facade; collaboration claims and receipt batches remain domain-owned.
+//! [PROTOCOL]: 变更时更新此头部，然后检查 AGENTS.md
 mod background_task_tools;
 mod background_tasks_rpc;
 mod config_sync_rpc;
@@ -3752,7 +3756,11 @@ async fn handle_request(
                 None => sessions::begin_turn(&st.db, session_id, provider, model, origin),
             }
             .map_err(session_collaboration_rpc_err)?;
-            Ok(json!({ "turnId": turn_id }))
+            let content = params.get("sessionMessageId").and_then(Value::as_str)
+                .map(|id| crate::session_collaboration::get(&st.db, id))
+                .transpose().map_err(session_collaboration_rpc_err)?
+                .flatten().map(|message| message.content);
+            Ok(json!({ "turnId": turn_id, "sessionMessageContent": content }))
         }
         "session.recordUsage" => {
             let session_id = params

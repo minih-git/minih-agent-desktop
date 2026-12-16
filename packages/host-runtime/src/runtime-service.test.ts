@@ -13,6 +13,8 @@ class FakeHost implements RuntimeHostLink {
   private turnCounter = 0;
   messages = new Map<string, UiMessage[]>();
   failAppend = false;
+  collaborationMessage?: Record<string, unknown>;
+  claimedContent?: string;
   session: Record<string, unknown> = { id: "s1", mode: "agent", permissionMode: "ask", providerId: "p1", modelId: "m1" };
 
   async call<T = unknown>(method: string, params: Record<string, unknown> = {}): Promise<T> {
@@ -22,9 +24,11 @@ class FakeHost implements RuntimeHostLink {
         return {} as T;
       case "session.get":
         return { session: { ...this.session, id: params.id, messages: this.messages.get(String(params.id)) ?? [] } } as T;
+      case "session.collaboration.message":
+        return { message: this.collaborationMessage } as T;
       case "session.beginTurn":
         this.turnCounter += 1;
-        return { turnId: `turn-${this.turnCounter}` } as T;
+        return { turnId: `turn-${this.turnCounter}`, sessionMessageContent: this.claimedContent } as T;
       case "session.appendMessage": {
         if (this.failAppend) throw Object.assign(new Error("disk full"), { errorCode: "INTERNAL" });
         const list = this.messages.get(String(params.sessionId)) ?? [];
@@ -207,6 +211,20 @@ async function settle(): Promise<void> {
 }
 
 describe("RuntimeService prompt lifecycle", () => {
+  it("sends the host-claimed completion batch rather than the pre-claim snapshot", async () => {
+    const { host, sidecar, service } = build();
+    host.collaborationMessage = {
+      id: "receipt-1", sourceSessionId: "worker", sourceTitle: "Worker", targetSessionId: "s1",
+      kind: "completion", status: "queued", content: "before claim", replyToMessageId: "task-1",
+    };
+    host.claimedContent = JSON.stringify({ completions: ["result from worker A", "failure from worker B"] });
+    await service.prompt({ sessionId: "s1", sessionMessageId: "receipt-1", content: "caller replacement", effectivePermissionMode: "ask", principal: owner });
+    expect(host.messages.get("s1")?.[0]?.content).toBe(host.claimedContent);
+    expect(sidecar.calls.find((call) => call.method === "agent.prompt")?.params).toMatchObject({
+      content: host.claimedContent,
+      sessionMessage: { messageId: "receipt-1", kind: "completion" },
+    });
+  });
   it("opens a durable turn, persists the user row, then starts the runtime under that turn id", async () => {
     const { host, sidecar, service, events } = build();
     const { turnId } = await service.prompt({ sessionId: "s1", content: "hello", effectivePermissionMode: "ask", principal: owner });

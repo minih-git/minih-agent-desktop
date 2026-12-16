@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: Host persistence, launch resolver and sidecar execution ports.
+ * [OUTPUT]: RuntimePort with durable turn ownership, claims and terminal outcomes.
+ * [POS]: Headless runtime adapter; prompt content follows the Host's atomic claim.
+ * [PROTOCOL]: 变更时更新此头部，然后检查 AGENTS.md
+ */
 import { randomUUID } from "node:crypto";
 
 import type { RuntimePort, TurnStartRequest, TurnSteerRequest } from "@minih-agent/agent-host";
@@ -311,13 +317,14 @@ export class RuntimeService implements RuntimePort {
 
     // A prompt the runtime is asked to start is the caller's own unless the
     // port says Main wrote it (a wake-up, item mail); absent means the person.
-    const turnId = await this.beginTurn(
+    const { turnId, sessionMessageContent } = await this.claimTurn(
       sessionId,
       launch.providerId,
       launch.modelId,
       request.origin ?? "owner",
       sessionMessage?.origin.messageId,
     );
+    if (sessionMessage && typeof sessionMessageContent === "string") sessionMessage.content = sessionMessageContent;
 
     let content = sessionMessage?.content ?? request.content;
     let command: string | undefined;
@@ -543,7 +550,17 @@ export class RuntimeService implements RuntimePort {
     origin: "owner" | "host",
     sessionMessageId?: string,
   ): Promise<string> {
-    const turn = await this.requireHost().call<{ turnId?: string }>("session.beginTurn", {
+    return (await this.claimTurn(sessionId, providerId, modelId, origin, sessionMessageId)).turnId;
+  }
+
+  private async claimTurn(
+    sessionId: string,
+    providerId: string,
+    modelId: string,
+    origin: "owner" | "host",
+    sessionMessageId?: string,
+  ): Promise<{ turnId: string; sessionMessageContent?: string | null }> {
+    const turn = await this.requireHost().call<{ turnId?: string; sessionMessageContent?: string | null }>("session.beginTurn", {
       sessionId,
       providerId,
       modelId,
@@ -554,7 +571,7 @@ export class RuntimeService implements RuntimePort {
     if (!turnId) throw new Error("session.beginTurn returned no turn");
     this.activeTurns.set(sessionId, turnId);
     this.events.resetTurnUsage(sessionId);
-    return turnId;
+    return { ...turn, turnId };
   }
 
   private isActiveTurn(sessionId: string, turnId: string | null | undefined): boolean {

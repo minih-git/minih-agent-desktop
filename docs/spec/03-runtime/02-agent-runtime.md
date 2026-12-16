@@ -1564,8 +1564,14 @@ spawned worker inherits the initiating session's project and permission
 ceiling.
 
 Session messages are framed as agent-provided task data and never become new
-human authorization. A completion callback is durable and at-most-once, and
-does not automatically trigger another callback. A delivery that its own turn
+human authorization. Completion callbacks are durable and at-most-once per
+worker execution/requester/owner/ceiling/outcome, not per steering input, and
+never request a callback themselves. A busy requester's receipts stay in the
+Host ledger behind one queued wake for each owner/ceiling group. On execution,
+that wake atomically takes a bounded batch with each receipt's original identity
+and content. Equal text from distinct executions is retained; errors remain
+visible. Only completion admissions to the same target serialize; ordinary work
+and independent targets remain concurrent. A delivery that its own turn
 answers by sending the result back to the requester writes no callback at all,
 provided that answer is the turn's last real work: that answer is the report,
 and the settlement would otherwise wake the requester twice for one result

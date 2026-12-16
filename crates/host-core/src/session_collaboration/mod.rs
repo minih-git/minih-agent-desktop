@@ -1,5 +1,7 @@
-//! Durable provenance, idempotent delivery and turn-bound outcomes. Execution
-//! remains owned by Agent Host; this module never starts a runtime.
+//! [INPUT]: Durable sessions, transcripts, delivery permissions and task lifecycle.
+//! [OUTPUT]: Host-owned collaboration RPC, provenance and execution outcomes.
+//! [POS]: Collaboration facade; completion owns receipt generation and buffering.
+//! [PROTOCOL]: 变更时更新此头部，然后检查 AGENTS.md
 use anyhow::{anyhow, Result};
 use rusqlite::params;
 use serde_json::{json, Value};
@@ -9,6 +11,7 @@ use crate::{
     db::{ms_to_ts, now_ms, Database},
     sessions,
 };
+mod completion;
 pub mod bots;
 pub mod norms;
 pub(crate) mod notices;
@@ -542,6 +545,9 @@ pub fn handle(db: &Database, method: &str, input: &Value) -> Result<Value> {
         )),
     }
 }
+
+#[cfg(test)]
+mod completion_tests;
 
 #[cfg(test)]
 mod tests;

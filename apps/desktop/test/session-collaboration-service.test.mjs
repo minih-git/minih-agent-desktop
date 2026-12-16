@@ -1060,3 +1060,59 @@ test("a model key may be spelled with the vendor alias the catalog prints", asyn
   assert.equal(call.params.providerId, "p9");
   assert.equal(call.params.modelId, "m9");
 });
+
+test("a busy parent buffers completion deliveries behind one wake even across concurrent drains", async () => {
+  const messages = Array.from({ length: 5 }, (_, index) => sessionMessage({
+    id: `completion-${index}`, kind: "completion", content: "same result prefix",
+  }));
+  const queue = [];
+  const host = createHost("host", (method, params) => {
+    if (method === "session.collaboration.pendingDispatch") return { messages };
+    if (method === "session.collaboration.message") return { message: messages.find((m) => m.id === params.messageId) };
+    return {};
+  });
+  const starts = [];
+  const bridge = {
+    queue: { list: () => [...queue] },
+    agentHost: { startTurn: async (_principal, request) => {
+      starts.push(request);
+      await new Promise((resolve) => setImmediate(resolve));
+      queue.push({ sessionMessageId: request.input.sessionMessageId });
+      return { turn: { id: `wake-${starts.length}`, status: "queued" } };
+    } },
+  };
+  const { service } = createService({ host, bridge });
+  await Promise.all([service.drain(), service.drain(), service.drain()]);
+  await service.drain();
+  assert.equal(starts.length, 1, "completion rows must share one queued wake, not one turn per receipt");
+  assert.equal(queue.length, 1);
+});
+
+test("a slow completion does not serialize independent targets or explicit deliveries", { timeout: 2000 }, async () => {
+  const messages = [
+    sessionMessage({ id: "completion-a", kind: "completion", targetSessionId: "parent-a" }),
+    sessionMessage({ id: "completion-b", kind: "completion", targetSessionId: "parent-b" }),
+    sessionMessage({ id: "explicit-a", kind: "task", targetSessionId: "parent-a" }),
+    sessionMessage({ id: "explicit-b", kind: "task", targetSessionId: "parent-b" }),
+  ];
+  const host = createHost("host", (method, params) => {
+    if (method === "session.collaboration.pendingDispatch") return { messages };
+    if (method === "session.collaboration.message") return { message: messages.find((m) => m.id === params.messageId) };
+    return {};
+  });
+  let release;
+  const allAdmitted = new Promise((resolve) => { release = resolve; });
+  const started = new Set();
+  const bridge = {
+    queue: { list: () => [] },
+    agentHost: { startTurn: async (_principal, request) => {
+      started.add(request.input.sessionMessageId);
+      if (started.size === messages.length) release();
+      await allAdmitted;
+      return { turn: { id: request.input.sessionMessageId, status: "queued" } };
+    } },
+  };
+  const { service } = createService({ host, bridge });
+  await service.drain();
+  assert.equal(started.size, 4);
+});

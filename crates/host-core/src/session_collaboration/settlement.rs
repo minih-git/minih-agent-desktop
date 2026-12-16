@@ -1,15 +1,20 @@
+//! [INPUT]: Durable turns, delivery ledger and transcript outcomes.
+//! [OUTPUT]: Delivery claims, settlement, cancellation and startup fencing.
+//! [POS]: Collaboration lifecycle; completion owns receipt grouping and buffering.
+//! [PROTOCOL]: 变更时更新此头部，然后检查 AGENTS.md
+pub(super) use super::completion::callback;
+
 use super::{
     repository::{self, Message},
     string,
 };
 use crate::{
-    db::{ms_to_ts, now_ms, Database},
+    db::{now_ms, Database},
     sessions,
 };
 use anyhow::{anyhow, Result};
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
-use uuid::Uuid;
 
 /// Claim the delivery and create its actual turn in the same transaction.
 ///
@@ -48,63 +53,9 @@ pub fn begin_turn(
             "CONFLICT: session message already claimed or settled"
         ));
     }
+    super::completion::claim_buffer(db, &message, &turn)?;
     tx.commit()?;
     Ok(turn)
-}
-
-pub(super) fn callback(db: &Database, message: &Message) -> Result<Option<Message>> {
-    if !message.notify_on_completion || message.kind == "completion" {
-        return Ok(None);
-    }
-    let key = format!("completion:{}", message.id);
-    if let Some(existing) =
-        repository::existing(db, &message.plugin_id, &message.target_session_id, &key)?
-    {
-        return Ok(Some(existing));
-    }
-    // A removed sender cannot receive a callback. The original result stays queryable.
-    let target_title: Option<String> = db
-        .conn()
-        .query_row(
-            "SELECT title FROM sessions WHERE id=?1 AND deleted_at IS NULL",
-            params![message.source_session_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let Some(target_title) = target_title else {
-        return Ok(None);
-    };
-    let content = json!({"sessionId":message.target_session_id,"messageId":message.id,
-        "turnId":message.turn_id,"status":message.status,"result":message.result,"error":message.error}).to_string();
-    let at = ms_to_ts(now_ms());
-    let receipt = Message {
-        id: Uuid::new_v4().to_string(),
-        plugin_id: message.plugin_id.clone(),
-        source_session_id: message.target_session_id.clone(),
-        source_title: message.target_title.clone(),
-        target_session_id: message.source_session_id.clone(),
-        target_title,
-        kind: "completion".into(),
-        content,
-        status: "queued".into(),
-        notify_on_completion: false,
-        turn_id: None,
-        host_turn_id: None,
-        reply_to_message_id: Some(message.id.clone()),
-        result: None,
-        error: None,
-        created_at: at.clone(),
-        updated_at: at,
-        remaining_hops: message.remaining_hops.saturating_sub(1),
-        permission_ceiling: message.permission_ceiling.clone(),
-        // A receipt reports a result; it carries no authorization of its own
-        // and no progress of its own.
-        mandate_json: None,
-        stage: None,
-        report_seq: 0,
-    };
-    repository::insert(db, &receipt, &key)?;
-    Ok(Some(receipt))
 }
 
 /// Whether the requester already has this delivery's outcome in its inbox.
@@ -135,7 +86,7 @@ pub(super) fn reply_supersedes_receipt(
     if message.status != "completed" {
         return Ok(false);
     }
-    let Some(newest) = newest_reply(db, message)? else {
+    let Some(newest) = newest_reply(db, message, turn_id)? else {
         return Ok(false);
     };
     Ok(!worked_after(db, turn_id, newest)?)
@@ -146,12 +97,17 @@ pub(super) fn reply_supersedes_receipt(
 ///
 /// One row is enough: the newest reply is the one that can be the answer, and a
 /// settled row can never hold two reports for the same moment.
-fn newest_reply(db: &Database, message: &Message) -> Result<Option<i64>> {
+fn newest_reply(db: &Database, message: &Message, turn_id: &str) -> Result<Option<i64>> {
     Ok(db
         .conn()
         .prepare_cached(
             "SELECT created_at FROM session_collaboration_messages
-             WHERE reply_to_message_id=?1 AND kind IN ('task','message')
+             WHERE reply_to_message_id IN (
+               SELECT id FROM session_collaboration_messages
+               WHERE (id=?1 OR ((turn_id=?4 OR host_turn_id=?4) AND status='completed'))
+                 AND source_session_id=?3 AND target_session_id=?2
+                 AND plugin_id=?5 AND permission_ceiling=?6
+             ) AND kind IN ('task','message')
                AND source_session_id=?2 AND target_session_id=?3
                AND status NOT IN ('failed','cancelled')
              ORDER BY created_at DESC, rowid DESC LIMIT 1",
@@ -160,7 +116,10 @@ fn newest_reply(db: &Database, message: &Message) -> Result<Option<i64>> {
             params![
                 message.id,
                 message.target_session_id,
-                message.source_session_id
+                message.source_session_id,
+                turn_id,
+                message.plugin_id,
+                message.permission_ceiling
             ],
             |row| row.get(0),
         )
@@ -388,8 +347,10 @@ pub(super) fn cancel(db: &Database, input: &Value) -> Result<Value> {
             continue;
         }
         if message.status == "running" {
-            if let Some(turn) = message.turn_id {
-                turn_ids.push(turn);
+            if let Some(turn) = message.turn_id.or(message.host_turn_id) {
+                if !turn_ids.contains(&turn) {
+                    turn_ids.push(turn);
+                }
             }
         } else {
             db.conn().execute(
@@ -438,34 +399,32 @@ pub fn recover(db: &Database) -> Result<()> {
     // stages here — deduplicated, so a second start writes nothing — is what
     // keeps an item's timeline from outliving the truth about its worker.
     crate::bot_items::hooks::recover(&tx)?;
+    // A persisted completion wake owns its buffered inbox. All other orphaned
+    // queue entries retain the startup fence, including unopened explicit work.
+    let fenced = format!(
+        "status='running' OR (status='queued'
+          AND NOT EXISTS(SELECT 1 FROM turn_queue q
+            WHERE q.session_message_id=session_collaboration_messages.id)
+          AND NOT ({})
+          AND NOT EXISTS(SELECT 1 FROM tasks t
+            WHERE t.delivery_id=session_collaboration_messages.id
+              AND t.relay_state IN ('waiting','orphaned')))",
+        super::completion::BUFFERED_WAKE,
+    );
     let interrupted: Vec<(String, i64)> = {
-        let mut statement = tx.prepare(
-            "SELECT id, report_seq FROM session_collaboration_messages
-             WHERE status='running'
-                OR (status='queued'
-                    AND NOT EXISTS(SELECT 1 FROM turn_queue q
-                         WHERE q.session_message_id=session_collaboration_messages.id)
-                    -- A confirmed relay step that is still waiting for its
-                    -- predecessor was never started, so it was not interrupted:
-                    -- fencing it here would turn the person's later handoff into
-                    -- a dead delivery (employee mode 0.5 slice 7).
-                    AND NOT EXISTS(SELECT 1 FROM tasks t
-                         WHERE t.delivery_id = session_collaboration_messages.id
-                           AND t.relay_state IN ('waiting','orphaned')))",
-        )?;
+        let mut statement = tx.prepare(&format!(
+            "SELECT id, report_seq FROM session_collaboration_messages WHERE {fenced}"
+        ))?;
         let rows = statement
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         rows
     };
     tx.execute(
-        "UPDATE session_collaboration_messages SET status='interrupted',
-        error='Execution interrupted by application restart',updated_at=?1 WHERE status='running'
-        OR (status='queued'
-            AND NOT EXISTS(SELECT 1 FROM turn_queue q WHERE q.session_message_id=session_collaboration_messages.id)
-            AND NOT EXISTS(SELECT 1 FROM tasks t
-                 WHERE t.delivery_id = session_collaboration_messages.id
-                   AND t.relay_state IN ('waiting','orphaned')))",
+        &format!(
+            "UPDATE session_collaboration_messages SET status='interrupted',
+          error='Execution interrupted by application restart',updated_at=?1 WHERE {fenced}"
+        ),
         params![now_ms()],
     )?;
     for (id, _seq) in &interrupted {
