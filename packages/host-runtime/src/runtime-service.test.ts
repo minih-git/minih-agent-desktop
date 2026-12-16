@@ -217,13 +217,19 @@ describe("RuntimeService prompt lifecycle", () => {
       id: "receipt-1", sourceSessionId: "worker", sourceTitle: "Worker", targetSessionId: "s1",
       kind: "completion", status: "queued", content: "before claim", replyToMessageId: "task-1",
     };
-    host.claimedContent = JSON.stringify({ completions: ["result from worker A", "failure from worker B"] });
+    host.claimedContent = JSON.stringify({ result: "runtime-primary-unique", completions: [
+      { origin: { messageId: "receipt-2", sourceSessionId: "worker-b" }, content: JSON.stringify({ result: "runtime-companion-unique" }) },
+    ] });
     await service.prompt({ sessionId: "s1", sessionMessageId: "receipt-1", content: "caller replacement", effectivePermissionMode: "ask", principal: owner });
     expect(host.messages.get("s1")?.[0]?.content).toBe(host.claimedContent);
     expect(sidecar.calls.find((call) => call.method === "agent.prompt")?.params).toMatchObject({
       content: host.claimedContent,
       sessionMessage: { messageId: "receipt-1", kind: "completion" },
     });
+    const delivered = String(sidecar.calls.find((call) => call.method === "agent.prompt")?.params.content);
+    for (const marker of ["runtime-primary-unique", "runtime-companion-unique"]) {
+      expect(delivered.split(marker).length - 1).toBe(1);
+    }
   });
   it("opens a durable turn, persists the user row, then starts the runtime under that turn id", async () => {
     const { host, sidecar, service, events } = build();

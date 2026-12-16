@@ -707,8 +707,12 @@ to later refresh and inference; the vendor picker does not collect them.
   rather than their pre-claim snapshot. For a completion wake, the same
   transaction claims up to 64 queued receipts for the same target, owner and
   permission ceiling. The primary body retains its existing outcome fields and
-  gains `completions: [{ origin, content }]`; each entry preserves its own ledger
-  identity and exact receipt body. Final serialized UTF-8 content is bounded to
+  gains `completions: [{ origin, content }]` for **additional receipts only**.
+  The first result stays exclusively in the legacy top-level fields, and its
+  origin stays on the enclosing session message. Each additional entry retains
+  its own ledger identity and exact receipt body, so every original result
+  appears once in the model input. The 64-receipt bound includes the first
+  receipt. Final serialized UTF-8 content is bounded to
   96,000 bytes. Overflow stays queued. Ordinary tasks/messages and `send now`
   steering do not acquire batch semantics.
 - `session.queuePush` / `session.queueList` / `session.queueRemove` /

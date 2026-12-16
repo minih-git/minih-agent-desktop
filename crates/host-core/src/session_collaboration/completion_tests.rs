@@ -73,7 +73,12 @@ fn a_completion_turn_atomically_takes_the_buffer_without_hiding_distinct_results
     );
     let primary = get(&db, &pending[0].id).unwrap().unwrap();
     let body: Value = serde_json::from_str(&primary.content).unwrap();
-    assert_eq!(body["completions"].as_array().unwrap().len(), 5);
+    assert_eq!(body["completions"].as_array().unwrap().len(), 4);
+    assert_eq!(
+        primary.content.matches("same text").count(),
+        4,
+        "each successful independent execution occurs once"
+    );
     assert!(primary.content.contains("TEST_FAILURE"));
     for receipt in &pending[1..] {
         let row = get(&db, &receipt.id).unwrap().unwrap();
@@ -124,10 +129,13 @@ fn buffering_preserves_sources_and_isolates_plugin_ceiling_and_ordinary_work() {
     let primary = get(&db, &a.id).unwrap().unwrap();
     let body: Value = serde_json::from_str(&primary.content).unwrap();
     let entries = body["completions"].as_array().unwrap();
-    assert_eq!(entries.len(), 2);
-    assert!(entries
-        .iter()
-        .any(|entry| entry["origin"]["sourceSessionId"] == worker));
+    assert_eq!(entries.len(), 1);
+    assert_eq!(primary.source_session_id, worker);
+    assert_eq!(
+        primary.content.matches("same").count(),
+        2,
+        "independent equal-text results remain distinct"
+    );
     assert!(entries
         .iter()
         .any(|entry| entry["origin"]["sourceSessionId"] == other));
@@ -235,7 +243,7 @@ fn batches_bound_rows_and_serialized_bytes_and_leave_overflow_pending() {
         begin_turn(&db, &parent, &ids[0], None, None, "owner").unwrap();
         let primary = get(&db, &ids[0]).unwrap().unwrap();
         let body: Value = serde_json::from_str(&primary.content).unwrap();
-        let size = body["completions"].as_array().unwrap().len();
+        let size = 1 + body["completions"].as_array().unwrap().len();
         assert!(primary.content.len() <= completion::MAX_BATCH_BYTES);
         assert!(size <= 64 && size > 1 && size < count);
         if !large {
@@ -335,4 +343,23 @@ fn cancelling_a_carried_delivery_interrupts_its_actual_turn_once() {
             assert!(receipts(&db, &parent).is_empty());
         }
     }
+}
+
+#[test]
+fn a_single_completion_keeps_its_legacy_body_and_enclosing_origin() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("pi.sqlite")).unwrap();
+    let parent = session(&db, "Parent");
+    let worker = session(&db, "Worker");
+    let receipt = completed(&db, &parent, &worker, "single", "single-unique-result");
+    let turn = begin_turn(&db, &parent, &receipt.id, None, None, "owner").unwrap();
+    let claimed = get(&db, &receipt.id).unwrap().unwrap();
+    assert_eq!(claimed.content, receipt.content);
+    assert_eq!(claimed.content.matches("single-unique-result").count(), 1);
+    sessions::append_message(&db, &parent, &ui("user", &claimed.content), Some(&turn)).unwrap();
+    let transcript = sessions::get_session(&db, &parent).unwrap().unwrap();
+    assert_eq!(
+        transcript.messages.last().unwrap().session_message,
+        Some(repository::origin(&receipt))
+    );
 }

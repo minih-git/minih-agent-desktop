@@ -16535,7 +16535,11 @@ are withdrawn with ADR 0165.
   bytes are atomically claimed. Every batch entry retains its own identity,
   content and error; equal text from independent executions is not deduplicated.
   Both Electron IPC and headless RuntimeService persist and send the Host's
-  post-claim body, not their pre-claim snapshot. Original deliveries remain
+  post-claim body, not their pre-claim snapshot. The first result stays in the
+  legacy top-level fields with the enclosing message's provenance; only
+  additional receipts enter `completions`. Unique markers occur exactly once at
+  the sidecar boundary and after model framing, while equal text from distinct
+  executions is retained once per execution. Original deliveries remain
   separately queryable. Overflow stays pending; a persisted wake preserves its
   buffer held through restart. Explicit work, human messages and different
   target sessions retain concurrency. Manual send-now keeps its selected-message

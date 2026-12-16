@@ -1,4 +1,4 @@
-# Session completion buffering
+# ADR: Session completion buffering
 
 - Status: Implemented candidate
 - Amends: [ADR 0239](0239-session-collaboration-messages.md)
@@ -29,8 +29,11 @@ UTF-8 bytes. Overflow remains pending.
 
 `session.beginTurn` additively returns nullable `sessionMessageContent`, the
 Host's post-claim body. Both Electron and headless runtime adapters persist and
-send that body, not the earlier ledger snapshot. Each batch entry contains the
-original receipt content and Host-owned origin. A persisted wake also keeps its
+send that body, not the earlier ledger snapshot. The primary result appears only
+in the legacy top-level fields and keeps the enclosing message's Host origin;
+`completions` holds only additional receipts with their original content and
+Host-owned origins. This keeps each original result present exactly once after
+model framing. A persisted wake also keeps its
 buffered rows held through recovery; it does not grant unattended replay.
 
 ## Consequences

@@ -154,7 +154,9 @@ pub(super) fn claim_buffer(db: &Database, primary: &Message, turn: &str) -> Resu
     if candidates.is_empty() {
         return Ok(());
     }
-    let mut entries = vec![json!({"origin":repository::origin(primary),"content":primary.content})];
+    // The primary result already lives in the legacy top-level fields and its
+    // origin is the enclosing session message. Only companions belong here.
+    let mut entries = Vec::new();
     let mut content: Value = serde_json::from_str(&primary.content)?;
     let mut claimed = Vec::new();
     for message in candidates {

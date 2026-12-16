@@ -11,8 +11,8 @@ use crate::{
     db::{ms_to_ts, now_ms, Database},
     sessions,
 };
-mod completion;
 pub mod bots;
+mod completion;
 pub mod norms;
 pub(crate) mod notices;
 pub(crate) mod permissions;

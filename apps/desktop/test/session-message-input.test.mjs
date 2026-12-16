@@ -59,7 +59,9 @@ test("collaboration dispatch cannot acquire human edit, regenerate or attachment
   }
 });
 
-for (const claimedContent of [undefined, '{"completions":["result A","error B"]}']) test(`prompt IPC uses the claimed session body (${claimedContent ? "batch" : "legacy"}) and binds its durable ID`, async () => {
+for (const claimedContent of [undefined, JSON.stringify({ result: "ipc-primary-unique", completions: [
+  { origin: { messageId: "receipt-2", sourceSessionId: "worker-b" }, content: JSON.stringify({ result: "ipc-companion-unique" }) },
+] })]) test(`prompt IPC uses the claimed session body (${claimedContent ? "batch" : "legacy"}) and binds its durable ID`, async () => {
   const ledgerMessage = claimedContent ? { ...message, kind: "completion", replyToMessageId: "task-1" } : message;
   const expectedOrigin = claimedContent ? { ...origin, kind: "completion", replyToMessageId: "task-1" } : origin;
   const expectedContent = claimedContent ?? message.content;
@@ -113,6 +115,11 @@ for (const claimedContent of [undefined, '{"completions":["result A","error B"]}
   assert.equal(row.command, undefined);
   assert.equal(sidecarCalls[0].params.content, expectedContent);
   assert.deepEqual(sidecarCalls[0].params.sessionMessage, expectedOrigin);
+  if (claimedContent) {
+    for (const marker of ["ipc-primary-unique", "ipc-companion-unique"]) {
+      assert.equal(sidecarCalls[0].params.content.split(marker).length - 1, 1);
+    }
+  }
   assert.deepEqual(recordedTurns, [["target", "turn-1"]]);
   assert.equal(events.length, 2);
   assert.equal(released, true);

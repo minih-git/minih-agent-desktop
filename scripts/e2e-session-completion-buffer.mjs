@@ -10,6 +10,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Host, resolveHostBinary } from "./e2e/host.mjs";
+import { formatSessionMessage } from "../packages/shared/dist/index.js";
 
 const dir = mkdtempSync(join(process.env.PI_SCRATCH_DIR ?? tmpdir(), "completion-buffer-"));
 const host = new Host(resolveHostBinary(), dir, { quiet: true });
@@ -39,7 +40,8 @@ try {
       sessionId: worker, turnId: turn.turnId, message: userMessage(message.content),
     });
     await host.call("session.appendMessage", {
-      sessionId: worker, turnId: turn.turnId, message: userMessage("same execution text", "assistant"),
+      sessionId: worker, turnId: turn.turnId,
+      message: userMessage(n < 2 ? `unique-worker-result-${n}` : "independent-equal-result", "assistant"),
     });
     await host.call("session.endTurn", {
       turnId: turn.turnId, status: n === 4 ? "error" : "completed",
@@ -62,8 +64,16 @@ try {
     sessionId: parent, origin: "owner", sessionMessageId: primary.id,
   });
   const body = JSON.parse(turn.sessionMessageContent);
-  assert.equal(body.completions.length, 5);
-  assert.equal(new Set(body.completions.map((notice) => notice.origin.messageId)).size, 5);
+  const modelInput = formatSessionMessage(turn.sessionMessageContent, {
+    messageId: primary.id, sourceSessionId: primary.sourceSessionId, sourceTitle: primary.sourceTitle,
+    targetSessionId: parent, kind: "completion", replyToMessageId: primary.replyToMessageId,
+  });
+  for (const marker of ["unique-worker-result-0", "unique-worker-result-1", "TEST_FAILURE"]) {
+    assert.equal(modelInput.split(marker).length - 1, 1, `${marker} must occur exactly once in the model input`);
+  }
+  assert.equal(modelInput.split("independent-equal-result").length - 1, 2, "equal text from two independent executions is retained twice");
+  assert.equal(body.completions.length, 4);
+  assert.equal(new Set([primary.id, ...body.completions.map((notice) => notice.origin.messageId)]).size, 5);
   assert.ok(body.completions.some((notice) => JSON.parse(notice.content).error === "TEST_FAILURE"));
   assert.ok(Buffer.byteLength(turn.sessionMessageContent) <= 96_000);
   // This is the exact body both runtime adapters send to the model. The real

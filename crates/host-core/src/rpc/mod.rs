@@ -3756,10 +3756,14 @@ async fn handle_request(
                 None => sessions::begin_turn(&st.db, session_id, provider, model, origin),
             }
             .map_err(session_collaboration_rpc_err)?;
-            let content = params.get("sessionMessageId").and_then(Value::as_str)
+            let content = params
+                .get("sessionMessageId")
+                .and_then(Value::as_str)
                 .map(|id| crate::session_collaboration::get(&st.db, id))
-                .transpose().map_err(session_collaboration_rpc_err)?
-                .flatten().map(|message| message.content);
+                .transpose()
+                .map_err(session_collaboration_rpc_err)?
+                .flatten()
+                .map(|message| message.content);
             Ok(json!({ "turnId": turn_id, "sessionMessageContent": content }))
         }
         "session.recordUsage" => {
