@@ -1055,9 +1055,13 @@ CREATE UNIQUE INDEX idx_session_collaboration_receipt
   third case is the reply itself, and it is what makes the settlement below
   skip the receipt.
 - A callback is a `kind = 'completion'` row with
-  `reply_to_message_id` pointing at the original delivery. The partial unique
-  index and the host settlement transaction make callback creation
-  at-most-once. Callback bodies contain a bounded result/error projection; the
+  `reply_to_message_id` pointing at a reporting delivery. The host settlement
+  transaction creates at most one receipt per worker execution, requester,
+  owner, permission ceiling and terminal status. `messageIds` lists the
+  reporting deliveries from that execution; their individual rows retain their
+  own results for `SessionResult`. Text equality is not an identity key:
+  independent executions with equal text still report independently. Callback
+  bodies contain a bounded result/error projection; the
   original target transcript remains the full source of truth. A delivery whose
   turn answered its sender as its last real work (see `reply_to_message_id`)
   writes no callback: the answer in the sender's inbox is the report. A reply
@@ -1068,9 +1072,11 @@ CREATE UNIQUE INDEX idx_session_collaboration_receipt
   target whose current effective mode exceeds it. Autonomous chains decrement
   `remaining_hops`; completion rows cannot create another automatic callback.
 - On startup, queued work that still has a `turn_queue` row remains held for
-  the Agent Host controller. Running work and queued deliveries without a
-  queue admission are marked `interrupted`; the startup fence never replays a
-  turn without a new controller admission.
+  the Agent Host controller. Buffered completion rows share that hold when a
+  queued completion wake exists for the same target, owner and ceiling. Running
+  work and other queued deliveries without a queue admission become
+  `interrupted`; the startup fence never replays a turn without controller
+  admission.
 - Collaboration provenance is stored in the transcript line's `meta` as
   `sessionMessage` and is projected to the UI as `UiMessage.sessionMessage`.
   Host validation prevents forged, stripped, edited, or regenerated
@@ -1520,10 +1526,14 @@ CREATE INDEX idx_session_collaboration_host_turn
   ON session_collaboration_messages(host_turn_id) WHERE host_turn_id IS NOT NULL;
 ```
 
-- `host_turn_id` is written only by `session.collaboration.steered`, and only
-  for a row that is still `queued` and whose `target_session_id` owns the named
-  running turn. It is never set together with `turn_id`, and no unique index is
-  needed: several deliveries can ride one turn.
+- `host_turn_id` is written by `session.collaboration.steered` for an active
+  carrying turn, or by `session.beginTurn` when a completion wake atomically
+  claims its bounded buffer. It is never set together with `turn_id`; several
+  deliveries can share one carrying turn. Batched companion receipts stay
+  `running` until that turn settles; their original worker outcomes are kept on
+  the deliveries they report. Cancelling a running carried delivery returns its
+  actual `host_turn_id` for interruption; cancelling several rows on that turn
+  returns the turn once. Main retains its exact-active-turn cancellation guard.
 - A `completion` receipt needs no later settlement — it reports a result and
   never triggers a receipt of its own — so the claim closes it immediately as
   `completed`. Every other kind becomes `running` and closes when the carrying

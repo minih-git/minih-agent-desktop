@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: Host-owned session/turn claims, launch configuration and sidecar ports.
+ * [OUTPUT]: Prompt, steering and cancellation IPC with durable transcript provenance.
+ * [POS]: Electron prompt adapter; sends the Host's post-claim completion content.
+ * [PROTOCOL]: 变更时更新此头部，然后检查 AGENTS.md
+ */
 import { expandMcpInvocation } from "../composer-mcp";
 import { registerSideNotesIpc } from "./side-notes-ipc";
 import { IPC, ErrorCodes, compactionRecordId, findSkillMentions, rpcErrorCode, isGlobalPermissionMode, isRpcTimeoutError, type AgentEventEnvelope, type AgentPromptRequest, type AgentSteerRequest, type UiMessage, type AgentQueuePushRequest, type AgentStopRequest, type AgentStopSubagentsRequest, type AskToolResolution, type GlobalPermissionMode, type MessageUsage, type PendingInteractiveRequests, type PlanExecutionFinishStatus, type PlanResolutionResult, type PlanResolveRequest, type VoiceOrigin } from "@minih-agent/shared";
@@ -374,7 +380,7 @@ export function registerAgentIpc({
     const firstRunBeforeThisTurn = await botTurn.firstRunBefore(session, req.sessionId);
 
     // Open a durable turn row, then persist the user message under it.
-    const turn = await host.call<{ turnId?: string }>("session.beginTurn", {
+    const turn = await host.call<{ turnId?: string; sessionMessageContent?: string | null }>("session.beginTurn", {
       sessionId: req.sessionId,
       providerId: launch.providerId,
       modelId: launch.modelId,
@@ -384,6 +390,7 @@ export function registerAgentIpc({
       // and the host pins a dispatch inside the turn it opens to `ask`.
       origin: isHostTurnRequest(req) ? "host" : "owner",
     });
+    if (sessionMessage && typeof turn.sessionMessageContent === "string") sessionMessage.content = turn.sessionMessageContent;
     const durableTurnId = String(turn?.turnId ?? "").trim();
     if (!durableTurnId) {
       throw new Error("session.beginTurn returned no turn");

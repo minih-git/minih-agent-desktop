@@ -16518,6 +16518,46 @@ are withdrawn with ADR 0165.
   `session_messaging_tests` / `desktop_owned_tools_*`. The packaged Electron
   journey is NOT RUN.
 
+#### E2E-SESSION-busy-parent-batches-completion-results: Buffered results share one wake
+
+- **Preconditions**: An Agent parent is busy. Workers finish several independent
+  deliveries; some results have identical text and one worker fails. A worker
+  also accepts multiple inputs through steering in a separate execution.
+- **Steps**: 1) Settle the worker turns while the parent remains busy, including
+  concurrent drain requests. 2) Inspect the persisted parent queue. 3) Let the
+  current parent turn finish and run its completion wake. 4) Query each original
+  delivery. 5) Repeat with different workers/owners/ceilings, an explicit final
+  reply, cancelled buffered notices, an interrupted/reopened database, manual
+  send-now and buffers exceeding row/byte limits.
+- **Expected**: One worker execution reports once per requester/owner/ceiling/
+  outcome group. The busy parent queues one wake per owner/ceiling group, not
+  one turn per receipt. On execution, up to 64 receipts and 96,000 final UTF-8
+  bytes are atomically claimed. Every batch entry retains its own identity,
+  content and error; equal text from independent executions is not deduplicated.
+  Both Electron IPC and headless RuntimeService persist and send the Host's
+  post-claim body, not their pre-claim snapshot. The first result stays in the
+  legacy top-level fields with the enclosing message's provenance; only
+  additional receipts enter `completions`. Unique markers occur exactly once at
+  the sidecar boundary and after model framing, while equal text from distinct
+  executions is retained once per execution. Original deliveries remain
+  separately queryable. Overflow stays pending; a persisted wake preserves its
+  buffer held through restart. Explicit work, human messages and different
+  target sessions retain concurrency. Manual send-now keeps its selected-message
+  steering semantics. No completion creates another automatic receipt.
+- **Specs linked**: `03-runtime/02-agent-runtime.md`,
+  `03-runtime/04-data-storage.md`, `03-runtime/06-host-rpc-protocol.md`,
+  ADR `session-completion-buffer`.
+- **Automation**: `scripts/e2e-session-completion-buffer.mjs` exercises the real
+  host RPC claim/body/provenance/result path without Electron or a provider;
+  host-core `session_collaboration::completion_tests` covers grouping, bounds,
+  source isolation, cancellation and durable recovery. Main's collaboration
+  service/IPC and session-message-input tests cover busy admission, reentrant
+  drains, independent-target concurrency and actual sidecar inputs;
+  RuntimeService tests cover headless actual inputs. Existing Agent Host queue
+  and Main now-delivery tests cover human queue and immediate delivery.
+- **Status**: Real Desktop/provider acceptance is NOT RUN; it is not authorized
+  by this isolated implementation task.
+
 #### E2E-SESSION-answer-replaces-the-completion-notice: A delivery the turn answers is reported once
 
 - **Preconditions**: Two existing Agent-mode sessions. The caller session hands

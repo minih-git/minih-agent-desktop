@@ -96,6 +96,7 @@ function uiMessage(role, content) {
 
 async function completeDelivery(host, message, resultText) {
   const turn = await host.call("session.beginTurn", {
+    origin: "owner",
     sessionId: message.targetSessionId,
     sessionMessageId: message.id,
   });
@@ -129,6 +130,7 @@ async function failDelivery(host, message, errorText) {
 
 async function cancelRunningDelivery(host, message) {
   const turn = await host.call("session.beginTurn", {
+    origin: "owner",
     sessionId: message.targetSessionId,
     sessionMessageId: message.id,
   });
@@ -268,7 +270,7 @@ async function main() {
       errorCode(missingStatusError) === "NOT_FOUND" &&
         rpcCode(missingStatusError) === 1007 &&
         errorCode(missingSendError) === "PERMISSION_DENIED" &&
-        rpcCode(missingSendError) === 1003,
+        rpcCode(missingSendError) === 1013,
       `status=${errorCode(missingStatusError)} send=${errorCode(missingSendError)}`,
     );
 
@@ -408,7 +410,7 @@ async function main() {
     record(
       ORCHESTRATOR_ID,
       errorCode(permissionError) === "PERMISSION_DENIED" &&
-        rpcCode(permissionError) === 1003,
+        rpcCode(permissionError) === 1013,
       `permission=${errorCode(permissionError)}`,
     );
 
@@ -429,6 +431,7 @@ async function main() {
     // remains and the 33rd delivery must be refused before insertion.
     for (let index = 2; index <= 32; index += 1) {
       const turn = await host.call("session.beginTurn", {
+        origin: "owner",
         sessionId: hopTarget,
         sessionMessageId: hopMessage.id,
       });
@@ -452,6 +455,7 @@ async function main() {
     }
 
     const finalHopTurn = await host.call("session.beginTurn", {
+      origin: "owner",
       sessionId: hopTarget,
       sessionMessageId: hopMessage.id,
     });

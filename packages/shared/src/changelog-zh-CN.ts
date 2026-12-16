@@ -2,6 +2,14 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const zhCNEntries: ChangelogEntry[] = [
   {
+    version: "1.17.3",
+    date: "2026-12-16",
+    highlights: [
+      "主会话忙碌时，派出的会话不再反复回传同一结果。同一执行轮接收的多条派工只发一份完成通知，积压的结果合并送达，不再每条通知都重新唤醒主会话。",
+      "不同执行结果与失败仍完整保留，可逐条查询，即使正文相同也不会误删。取消已插入或合并的投递会中断实际承载它的执行轮，重启后缓冲结果继续安全等待恢复。",
+    ],
+  },
+  {
     version: "1.17.2",
     date: "2026-12-15",
     highlights: [

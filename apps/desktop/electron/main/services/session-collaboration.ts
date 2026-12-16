@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: Host collaboration ledger, Agent Host queue and runtime lifecycle.
+ * [OUTPUT]: Authenticated session tools, completion buffering and settlement drain.
+ * [POS]: Main's collaboration orchestrator; Rust owns durable delivery state.
+ * [PROTOCOL]: 变更时更新此头部，然后检查 AGENTS.md
+ */
 import { randomUUID } from "node:crypto";
 import type {
   AgentStatus,
@@ -251,13 +257,26 @@ export function createSessionCollaborationService(deps: SessionCollaborationDepe
         if (current.status !== "queued") return delivery(current);
         const bridge = deps.getBridge();
         if (!bridge || !deps.getSidecar()) fail("HOST_UNAVAILABLE", "The Agent runtime is unavailable");
-        if (bridge.queue.list(current.targetSessionId).some((entry) => entry.sessionMessageId === current.id)) {
-          return delivery(current);
-        }
-        // A built-in delivery has no plugin row to look up: its sender is the
-        // desktop itself.
+        const queued = bridge.queue.list(current.targetSessionId);
+        if (queued.some((entry) => entry.sessionMessageId === current.id)) return delivery(current);
+        // A built-in delivery has no plugin row to look up: its sender is the desktop itself.
         if (current.pluginId !== BUILTIN_SESSION_OWNER && !deps.isPluginLoaded(current.pluginId)) {
           fail("ABORTED", "The sending plugin is no longer enabled");
+        }
+        if (current.kind === "completion") {
+          for (const entry of queued) {
+            if (!entry.sessionMessageId) continue;
+            const { message: wake } = await host.call<{ message?: SessionCollaborationMessage }>(
+              "session.collaboration.message", { messageId: entry.sessionMessageId },
+            );
+            checkCurrent(host, signal);
+            // The host claims this ceiling's buffered receipts when the wake
+            // starts. Ordinary user input and explicit work never share it.
+            if (wake?.kind === "completion" && wake.status === "queued"
+              && wake.targetSessionId === current.targetSessionId
+              && wake.pluginId === current.pluginId
+              && wake.permissionCeiling === current.permissionCeiling) return delivery(current);
+          }
         }
         // beginTurn rechecks the persisted authorization ceiling at execution,
         // including when a queued turn resumes after settings have changed.
@@ -377,10 +396,21 @@ export function createSessionCollaborationService(deps: SessionCollaborationDepe
             {},
           );
           checkCurrent(host);
-          await Promise.all(pending.messages.map(async (message) => {
-            try { await dispatch(message); }
-            catch (error) {
-              deps.log("Session delivery is pending or failed", { messageId: message.id, kind: message.kind, error: String(error) });
+          const groups = new Map<string, SessionCollaborationMessage[]>();
+          for (const message of pending.messages) {
+            const key = message.kind === "completion" ? `completion:${message.targetSessionId}` : `delivery:${message.id}`;
+            const group = groups.get(key) ?? [];
+            group.push(message);
+            groups.set(key, group);
+          }
+          // Only one target's completion admission is serial. Independent
+          // targets and explicit work keep their existing concurrency.
+          await Promise.all([...groups.values()].map(async (messages) => {
+            for (const message of messages) {
+              try { await dispatch(message); }
+              catch (error) {
+                deps.log("Session delivery is pending or failed", { messageId: message.id, kind: message.kind, error: String(error) });
+              }
             }
           }));
         } while (dirty);
