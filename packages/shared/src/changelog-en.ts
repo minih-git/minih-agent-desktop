@@ -2,6 +2,14 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const enEntries: ChangelogEntry[] = [
   {
+    version: "1.17.4",
+    date: "2026-12-17",
+    highlights: [
+      "Session creation now offers only the roles enabled for the current project, and hides the role selector when none are enabled. A title remains the only required argument.",
+      "Minih Router conversations using the Responses format now preserve optional tool arguments instead of letting the gateway infer strict schemas. Explicitly strict tools, other providers, permissions and model selection are unchanged.",
+    ],
+  },
+  {
     version: "1.17.3",
     date: "2026-12-16",
     highlights: [

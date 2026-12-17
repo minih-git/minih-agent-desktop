@@ -888,6 +888,10 @@ export function buildProviderModel(
     compat: {
       ...(sessionAffinityCompat(provider, binding.api, baseUrl) ?? {}),
       ...compat,
+      // Responses gateways must not infer strict mode for ordinary function tools.
+      ...(binding.api === "openai-responses" && isMinihRouterVendorKey(provider.vendorKey)
+        ? { supportsStrictMode: true }
+        : {}),
       ...transcriptCompat(catalog, provider.modelId, binding.api, baseUrl),
     },
     ...(Object.keys(modelHeaders).length > 0 ? { headers: modelHeaders } : {}),

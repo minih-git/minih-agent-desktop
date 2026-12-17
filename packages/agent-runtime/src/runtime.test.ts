@@ -14703,6 +14703,77 @@ describe("the delegate role a session acts in (ADR session-create-model-and-role
     await runtime.dispose();
   });
 
+  it.each([
+    { label: "no roles", definitions: [] as SubagentDefinition[] },
+    { label: "one role", definitions: [fixer] },
+    { label: "multiple roles", definitions: [fixer, { ...fixer, name: "reviewer" }] },
+  ])("activates SessionCreate with catalog-bound parameters: $label", async ({ definitions }) => {
+    const host = { call: vi.fn().mockResolvedValue({ ok: true, content: { sessionId: "created-session" } }) };
+    const runtime = createRuntime({ subagents: definitions, host });
+    try {
+      const search = runtimeTool(runtime, "ToolSearch");
+      const activated = await search.execute("find-create", { query: "SessionCreate" });
+      expect(activated.details).toMatchObject({
+        addedToolNames: expect.arrayContaining(["SessionCreate"]),
+      });
+      answerOnce(runtime);
+      await runtime.prompt("Create a session titled Review.", "create-user", "create-turn");
+
+      const create = runtimeTool(runtime, "SessionCreate");
+      const schema = create.parameters;
+      expect(schema).toMatchObject({
+        required: ["title"],
+        properties: { title: expect.any(Object), model: expect.any(Object) },
+      });
+      if (definitions.length === 0) {
+        expect(schema).not.toHaveProperty("properties.agent");
+      } else {
+        // TypeBox preserves anyOf even when the catalog contains only one role.
+        expect(schema).toMatchObject({
+          properties: {
+            agent: {
+              anyOf: definitions.map(({ name }) => expect.objectContaining({ const: name })),
+            },
+          },
+        });
+      }
+      expect(create.description).toContain(delegateCatalogTable(definitions));
+      const result = await create.execute("create-review", { title: "Review" });
+      expect(result.isError).toBe(false);
+      expect(host.call).toHaveBeenCalledWith("tools.execute", expect.objectContaining({
+        sessionId: "session-1",
+        toolName: "SessionCreate",
+        mode: "agent",
+        args: { title: "Review" },
+      }));
+
+      // Settings refresh rebuilds the catalog without widening the role selector.
+      runtime.setCompactionSettings(undefined);
+      expect(runtimeTool(runtime, "SessionCreate").parameters).toEqual(schema);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it("replaces SessionCreate roles on a fresh launch after a catalog change", async () => {
+    for (const definitions of [[fixer], [{ ...fixer, name: "reviewer" }], []]) {
+      const runtime = createRuntime({ subagents: definitions });
+      try {
+        const declaration = toolCatalogOf(runtime).get("SessionCreate");
+        expect(declaration?.description).toContain(delegateCatalogTable(definitions));
+        if (definitions.length === 0) {
+          expect(declaration?.parameters).not.toHaveProperty("properties.agent");
+        } else {
+          expect(declaration?.parameters).toMatchObject({
+            properties: { agent: { anyOf: [{ const: definitions[0]!.name }] } },
+          });
+        }
+      } finally {
+        await runtime.dispose();
+      }
+    }
+  });
+
   it("prints one delegate catalog and one decision rule in both tool descriptions", async () => {
     const runtime = createRuntime({ subagents: [fixer] });
     // `SessionCreate` is on demand, so its declaration is read from the catalog

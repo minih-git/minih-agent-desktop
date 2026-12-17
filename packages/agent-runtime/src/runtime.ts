@@ -44,6 +44,7 @@ import {
 } from "./bot-home-tools.js";
 import {
   sessionCreateDescription,
+  sessionCreateParameters,
   sessionToolParameters,
   sessionToolDescriptions,
 } from "./session-tools.js";
@@ -4654,7 +4655,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             scheduledToolParameters[toolName] ??
               memoryToolParameters[toolName] ??
               backgroundTaskToolParameters[toolName] ??
-              sessionToolParameters[toolName] ??
+              (toolName === "SessionCreate" ? sessionCreateParameters(this.subagents) : sessionToolParameters[toolName]) ??
               parameters[toolName] ?? { command: Type.String() },
           )) as AgentTool["parameters"],
         // Normalizing here, above the write lock, means every consumer below

@@ -343,6 +343,15 @@ picker screenshot in its reported scratch directory.
   for, the role (`由「X」派发 · fixer`). After the document is deleted, the next
   turn runs without the role section, logs one diagnostic, and the tooltip keeps
   naming the role the row recorded.
+- **Declaration regression:** With every role disabled, activate SessionCreate
+  through ToolSearch and inspect its next-turn parameters: only `title` and
+  optional `model` appear. Enable one role, then multiple roles, and relaunch;
+  `agent` becomes an optional literal union of exactly the enabled names. Remove
+  or disable a role and relaunch: the old name disappears. A same-runtime tool
+  catalog rebuild preserves the selector and `title` stays the only required
+  argument. A title-only create still reaches the host with no role or model
+  injected. Synthetic runtime coverage: `session-tools.test.ts` and the
+  SessionCreate activation/launch cases in `runtime.test.ts`; no live model.
 - **Automation:** `apps/desktop/test/session-collaboration-service.test.mjs`
   drives the built-in create path against the real resolver (priority chain,
   every refusal, stamped `agentName`/`origin`, permission narrowing);
@@ -359,6 +368,29 @@ picker screenshot in its reported scratch directory.
 - **Scope:** Component/Host coverage and a manual sidebar pass; not installed-app
   acceptance. See ADR session-create-model-and-role, runtime §5f.4a, tools §10.2,
   data storage §4.19f, Settings IA models page.
+
+## E2E-PROVIDER-router-responses-tool-optionality
+
+- **Preconditions:** Synthetic Minih Router Responses binding and fetch fixture;
+  production runtime tool declarations; no paid or real model requests.
+- **Steps:** Activate SessionCreate and SessionSend with ToolSearch. Serialize
+  them with Read and Bash through the real pi-ai adapter, with an empty role
+  catalog and then one enabled role. Repeat with transcript toolsAdded,
+  additional_tools and tool_search_output. Compare the prior capability setting,
+  a non-Router provider on the same URL, and other Minih Router protocols.
+  Include a strict JSON-schema tool, a grammar tool and hosted web search.
+- **Expected:** Every ordinary Router Responses function explicitly carries
+  strict:false and its original schema; only the documented fields are required.
+  The old capability omits strict. Explicit strict functions stay strict;
+  non-function tools, other providers and protocols keep their representation.
+  Role selection follows E2E-SESSION-create-picks-model-and-role.
+- **Automation:** `packages/agent-runtime/src/router-responses-tools.test.ts`
+  drives production runtime activation, provider binding and adapter serialization
+  against a synthetic fetch response. `pnpm test:e2e:router-responses-tools`
+  drives the bundled production sidecar through ToolSearch activation and a
+  title-only SessionCreate over local HTTP/SSE into the Host bridge, with no
+  roles and with an enabled role. Profiles and data are isolated. Neither check
+  is acceptance of an installed app or a deployed Router.
 
 ## E2E-SESSION-origin-tag-and-filter
 

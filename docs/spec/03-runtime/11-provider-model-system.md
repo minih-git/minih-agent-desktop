@@ -766,6 +766,24 @@ the representation on the wire changes.
 - Failure diagnostics keep reporting `requestBytes`; for these rows it is the
   size actually sent.
 
+### 16.3 Minih Router Responses tool strictness
+
+A `minih-router` row using `openai-responses` declares pi-ai's
+`supportsStrictMode: true`. The adapter then emits explicit `strict: false`
+for ordinary function tools instead of omitting the field and leaving a relay
+or upstream to infer strict mode. Their parameter schemas stay unchanged:
+SessionCreate requires only `title`, SessionSend requires only `content`, Read
+keeps its alias-compatible empty required list, and Bash requires `command`.
+Optional fields remain optional, not required nullable placeholders.
+
+The same adapter conversion covers leading declarations, flattened tool
+additions, `additional_tools`, and client-side `tool_search_output`. Tools
+requesting JSON-schema constrained sampling retain their strict semantics;
+grammar and hosted-search tools retain their non-function representation.
+Other provider rows and wire APIs keep their existing compatibility settings.
+This is a Desktop binding decision: Router routing, server validation,
+permissions, model selection and request-body compression do not change.
+
 ## 17. Multi-provider product rules
 
 1. Multiple providers of the same `vendorKey` are allowed and independent (for
