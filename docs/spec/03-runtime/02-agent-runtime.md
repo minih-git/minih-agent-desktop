@@ -1633,6 +1633,15 @@ minus every image model the settings page excludes through the shared image
 helper), it fails with `MODEL_UNAVAILABLE`. There is no fallback to the app
 default model.
 
+**The role declaration.** `title` is the only required argument; `model` stays
+optional. With no enabled definitions, the model-facing schema omits `agent`.
+With enabled definitions, `agent` is an optional literal union of exactly their
+names, never a free-form role name. The schema and description use the same
+launch catalog, including after ToolSearch activation and tool-catalog rebuilds.
+The next launch re-reads the role catalog, so additions, removals and disabled
+roles update the selector without retaining a stale name. Host validation and
+permission checks remain authoritative; a declaration is not a grant.
+
 **The role.** `agent` must name an enabled subagent definition — a builtin the
 user has not switched off (ADR 0270) or one of their own documents — and the new
 session stores that handle in `sessions.agent_name`. Every turn then resolves the

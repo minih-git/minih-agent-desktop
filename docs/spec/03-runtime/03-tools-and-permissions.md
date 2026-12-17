@@ -914,6 +914,12 @@ credentialed provider configuring at least one model, minus every image model th
 settings page excludes (the stored `imageGenerationModels` candidates merged with
 the active `imageGeneration` default).
 
+The declaration requires only `title`, keeps `model` optional, and omits `agent`
+when the launch catalog has no enabled roles. Otherwise `agent` is an optional
+literal union of exactly the enabled role names. ToolSearch activation and
+catalog rebuilds use that same catalog; the next launch refreshes it from the
+current definitions. This selector does not replace host validation or approval.
+
 `agent` names an enabled subagent definition (a builtin the user did not switch
 off, or one of their own documents) whose prompt the created session carries as a
 role section on every turn; an unknown or switched-off handle fails with

@@ -2,6 +2,14 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const zhCNEntries: ChangelogEntry[] = [
   {
+    version: "1.17.4",
+    date: "2026-12-17",
+    highlights: [
+      "创建会话时只会提供当前项目已启用的角色，没有启用角色时不再显示角色参数；标题仍是唯一必填项。",
+      "Minih Router 的 Responses 格式会话现在会保留工具的可选参数，不再让网关默认推断为严格参数。显式严格工具、其他提供商、权限与模型选择保持不变。",
+    ],
+  },
+  {
     version: "1.17.3",
     date: "2026-12-16",
     highlights: [

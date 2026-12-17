@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: TypeBox schemas, enabled subagent definitions and the delegate catalog.
+ * [OUTPUT]: Session tool parameters, descriptions and catalog-bound creation parameters.
+ * [POS]: Agent-runtime declarations for host-owned cross-session collaboration.
+ * [PROTOCOL]: 变更时更新此头部，然后检查 AGENTS.md
+ */
 import { Type } from "@earendil-works/pi-ai";
 import type { SubagentDefinition } from "@minih-agent/shared";
 
@@ -83,17 +89,6 @@ export const sessionToolParameters: Record<string, Parameters<typeof Type.Object
       maxLength: 80,
       description: "Short title for the new session, as it will appear in the session list.",
     }),
-    // The role is a handle from the catalog in this tool's description; the
-    // schema stays a plain string so the description owns the list and the
-    // refusal names what is currently valid.
-    agent: Type.Optional(
-      Type.String({
-        minLength: 1,
-        maxLength: 40,
-        description:
-          "Subagent definition the new session acts in for its whole life, from the catalog in this description. Omit for a session with no role.",
-      }),
-    ),
     model: Type.Optional(
       Type.String({
         minLength: 3,
@@ -110,6 +105,25 @@ export const sessionToolParameters: Record<string, Parameters<typeof Type.Object
     ),
   },
 };
+
+/** Build the role selector from the same enabled definitions as the description. */
+export function sessionCreateParameters(
+  definitions: readonly SubagentDefinition[],
+): Parameters<typeof Type.Object>[0] {
+  return {
+    ...sessionToolParameters.SessionCreate,
+    ...(definitions.length > 0
+      ? {
+          agent: Type.Optional(
+            Type.Union(definitions.map(({ name }) => Type.Literal(name)), {
+              description:
+                "Subagent definition the new session acts in for its whole life, from the catalog in this description. Omit for a session with no role.",
+            }),
+          ),
+        }
+      : {}),
+  };
+}
 
 export const sessionToolDescriptions: Record<string, string> = {
   SessionList:
