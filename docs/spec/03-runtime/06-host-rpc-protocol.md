@@ -713,8 +713,13 @@ to later refresh and inference; the vendor picker does not collect them.
   its own ledger identity and exact receipt body, so every original result
   appears once in the model input. The 64-receipt bound includes the first
   receipt. Final serialized UTF-8 content is bounded to
-  96,000 bytes. Overflow stays queued. Ordinary tasks/messages and `send now`
-  steering do not acquire batch semantics.
+  96,000 bytes for multi-report envelopes; a legacy single message keeps its
+  existing send limit without truncation. Overflow stays queued. Host-linked replies with `kind=message`,
+  `notifyOnCompletion=false` and no mandate share this report path; independent
+  tasks, messages requesting completion, and unlinked ordinary messages do not.
+  Explicit primary replies use `{ content, completions }` only when batched;
+  single replies and completion primary fields retain their existing encoding.
+  Every ledger row keeps its original body for result reads and idempotency.
 - `session.queuePush` / `session.queueList` / `session.queueRemove` /
   `session.queuePrioritize` / `session.queueReorder` — the Host-owned turn queue
   (D386 / ADR 0213 / ADR 0265, schema v18); push is idempotent per principal and
@@ -814,7 +819,13 @@ or general MCP operations:
   insert**: a delivery is authorized when it exists, never a moment later. An
   invalid card refuses the whole call and leaves no row behind.
 - `session.collaboration.message` — read one durable delivery by message id for
-  Electron's dispatch and provenance paths.
+  Electron's dispatch and provenance paths. Additive `batchable` is Host-derived
+  report eligibility. Internal `prepareBatch: true` rechecks the target ceiling
+  and freezes the current bounded report inbox, returning the projected batch
+  body without rewriting original rows. Each real steering attempt prepares
+  once; the post-acceptance claim never rescans. Refused attempts consume no
+  members; retries and automatic `beginTurn` rebuild from current queued rows.
+  The projection is not exposed by `SessionResult`.
 - `session.collaboration.status` / `session.collaboration.result` — return a
   bounded status/result projection without loading a complete worker
   transcript. `result` may select a delivery by `messageId` or `turnId`.
@@ -843,7 +854,12 @@ or general MCP operations:
   marked `running` with `host_turn_id` set and closes when that turn is
   settled. Without the claim the row stays `queued` although its content is in
   the transcript, and the next `pendingDispatch` drain starts a second turn for
-  it.
+  it. When a prepared batch exists, the transaction claims only its frozen
+  companions with the same carrier; a legacy claim without preparation touches
+  only its primary. Queue removal and queue-change notification happen after
+  this claim/compensation. Transcript provenance accepts the Host-frozen body
+  whether append precedes or follows the claim; caller-authored batch bodies
+  remain invalid.
 - `session.collaboration.mandate` — attach the frozen task card (the Mandate of
   ADR `bot-sessions-and-steward`) to one queued delivery. Only before the
   delivery starts, and only once: the same card again is idempotent, a different

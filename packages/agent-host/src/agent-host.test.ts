@@ -153,6 +153,7 @@ function build(
     permissionMode?: SessionSummary["permissionMode"];
     queueStore?: MemoryQueueStore;
     allowRemoteSessionGrants?: boolean;
+    onQueueChange?: (sessionId: string, entries: unknown[]) => void;
     onNotifyEvent?: (event: NotifyEvent) => void;
     onInteractiveResolved?: (event: { sessionId: string; requestId: string }) => void;
     onDeliverySteered?: (input: {
@@ -176,6 +177,7 @@ function build(
     queueStore: options.queueStore,
     limits: { maxQueuedTurnsPerSession: 2 },
     allowRemoteSessionGrants: options.allowRemoteSessionGrants,
+    ...(options.onQueueChange ? { onQueueChange: options.onQueueChange } : {}),
     ...(options.onNotifyEvent ? { onNotifyEvent: options.onNotifyEvent } : {}),
     ...(options.onInteractiveResolved
       ? { onInteractiveResolved: options.onInteractiveResolved }
@@ -643,7 +645,11 @@ describe("AgentHost turns", () => {
 
   it("claims a folded delivery only after the runtime accepted it", async () => {
     const order: string[] = [];
+    let watching = false;
     const { host, runtime } = build({
+      onQueueChange: (_sessionId, entries) => {
+        if (watching && entries.length === 0) order.push("queue-empty");
+      },
       onDeliverySteered: async (input) => {
         order.push(`claim:${input.sessionMessageId}`);
       },
@@ -658,6 +664,7 @@ describe("AgentHost turns", () => {
     });
     const steer = runtime.steer.bind(runtime);
     runtime.steer = async (request) => {
+      watching = true;
       order.push(`steer:${request.sessionMessageId}`);
       return steer(request);
     };
@@ -668,7 +675,7 @@ describe("AgentHost turns", () => {
     // settle a delivery that still has to run in its own turn. Whether a later
     // drain re-delivers it is the ledger's business (`pendingDispatch`, covered
     // by the host-core tests), not this module's queue.
-    expect(order).toEqual(["steer:receipt-1", "claim:receipt-1"]);
+    expect(order).toEqual(["steer:receipt-1", "claim:receipt-1", "queue-empty"]);
     expect(runtime.steers).toHaveLength(1);
   });
 

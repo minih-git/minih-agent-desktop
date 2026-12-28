@@ -1570,8 +1570,15 @@ never request a callback themselves. A busy requester's receipts stay in the
 Host ledger behind one queued wake for each owner/ceiling group. On execution,
 that wake atomically takes a bounded batch with each receipt's original identity
 and content. Equal text from distinct executions is retained; errors remain
-visible. Only completion admissions to the same target serialize; ordinary work
-and independent targets remain concurrent. A delivery that its own turn
+visible. Host-linked `message` replies that request no completion and carry no
+mandate join the same batch; tasks, completion-requesting messages, and ordinary
+unlinked input remain independent. Only report admissions to the same target
+serialize; ordinary work and independent targets remain concurrent. Each actual
+steering attempt freezes its Host batch before sending; acceptance claims only
+those members before removing/notifying the queue wake. Later arrivals stay
+pending. Refusal leaves members queued and the next attempt or automatic turn
+refreshes the batch, excluding cancelled members. Live steering uses the same
+agent-data framing as prompt and restored history, including the primary origin. A delivery that its own turn
 answers by sending the result back to the requester writes no callback at all,
 provided that answer is the turn's last real work: that answer is the report,
 and the settlement would otherwise wake the requester twice for one result

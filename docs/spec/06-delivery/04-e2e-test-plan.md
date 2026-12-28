@@ -16575,8 +16575,9 @@ are withdrawn with ADR 0165.
   executions is retained once per execution. Original deliveries remain
   separately queryable. Overflow stays pending; a persisted wake preserves its
   buffer held through restart. Explicit work, human messages and different
-  target sessions retain concurrency. Manual send-now keeps its selected-message
-  steering semantics. No completion creates another automatic receipt.
+  target sessions retain concurrency. Manual send-now consumes the prepared
+  report batch once, just like automatic admission. No completion creates another
+  automatic receipt.
 - **Specs linked**: `03-runtime/02-agent-runtime.md`,
   `03-runtime/04-data-storage.md`, `03-runtime/06-host-rpc-protocol.md`,
   ADR `session-completion-buffer`.
@@ -16590,6 +16591,34 @@ are withdrawn with ADR 0165.
   and Main now-delivery tests cover human queue and immediate delivery.
 - **Status**: Real Desktop/provider acceptance is NOT RUN; it is not authorized
   by this isolated implementation task.
+
+#### E2E-SESSION-send-now-batches-reports: A busy parent's reports arrive in one steering input
+
+- **Preconditions**: Isolated Host storage; a busy parent; independent workers
+  with Host-linked `message` replies, completion notification disabled and no
+  mandate. Mix in automatic receipts, ordinary messages, and independent tasks.
+- **Steps**: Queue concurrent replies A/B; click Send now twice while another
+  reply C arrives during the first send. Repeat with automatic queue consumption,
+  both append/claim orders, refused steering, cancelled B followed by new C and
+  automatic admission, permission changes, restart with a held wake, and overflow.
+- **Expected**: Same-target/owner/ceiling reports share one wake. One sidecar/model
+  input contains each accepted body's source identity and text exactly once,
+  including the primary. Accepted companions leave pending before the wake's
+  removal notification; late C remains pending. Refusal consumes no row; each
+  new send refreshes the inbox without cancelled B. Legacy unprepared claims only
+  touch their primary. Original result bodies and idempotent sends stay isolated.
+  Ordinary input/tasks, notification semantics, permission ceilings, single-body
+  encoding, bounded overflow, and independent-target concurrency are preserved.
+  Reused-wake `delivery: now` reports insertion only when promotion succeeds.
+- **Automation**: Real Host RPC and production provenance resolver in
+  `scripts/e2e-session-completion-buffer.mjs`; Rust `batch_tests`; Main service
+  and IPC tests; HostRuntime `runtime-service.test.ts`; Agent Host queue tests;
+  actual runtime model-request framing in `runtime.test.ts` with a local stream
+  fixture. No paid provider or user's profile is used.
+- **Status**: Isolated automated coverage; packaged Electron click-through and
+  real provider acceptance are NOT RUN.
+- **Specs linked**: `03-runtime/02-agent-runtime.md`, `03-runtime/04-data-storage.md`,
+  `03-runtime/06-host-rpc-protocol.md`, ADR `session-completion-buffer`.
 
 #### E2E-SESSION-answer-replaces-the-completion-notice: A delivery the turn answers is reported once
 

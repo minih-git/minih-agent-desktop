@@ -1073,10 +1073,20 @@ CREATE UNIQUE INDEX idx_session_collaboration_receipt
   `remaining_hops`; completion rows cannot create another automatic callback.
 - On startup, queued work that still has a `turn_queue` row remains held for
   the Agent Host controller. Buffered completion rows share that hold when a
-  queued completion wake exists for the same target, owner and ceiling. Running
+  queued report wake exists for the same target, owner and ceiling. Host-linked
+  `message` replies without completion notification or a mandate share this
+  hold and pending-dispatch rescan; ordinary messages and tasks do not. Running
   work and other queued deliveries without a queue admission become
   `interrupted`; the startup fence never replays a turn without controller
   admission.
+- Internal KV namespace `sessionReportBatch` holds a bounded target-only
+  consumption snapshot keyed by primary delivery ID: serialized content,
+  companion IDs and the carrying turn after acceptance. Original ledger bodies
+  are not rewritten, so source-scoped result reads and idempotency comparisons
+  never contain another reporter's body. Each actual send refreshes its snapshot;
+  accepted steering claims only the frozen IDs. Cancelled/failed/settled orphan
+  snapshots are cleaned up on lifecycle transitions and recovery. This is an
+  additive KV extension, not a schema or Plugin SDK change.
 - Collaboration provenance is stored in the transcript line's `meta` as
   `sessionMessage` and is projected to the UI as `UiMessage.sessionMessage`.
   Host validation prevents forged, stripped, edited, or regenerated

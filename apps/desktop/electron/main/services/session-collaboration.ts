@@ -186,6 +186,7 @@ function senderFields(sender: Sender): Record<string, string> {
 /** Coordinates reviewed operations; Rust owns all identity and outcome state. */
 export function createSessionCollaborationService(deps: SessionCollaborationDependencies) {
   const dispatching = new Map<string, Promise<SessionDelivery>>();
+  const admissions = new Map<string, Promise<void>>();
   // Turn IDs awaiting settlement. The host keys the receipt by the turn row in
   // its own database, so an entry orphaned by a host restart is replayed there.
   const settlements = new Set<string>();
@@ -245,37 +246,50 @@ export function createSessionCollaborationService(deps: SessionCollaborationDepe
   ): Promise<SessionDelivery> {
     const existing = dispatching.get(message.id);
     if (existing) return existing;
-    const operation = (async () => {
+    const admissionKey = message.kind === "completion"
+      || (message.kind === "message" && message.notifyOnCompletion === false && message.replyToMessageId)
+      ? `report:${message.targetSessionId}` : `delivery:${message.id}`;
+    const operation = (admissions.get(admissionKey) ?? Promise.resolve()).then(async () => {
       const host = requireHost();
+      let report = message.kind === "completion";
       try {
         checkCurrent(host, signal);
-        const current = (await host.call<{ message?: SessionCollaborationMessage }>(
+        const fetched = await host.call<{ message?: SessionCollaborationMessage; batchable?: boolean }>(
           "session.collaboration.message", { messageId: message.id },
-        )).message;
+        );
+        const current = fetched.message;
         checkCurrent(host, signal);
         if (!current) fail("NOT_FOUND", "Session message not found");
+        report = fetched.batchable ?? current.kind === "completion";
         if (current.status !== "queued") return delivery(current);
         const bridge = deps.getBridge();
         if (!bridge || !deps.getSidecar()) fail("HOST_UNAVAILABLE", "The Agent runtime is unavailable");
         const queued = bridge.queue.list(current.targetSessionId);
-        if (queued.some((entry) => entry.sessionMessageId === current.id)) return delivery(current);
+        const ownWake = queued.find((entry) => entry.sessionMessageId === current.id);
+        if (ownWake) {
+          const inserted = mode === "now" && await promote(bridge, ownWake.id);
+          return inserted ? { ...delivery(current), inserted } : delivery(current);
+        }
         // A built-in delivery has no plugin row to look up: its sender is the desktop itself.
         if (current.pluginId !== BUILTIN_SESSION_OWNER && !deps.isPluginLoaded(current.pluginId)) {
           fail("ABORTED", "The sending plugin is no longer enabled");
         }
-        if (current.kind === "completion") {
+        if (report) {
           for (const entry of queued) {
             if (!entry.sessionMessageId) continue;
-            const { message: wake } = await host.call<{ message?: SessionCollaborationMessage }>(
+            const { message: wake, batchable } = await host.call<{ message?: SessionCollaborationMessage; batchable?: boolean }>(
               "session.collaboration.message", { messageId: entry.sessionMessageId },
             );
             checkCurrent(host, signal);
             // The host claims this ceiling's buffered receipts when the wake
             // starts. Ordinary user input and explicit work never share it.
-            if (wake?.kind === "completion" && wake.status === "queued"
+            if (wake && (batchable ?? wake.kind === "completion") && wake.status === "queued"
               && wake.targetSessionId === current.targetSessionId
               && wake.pluginId === current.pluginId
-              && wake.permissionCeiling === current.permissionCeiling) return delivery(current);
+              && wake.permissionCeiling === current.permissionCeiling) {
+              const inserted = mode === "now" && await promote(bridge, entry.id);
+              return inserted ? { ...delivery(current), inserted } : delivery(current);
+            }
           }
         }
         // beginTurn rechecks the persisted authorization ceiling at execution,
@@ -307,9 +321,8 @@ export function createSessionCollaborationService(deps: SessionCollaborationDepe
         // retries it instead of the person losing the work to a temporary
         // condition. A full callback inbox is likewise deferred until a later
         // queue/turn change: it must not turn a completed task into a failure.
-        const deferredCompletion =
-          message.kind === "completion" && errorCodeOf(error) === "AGENT_BUSY";
-        if (deps.getHost() === host && !deferredCompletion && !isTransientDeliveryFailure(error)) {
+        const deferredReport = report && errorCodeOf(error) === "AGENT_BUSY";
+        if (deps.getHost() === host && !deferredReport && !isTransientDeliveryFailure(error)) {
           // The host persists free text, so the code is embedded to keep the
           // stored failure machine-readable and bounded.
           const persisted = `${errorCodeOf(error) ?? "FAILED"}: ${errorMessage(error)}`;
@@ -324,10 +337,15 @@ export function createSessionCollaborationService(deps: SessionCollaborationDepe
         }
         throw error;
       }
-    })();
+    });
+    const admitted = operation.then(() => undefined, () => undefined);
+    admissions.set(admissionKey, admitted);
     dispatching.set(message.id, operation);
     try { return await operation; }
-    finally { if (dispatching.get(message.id) === operation) dispatching.delete(message.id); }
+    finally {
+      if (dispatching.get(message.id) === operation) dispatching.delete(message.id);
+      if (admissions.get(admissionKey) === admitted) admissions.delete(admissionKey);
+    }
   }
 
   async function cancel(host: Host, args: Record<string, unknown>) {

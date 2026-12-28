@@ -239,9 +239,10 @@ pub fn pending_callbacks(db: &Database, session_id: Option<&str>) -> Result<Vec<
 
 /// Queued deliveries that still need a turn started in the target session.
 ///
-/// Three kinds qualify, and all are work waiting to be started:
+/// These rows qualify as work waiting to be started:
 ///
 /// - `completion`: a finished task telling its requester the result.
+/// - `message`: a Host-linked reply with no mandate or completion request.
 /// - `stage`: a task stopped making progress (failed, blocked, waiting for an
 ///   answer, or interrupted by the startup fence) and its steward has to hear it
 ///   (employee mode 0.5 slice 3).
@@ -263,6 +264,7 @@ pub fn pending_dispatch(db: &Database) -> Result<Vec<Message>> {
         "{SELECT}
         WHERE status='queued' AND turn_id IS NULL
           AND (kind='completion' OR kind='stage'
+               OR (kind='message' AND notify_on_completion=0 AND reply_to_message_id IS NOT NULL AND mandate_json IS NULL)
                OR (kind='task' AND mandate_json IS NOT NULL))
           -- A relay step whose predecessor has not handed off yet is not work
           -- waiting to be started: it is work waiting for a person's click on

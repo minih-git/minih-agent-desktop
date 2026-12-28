@@ -192,11 +192,11 @@ test("a failed settlement keeps its entry and is retried on the next drain", asy
   assert.deepEqual(settles[1].params, { turnId: "turn-retry" });
 });
 
-async function drainBusyDelivery(kind, failure) {
+async function drainBusyDelivery(kind, failure, batchable = false) {
   const pending = sessionMessage({ id: `message-${kind}`, kind });
   const host = createHost("host-1", (method) => {
     if (method === "session.collaboration.pendingDispatch") return { messages: [pending] };
-    if (method === "session.collaboration.message") return { message: pending };
+    if (method === "session.collaboration.message") return { message: pending, ...(batchable ? { batchable } : {}) };
     return {};
   });
   const bridge = {
@@ -225,6 +225,11 @@ test("a busy completion delivery stays pending without persisting a failure", as
   const { failures, logs } = await drainBusyDelivery("completion", busyError("Inbox is full"));
   assert.deepEqual(failures, []);
   assert.ok(logs.some((entry) => entry.message === "Session delivery is pending or failed"));
+});
+
+test("a Host-verified explicit report also stays pending when the queue is busy", async () => {
+  const { failures } = await drainBusyDelivery("message", busyError("queue full"), true);
+  assert.deepEqual(failures, []);
 });
 
 test("an uncoded delivery failure persists the FAILED fallback code", async () => {
@@ -1086,6 +1091,43 @@ test("a busy parent buffers completion deliveries behind one wake even across co
   await service.drain();
   assert.equal(starts.length, 1, "completion rows must share one queued wake, not one turn per receipt");
   assert.equal(queue.length, 1);
+});
+
+test("concurrent explicit reports share a wake and now promotes that wake with an accurate result", async () => {
+  const reports = ["a", "b", "c"].map((id) => sessionMessage({
+    id, pluginId: "builtin:session-messaging", kind: "message", content: id,
+    notifyOnCompletion: false, replyToMessageId: `task-${id}`, permissionCeiling: "ask",
+  }));
+  const queue = [];
+  const started = [];
+  const promoted = [];
+  const host = createHost("host", (method, params) => {
+    if (method === "session.collaboration.send") return { message: reports.find((m) => m.content === params.content) };
+    if (method === "session.collaboration.message") return { message: reports.find((m) => m.id === params.messageId), batchable: true };
+    return {};
+  });
+  let refuse = false;
+  const { service } = createService({ host, activeTurns: { "source-session": "live" }, bridge: {
+    queue: { list: () => [...queue], prioritize: async (id) => {
+      if (refuse) throw new Error("turn ended");
+      promoted.push(id);
+    } },
+    agentHost: { startTurn: async (_principal, request) => {
+      started.push(request);
+      await new Promise((resolve) => setImmediate(resolve));
+      queue.push({ id: "one-wake", sessionMessageId: request.input.sessionMessageId });
+      return { turn: { id: "one-wake", status: "queued" } };
+    } },
+  } });
+  const send = (content, delivery) => service.invokeBuiltin({ sessionId: "source-session", turnId: "live", operation: "send",
+    args: { sessionId: "target-session", content, kind: "message", notifyOnCompletion: false, delivery } });
+  await Promise.all([send("a", "queue"), send("b", "queue")]);
+  assert.equal(started.length, 1);
+  assert.equal((await send("c", "now")).inserted, true);
+  assert.deepEqual(promoted, ["one-wake"]);
+  refuse = true;
+  assert.equal((await send("c", "now")).inserted, undefined);
+  assert.equal(started.length, 1);
 });
 
 test("a slow completion does not serialize independent targets or explicit deliveries", { timeout: 2000 }, async () => {

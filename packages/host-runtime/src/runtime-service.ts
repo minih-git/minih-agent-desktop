@@ -407,7 +407,7 @@ export class RuntimeService implements RuntimePort {
         ...(request.sessionMessageId !== undefined
           ? { sessionMessageId: request.sessionMessageId }
           : {}),
-      });
+      }, true);
       const detail = await host.call<{ session?: { messages?: UiMessage[] } }>("session.get", {
         id: sessionId,
         messageLimit: 1,

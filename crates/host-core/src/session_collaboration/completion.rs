@@ -4,7 +4,7 @@
 //! [PROTOCOL]: 变更时更新此头部，然后检查 AGENTS.md
 use super::repository::{self, Message};
 use crate::db::{ms_to_ts, now_ms, Database};
-use anyhow::Result;
+use anyhow::{anyhow, Result};
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -14,10 +14,12 @@ pub(super) const MAX_BATCH_BYTES: usize = 96_000;
 /// A buffered receipt has the same restart hold as its persisted wake.
 /// It is not an orphaned task and never starts without queue resumption.
 pub(super) const BUFFERED_WAKE: &str = "
-    kind='completion' AND EXISTS (
+    (kind='completion' OR (kind='message' AND notify_on_completion=0
+      AND reply_to_message_id IS NOT NULL AND mandate_json IS NULL)) AND EXISTS (
       SELECT 1 FROM turn_queue q JOIN session_collaboration_messages wake
         ON wake.id=q.session_message_id
-      WHERE wake.kind='completion' AND wake.status='queued'
+      WHERE (wake.kind='completion' OR (wake.kind='message' AND wake.notify_on_completion=0
+        AND wake.reply_to_message_id IS NOT NULL AND wake.mandate_json IS NULL)) AND wake.status='queued'
         AND wake.target_session_id=session_collaboration_messages.target_session_id
         AND wake.plugin_id=session_collaboration_messages.plugin_id
         AND wake.permission_ceiling=session_collaboration_messages.permission_ceiling)
@@ -127,61 +129,119 @@ pub(super) fn callback(db: &Database, message: &Message) -> Result<Option<Messag
     Ok(Some(receipt))
 }
 
-/// Called inside begin_turn's transaction, after the primary receipt is claimed.
-/// Bound both row count and bytes; overflow stays queued for a later wake.
-/// Different executions with identical text remain different entries.
-pub(super) fn claim_buffer(db: &Database, primary: &Message, turn: &str) -> Result<()> {
-    if primary.kind != "completion" {
-        return Ok(());
+/// Reports have no independent task or completion-notification semantics.
+pub(super) fn is_report(message: &Message) -> bool {
+    message.kind == "completion"
+        || (message.kind == "message"
+            && !message.notify_on_completion
+            && message.reply_to_message_id.is_some()
+            && message.mandate_json.is_none())
+}
+
+const SNAPSHOTS: &str = "sessionReportBatch";
+const REPORT: &str = "(kind='completion' OR (kind='message' AND notify_on_completion=0
+    AND reply_to_message_id IS NOT NULL AND mandate_json IS NULL))";
+
+pub(crate) fn prepared_content(db: &Database, message: &Message) -> Result<String> {
+    Ok(db
+        .kv_get(SNAPSHOTS, &message.id)?
+        .and_then(|value| value["content"].as_str().map(str::to_owned))
+        .unwrap_or_else(|| message.content.clone()))
+}
+
+/// Freeze immediately before each send without consuming. Only the post-send
+/// claim reuses the snapshot, so late arrivals cannot be silently consumed.
+pub(super) fn prepare(db: &Database, primary: &Message) -> Result<String> {
+    if !is_report(primary) {
+        db.kv_delete(SNAPSHOTS, &primary.id)?;
+        return Ok(primary.content.clone());
     }
+    if primary.status != "queued" {
+        return Ok(primary.content.clone());
+    }
+    super::permissions::check_target(db, &primary.target_session_id, &primary.permission_ceiling)?;
     let candidates = db
         .conn()
         .prepare_cached(&format!(
             "{} WHERE target_session_id=?1 AND plugin_id=?2 AND permission_ceiling=?3
-         AND kind='completion' AND status='queued' AND turn_id IS NULL
+         AND {} AND status='queued' AND turn_id IS NULL AND id!=?4
          ORDER BY created_at,rowid LIMIT 63",
-            repository::SELECT
+            repository::SELECT,
+            REPORT
         ))?
         .query_map(
             params![
                 primary.target_session_id,
                 primary.plugin_id,
-                primary.permission_ceiling
+                primary.permission_ceiling,
+                primary.id
             ],
             repository::row,
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    if candidates.is_empty() {
-        return Ok(());
-    }
-    // The primary result already lives in the legacy top-level fields and its
-    // origin is the enclosing session message. Only companions belong here.
     let mut entries = Vec::new();
-    let mut content: Value = serde_json::from_str(&primary.content)?;
-    let mut claimed = Vec::new();
+    let mut ids = Vec::new();
+    let mut body = if primary.kind == "completion" {
+        serde_json::from_str::<Value>(&primary.content)?
+    } else {
+        json!({"content": primary.content})
+    };
     for message in candidates {
         entries.push(json!({"origin":repository::origin(&message),"content":message.content}));
-        content["completions"] = json!(entries);
-        if content.to_string().len() > MAX_BATCH_BYTES {
+        body["completions"] = json!(entries);
+        if body.to_string().len() > MAX_BATCH_BYTES {
             entries.pop();
             break;
         }
-        claimed.push(message.id);
+        ids.push(message.id);
     }
-    if claimed.is_empty() {
-        return Ok(());
-    }
-    // Preserve legacy primary fields while carrying every original notice.
-    content["completions"] = json!(entries);
-    db.conn().execute(
-        "UPDATE session_collaboration_messages SET content=?2 WHERE id=?1",
-        params![primary.id, content.to_string()],
+    let content = if ids.is_empty() {
+        primary.content.clone()
+    } else {
+        body["completions"] = json!(entries);
+        body.to_string()
+    };
+    db.kv_set(
+        SNAPSHOTS,
+        &primary.id,
+        &json!({"content":content,"ids":ids}),
     )?;
-    for id in claimed {
-        db.conn().execute(
-            "UPDATE session_collaboration_messages SET status='running',host_turn_id=?2,updated_at=?3 WHERE id=?1 AND status='queued'",
-            params![id, turn, now_ms()],
-        )?;
+    Ok(content)
+}
+
+/// Claim only frozen members, never re-read the inbox after acceptance.
+/// The caller's transaction includes primary ownership and every companion.
+pub(super) fn claim_buffer(db: &Database, primary: &Message, turn: &str) -> Result<()> {
+    let Some(mut snapshot) = db.kv_get(SNAPSHOTS, &primary.id)? else {
+        return Ok(());
+    };
+    if let Some(ids) = snapshot["ids"].as_array() {
+        for id in ids {
+            let id = id
+                .as_str()
+                .ok_or_else(|| anyhow!("INTERNAL: invalid report batch"))?;
+            db.conn().execute(
+                "UPDATE session_collaboration_messages SET status='running',host_turn_id=?2,updated_at=?3
+                 WHERE id=?1 AND status='queued' AND turn_id IS NULL",
+                params![id, turn, now_ms()])?;
+        }
     }
+    snapshot["turn"] = json!(turn);
+    db.kv_set(SNAPSHOTS, &primary.id, &snapshot)?;
+    Ok(())
+}
+
+pub(super) fn has_snapshot(db: &Database, id: &str) -> Result<bool> {
+    Ok(db.kv_get(SNAPSHOTS, id)?.is_some())
+}
+
+pub(super) fn cleanup(db: &Database) -> Result<()> {
+    db.conn().execute(
+        "DELETE FROM kv WHERE ns='sessionReportBatch' AND (
+        NOT EXISTS(SELECT 1 FROM session_collaboration_messages m WHERE m.id=kv.key
+          AND (m.status='queued' OR EXISTS(SELECT 1 FROM turns t
+            WHERE t.id=json_extract(kv.value_json,'$.turn') AND t.status='running'))))",
+        [],
+    )?;
     Ok(())
 }

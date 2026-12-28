@@ -1,3 +1,8 @@
+/**
+ * [INPUT]: Host ledger reads and validated collaboration request identity.
+ * [OUTPUT]: Host-resolved body/origin, optionally frozen for a steering attempt.
+ * [POS]: Shared provenance resolver for Electron and headless runtime adapters.
+ */
 import {
   ErrorCodes,
   type AgentPromptRequest,
@@ -24,6 +29,7 @@ export type SessionMessagePromptRequest = Pick<
 export async function resolveSessionMessageInput(
   host: CollaborationHost,
   request: SessionMessagePromptRequest,
+  prepareBatch = false,
 ): Promise<SessionMessageInput | undefined> {
   if (request.sessionMessageId === undefined) return undefined;
   const messageId = typeof request.sessionMessageId === "string"
@@ -46,7 +52,7 @@ export async function resolveSessionMessageInput(
   }
   const { message } = await host.call<{ message?: SessionCollaborationMessage }>(
     "session.collaboration.message",
-    { messageId },
+    { messageId, ...(prepareBatch ? { prepareBatch: true } : {}) },
   );
   if (!message || message.id !== messageId) {
     throw Object.assign(new Error("Session collaboration message not found"), {

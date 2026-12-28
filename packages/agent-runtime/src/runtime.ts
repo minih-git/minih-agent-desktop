@@ -10541,7 +10541,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.steeringContext(expectedTurnId);
     const queued: AgentMessage = {
       role: "user",
-      content: replayableUserContent(promptContent(input)),
+      content: replayableUserContent(promptContent(message.sessionMessage ? { ...input, text: formatSessionMessage(input.text, message.sessionMessage) } : input)),
       timestamp: Date.now(),
     };
     const toolNames = this.selectedMcpTools(input);

@@ -2,6 +2,14 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const enEntries: ChangelogEntry[] = [
   {
+    version: "1.17.6",
+    date: "2026-12-28",
+    highlights: [
+      "Worker replies and automatic completion notices now arrive together when the coordinating conversation is busy, including Send now, without repeatedly waking it for already delivered reports.",
+      "Each delivered report keeps its source and original result. Reports arriving during a send wait for the next batch, and retries exclude cancelled reports without losing pending work.",
+    ],
+  },
+  {
     version: "1.17.5",
     date: "2026-12-28",
     highlights: [

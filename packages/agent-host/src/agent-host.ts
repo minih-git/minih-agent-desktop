@@ -1704,6 +1704,11 @@ export class AgentHost {
         // The runtime adapter reports transport failures; leave refused input queued.
         accepted = false;
       }
+      // Keep the wake visible until Host ownership is durable. Removing it
+      // notifies collaboration drain, which must never see an unclaimed gap.
+      if (accepted && head.sessionMessageId) {
+        await this.claimSteeredDelivery(state.id, runtimeTurnId, head.sessionMessageId);
+      }
       const cleaned = await this.withAdmission(state.id, async () => {
         const turn = this.ensureTurn(state, head.id);
         turn.deliveryPending = false;
@@ -1712,13 +1717,6 @@ export class AgentHost {
         this.markDeliveredIntoAnotherTurn(state, head.id, runtimeTurnId);
         return this.removeDeliveredInput(state, head.id);
       });
-      if (accepted && head.sessionMessageId) {
-        // The transcript already holds this input, so the ledger must stop saying
-        // it is queued — otherwise the next drain starts a second turn for work
-        // that is already delivered (schema v46). Claimed after acceptance and
-        // before the drain below: a refused steer must leave the row claimable.
-        await this.claimSteeredDelivery(state.id, runtimeTurnId, head.sessionMessageId);
-      }
       // Completion may have tried to drain while this input was reserved.
       void this.drain(state.id);
       if (!cleaned) return;
