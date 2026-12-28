@@ -1,6 +1,6 @@
 {
   "name": "@minih-agent/desktop",
-  "version": "1.17.5",
+  "version": "1.17.6",
   "desktopName": "minih-agent-desktop.desktop",
   "private": true,
   "description": "Minih-Agent-Desktop Electron application",

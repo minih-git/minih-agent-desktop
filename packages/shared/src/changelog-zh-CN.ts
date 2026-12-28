@@ -2,6 +2,14 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const zhCNEntries: ChangelogEntry[] = [
   {
+    version: "1.17.6",
+    date: "2026-12-28",
+    highlights: [
+      "主会话忙碌时，子会话主动回报与自动完成通知会合并送达，「立即发送」也使用同一批处理，不再为已经送达的回报反复唤醒主会话。",
+      "每份回报保留来源与原始结果。发送过程中到达的新回报留待下一批，重试会排除已取消的回报，待处理内容不会丢失。",
+    ],
+  },
+  {
     version: "1.17.5",
     date: "2026-12-28",
     highlights: [
