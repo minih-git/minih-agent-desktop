@@ -1,3 +1,4 @@
+import { withClaudeImageRequests } from "./claude-image-requests.js";
 import { transcriptCompat } from "./transcript-compat.js";
 /**
  * Provider/model wiring shared by the session runtime and its subagents.
@@ -940,7 +941,7 @@ export function createProviderModels(
   }, {
     ...operations,
     models: [model, ...(operations?.models ?? [])],
-    api: apiBindingForProviderModel(provider).adapter(),
+    api: withClaudeImageRequests(apiBindingForProviderModel(provider).adapter()),
   });
 }
 /** Build a pi-ai model collection for a trusted extension-owned agent. */

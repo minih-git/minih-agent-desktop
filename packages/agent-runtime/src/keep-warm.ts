@@ -17,6 +17,7 @@
  * then anyway.
  */
 
+import { withoutImageRepair } from "./image-request-policy.js";
 import { gzipSync, gunzipSync } from "node:zlib";
 import type { Api, AssistantMessageEventStream, Context, Model, SimpleStreamOptions, TranscriptContext } from "@earendil-works/pi-ai";
 import {
@@ -196,7 +197,7 @@ export async function runKeepWarmRequest(
   input: RunKeepWarmRequestInput,
 ): Promise<KeepWarmRequestOutcome> {
   const startedAt = Date.now();
-  const stream = input.stream(input.options);
+  const stream = input.stream(withoutImageRepair(input.options));
   let usage: KeepWarmUsage | undefined;
   let failure: { reason: "provider_error" | "aborted"; message?: string } | undefined;
   for await (const event of stream as AsyncIterable<{

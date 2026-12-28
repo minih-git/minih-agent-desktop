@@ -6099,6 +6099,7 @@ eleven-tool-round desktop paths are verified by
 
 | 验收 | 应用场景 |
 |---|---|
+| B / C / E / 品质 — Claude 多图历史续聊与单次尺寸恢复 | E2E-CLAUDE-many-image-history |
 | C / E / 品质 / 安全性 / 无障碍 — 工具图片内嵌与预览 | E2E-CHAT-tool-images-inline |
 | C / E / 品质 / 无障碍 — Agent 新建会话思考强度 | E2E-SESSION-create-thinking-setting |
 | C / E / F / 品质 — Agent 新建会话的模型、角色与侧栏角色气泡 | E2E-SESSION-create-picks-model-and-role |
@@ -11255,3 +11256,24 @@ host-created files. The full app's file-preview viewer is covered separately.
 - **验收**：A（数据安全）、F（持久化）
 - **里程碑**：Super Agent v2，切片 3
 - **状态**：已自动化。三天是参数，不是 sleep。
+
+#### E2E-CLAUDE-many-image-history：多图历史会话可以继续使用
+
+- **前提**：使用合成 PNG、实际模型绑定和 Anthropic 适配器，模拟 HTTP 响应；不使用真实模型、凭据或用户历史。
+- **步骤**：混合用户图片和工具图片，分别以 20、21、24、32 张图片进行纯文字续聊。
+  覆盖 3708×1782 与 2828×1970 的附件、恢复后的工具大图及其调用配对；复用前缀执行保活和摘要。
+  再验证非 Claude 模型、超过 8000 像素的图片、解码失败、资源上限以及取消。
+  模拟包含错误码字样的普通 400、Router 固定拒绝、结构化 `code` / `error_code`、
+  原生多图拒绝（含嵌套和短工具图片路径）、恢复后遇到 503 再遇到尺寸拒绝，以及出流后失败。
+- **预期**：省略长边超过 8000 像素的图片后，不超过 20 张时保持原样；超过 20 张时，
+  Claude 请求中的超限图片等比缩至长边 3000 像素，文字、顺序和工具配对不变。
+  仅在出流前明确拒绝尺寸且仍可缩图时，尝试一次 2000 像素恢复。保活只发一次，
+  瞬时重试不重置恢复次数，普通错误不变，已开始的回复不重放。原始对象与文件字节不变。
+  同一原图对象的成功缩图可复用，失败和取消不缓存。解码失败只省略对应图片并说明原因；
+  无法恢复的尺寸错误提示使用 `/compact` 或更小的图片。
+- **关联规格**：`03-runtime/02-agent-runtime.md` 的「Claude 多图请求」。
+- **验收**：B（模型）、C（聊天）、E（工具）、品质。
+- **里程碑**：维护。
+- **状态**：`packages/agent-runtime/src/claude-image-requests.test.ts` 覆盖离线请求边界；
+  同时验证图片准入、重试和保活。`bundle-assets.test.mjs` 验证根目录和 chunks 两种打包布局下的
+  Worker、WASM 与实际缩图，不替代真实服务商或安装版验收。

@@ -11805,6 +11805,7 @@ selection already in place shows it without waiting for another event.
 
 | Acceptance | Scenarios |
 |---|---|
+| B / C / E / Quality — Claude many-image history and one-shot dimensions repair | E2E-CLAUDE-many-image-history |
 | C / E / Quality / Security / Accessibility — Inline tool images and viewer | E2E-CHAT-tool-images-inline |
 | C / E / Quality / Accessibility — Agent-created session effort | E2E-SESSION-create-thinking-setting |
 | C / E / F / Quality — Agent-created session model, role and sidebar role tooltip | E2E-SESSION-create-picks-model-and-role |
@@ -22743,3 +22744,34 @@ disclosure. They do not introduce completion-prompt navigation or new turn-outco
 - **Acceptance:** A (data safety), F (persistence)
 - **Milestone:** Super Agent v2, slice 3
 - **Status:** Automated. The three days are a parameter, not a sleep.
+
+#### E2E-CLAUDE-many-image-history: Many-image history remains usable
+
+- **Preconditions**: Generated PNG fixtures, real provider binding/Anthropic
+  adapter and mock fetch; no real model, credential or user history.
+- **Steps**: Send 20, 21, 24 and 32 mixed user/tool-result images with a final
+  text-only continuation. Include the reported 3708x1782 and 2828x1970 images
+  once. Put an oversized image in a restored tool result and preserve its call
+  pair. Replay the same prefix with keep-warm and summary suffixes. Repeat with
+  non-Claude identity, >8000px omission, corrupt and resource-limited images,
+  cancellation, a generic 400 mentioning the error-code token, Router's exact
+  fixed rejection, structured code/error_code and native many-image errors,
+  including nested/short tool-result paths. Follow a dimensions repair with a
+  503 and another dimensions 400; fail after a start/tool event as well.
+- **Expected**: After >8000 omission, <=20 images stay unchanged; >20 Claude
+  images fit 3000px proportionally and retain order/text/tool pairing. Only a
+  precise pre-stream dimensions 400 with shrinkable images gets one 2000px
+  repair. Keep-warm sends once; transient retries cannot restart image repair.
+  Generic errors remain unchanged; started streams never replay. Original
+  objects/bytes remain unchanged. Successful weak-cache results avoid repeated
+  decoding for live prefix objects; failed/aborted work does not cache. Decoder
+  failure omits only the unsafe image with an explanatory request notice;
+  terminal dimensions errors safely recommend `/compact` or smaller images.
+- **Specs linked**: `03-runtime/02-agent-runtime.md`, Claude many-image requests.
+- **Acceptance**: B (models), C (chat), E (tools), Quality.
+- **Milestone**: Maintenance.
+- **Status**: Offline request-boundary integration coverage in
+  `packages/agent-runtime/src/claude-image-requests.test.ts`; existing admission,
+  provider retry and keep-warm suites remain required. Packaged worker/WASM
+  lookup and actual resizing are covered by `bundle-assets.test.mjs` for root
+  and chunks layouts. No live provider or installed-app validation is claimed.
