@@ -2,6 +2,14 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const enEntries: ChangelogEntry[] = [
   {
+    version: "1.17.5",
+    date: "2026-12-28",
+    highlights: [
+      "Claude conversations with more than 20 images now resize oversized user and tool images in the outgoing request, including older history when you continue with text. Original attachments and displayed images stay unchanged.",
+      "A precise image-size rejection can recover once with smaller request images. Ordinary errors and started replies are not replayed, background cache warming never retries, and unrecoverable size errors suggest compacting the conversation or using smaller images.",
+    ],
+  },
+  {
     version: "1.17.4",
     date: "2026-12-17",
     highlights: [

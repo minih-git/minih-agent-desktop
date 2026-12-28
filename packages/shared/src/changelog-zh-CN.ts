@@ -2,6 +2,14 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const zhCNEntries: ChangelogEntry[] = [
   {
+    version: "1.17.5",
+    date: "2026-12-28",
+    highlights: [
+      "Claude 会话累计超过 20 张图片时，会在发送请求前缩小超限的用户图片与工具图片；纯文字续聊也会处理旧历史中的图片，原始附件和显示图片保持不变。",
+      "明确的图片尺寸拒绝可用更小的请求图片自动恢复一次；普通错误和已开始的回复不会重放，后台缓存保活也不会重试。无法恢复时会提示压缩会话或使用更小的图片。",
+    ],
+  },
+  {
     version: "1.17.4",
     date: "2026-12-17",
     highlights: [
