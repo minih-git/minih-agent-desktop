@@ -25,7 +25,8 @@ class FakeHost implements RuntimeHostLink {
       case "session.get":
         return { session: { ...this.session, id: params.id, messages: this.messages.get(String(params.id)) ?? [] } } as T;
       case "session.collaboration.message":
-        return { message: this.collaborationMessage } as T;
+        return { message: this.collaborationMessage && { ...this.collaborationMessage,
+          ...(params.prepareBatch && this.claimedContent ? { content: this.claimedContent } : {}) } } as T;
       case "session.beginTurn":
         this.turnCounter += 1;
         return { turnId: `turn-${this.turnCounter}`, sessionMessageContent: this.claimedContent } as T;
@@ -385,6 +386,22 @@ describe("RuntimeService prompt lifecycle", () => {
     expect(await service.steer({ sessionId: "s1", turnId: "turn-1", content: "also", principal: owner })).toEqual({ accepted: true });
     expect(sidecar.calls.at(-1)?.params).toMatchObject({ expectedTurnId: "turn-1", content: "also" });
     expect(await service.steer({ sessionId: "s1", turnId: "turn-9", content: "no", principal: owner })).toEqual({ accepted: false });
+  });
+
+  it("freezes the Host batch before steering and sends that exact body and primary origin", async () => {
+    const { host, sidecar, service } = build();
+    await service.prompt({ sessionId: "s1", content: "review", effectivePermissionMode: "ask", principal: owner });
+    host.collaborationMessage = { id: "a", sourceSessionId: "worker-a", sourceTitle: "A", targetSessionId: "s1",
+      kind: "completion", content: "old primary", status: "queued", replyToMessageId: "task-a" };
+    host.claimedContent = JSON.stringify({ result: "primary-unique", completions: [{
+      origin: { messageId: "b", sourceSessionId: "worker-b" }, content: "companion-unique",
+    }] });
+    expect(await service.steer({ sessionId: "s1", turnId: "turn-1", content: "untrusted", sessionMessageId: "a", principal: owner })).toEqual({ accepted: true });
+    expect(host.calls.filter((call) => call.method === "session.collaboration.message").at(-1)?.params).toEqual({ messageId: "a", prepareBatch: true });
+    const request = sidecar.calls.at(-1)?.params;
+    expect(request?.content).toBe(host.claimedContent);
+    expect(request?.message).toMatchObject({ content: host.claimedContent,
+      sessionMessage: { messageId: "a", sourceSessionId: "worker-a", targetSessionId: "s1" } });
   });
 
   it("refuses native Pi sessions and attachments the headless runtime cannot serve", async () => {

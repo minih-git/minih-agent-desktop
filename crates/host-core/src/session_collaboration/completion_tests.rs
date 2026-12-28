@@ -71,7 +71,8 @@ fn a_completion_turn_atomically_takes_the_buffer_without_hiding_distinct_results
         receipts(&db, &parent).is_empty(),
         "one wake must claim the accumulated inbox"
     );
-    let primary = get(&db, &pending[0].id).unwrap().unwrap();
+    let mut primary = get(&db, &pending[0].id).unwrap().unwrap();
+    primary.content = completion::prepared_content(&db, &primary).unwrap();
     let body: Value = serde_json::from_str(&primary.content).unwrap();
     assert_eq!(body["completions"].as_array().unwrap().len(), 4);
     assert_eq!(
@@ -91,6 +92,28 @@ fn a_completion_turn_atomically_takes_the_buffer_without_hiding_distinct_results
     for receipt in &pending {
         assert_eq!(get(&db, &receipt.id).unwrap().unwrap().status, "completed");
     }
+}
+
+#[test]
+fn send_now_claims_the_whole_completion_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("pi.sqlite")).unwrap();
+    let parent = session(&db, "Parent");
+    let a = session(&db, "A");
+    let b = session(&db, "B");
+    let first = completed(&db, &parent, &a, "a", "result-a");
+    let second = completed(&db, &parent, &b, "b", "result-b");
+    let turn = sessions::begin_turn(&db, &parent, None, None, "owner").unwrap();
+    let content = completion::prepare(&db, &first).unwrap();
+    settlement::claim_steered(&db, &first.id, &parent, &turn).unwrap();
+    assert!(
+        content.contains("result-b"),
+        "send-now must carry the companion body"
+    );
+    assert!(!repository::pending_dispatch(&db)
+        .unwrap()
+        .iter()
+        .any(|m| m.id == second.id));
 }
 
 fn completed(db: &Database, parent: &str, worker: &str, key: &str, result: &str) -> Message {
@@ -126,7 +149,8 @@ fn buffering_preserves_sources_and_isolates_plugin_ceiling_and_ordinary_work() {
         .unwrap();
     let ordinary = send(&db, &worker, &parent, "explicit task");
     let turn = begin_turn(&db, &parent, &a.id, None, None, "owner").unwrap();
-    let primary = get(&db, &a.id).unwrap().unwrap();
+    let mut primary = get(&db, &a.id).unwrap().unwrap();
+    primary.content = completion::prepared_content(&db, &primary).unwrap();
     let body: Value = serde_json::from_str(&primary.content).unwrap();
     let entries = body["completions"].as_array().unwrap();
     assert_eq!(entries.len(), 1);
@@ -241,7 +265,8 @@ fn batches_bound_rows_and_serialized_bytes_and_leave_overflow_pending() {
             ids.push(completed(&db, &parent, &worker, &format!("work-{n}"), &result).id);
         }
         begin_turn(&db, &parent, &ids[0], None, None, "owner").unwrap();
-        let primary = get(&db, &ids[0]).unwrap().unwrap();
+        let mut primary = get(&db, &ids[0]).unwrap().unwrap();
+        primary.content = completion::prepared_content(&db, &primary).unwrap();
         let body: Value = serde_json::from_str(&primary.content).unwrap();
         let size = 1 + body["completions"].as_array().unwrap().len();
         assert!(primary.content.len() <= completion::MAX_BATCH_BYTES);

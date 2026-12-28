@@ -26,6 +26,7 @@ pub(crate) mod repository;
 mod restart;
 mod settlement;
 pub mod task_api;
+pub(crate) use completion::prepared_content as delivery_content;
 pub use provenance::{prepare_append, validate_replacement};
 pub use repository::{get, Message};
 pub use settlement::{begin_turn, recover, settle_turn};
@@ -465,7 +466,17 @@ pub fn handle(db: &Database, method: &str, input: &Value) -> Result<Value> {
             Ok(json!({"message":message}))
         }
         "session.collaboration.message" => {
-            Ok(json!({"message":get(db,string(input,"messageId",256)?)?}))
+            let tx = db.conn().unchecked_transaction()?;
+            let mut message = get(db, string(input, "messageId", 256)?)?;
+            let batchable = message.as_ref().is_some_and(completion::is_report);
+            if input.get("prepareBatch").and_then(Value::as_bool) == Some(true) {
+                if let Some(message) = message.as_mut() {
+                    completion::prepare(db, message)?;
+                    message.content = completion::prepared_content(db, message)?;
+                }
+            }
+            tx.commit()?;
+            Ok(json!({"message":message,"batchable":batchable}))
         }
         "session.collaboration.status" => {
             projections::summary(db, string(input, "sessionId", 256)?)
@@ -488,6 +499,7 @@ pub fn handle(db: &Database, method: &str, input: &Value) -> Result<Value> {
             if let Some(message) = get(db, id)?.filter(|message| message.status == "failed") {
                 settlement::callback(db, &message)?;
             }
+            completion::cleanup(db)?;
             tx.commit()?;
             Ok(json!({"ok":true}))
         }
@@ -546,6 +558,8 @@ pub fn handle(db: &Database, method: &str, input: &Value) -> Result<Value> {
     }
 }
 
+#[cfg(test)]
+mod batch_tests;
 #[cfg(test)]
 mod completion_tests;
 

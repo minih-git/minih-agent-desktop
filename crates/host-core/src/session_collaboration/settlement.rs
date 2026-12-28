@@ -44,6 +44,7 @@ pub fn begin_turn(
         ));
     }
     super::permissions::check_target(db, session_id, &message.permission_ceiling)?;
+    super::completion::prepare(db, &message)?;
     let turn = sessions::begin_turn(db, session_id, provider, model, origin)?;
     let claimed = db.conn().execute("UPDATE session_collaboration_messages SET status='running',turn_id=?2,updated_at=?3 WHERE id=?1 AND status='queued'",
         params![message_id,turn,now_ms()])?;
@@ -200,6 +201,12 @@ pub(super) fn claim_steered(
             ))
         };
     }
+    super::permissions::check_target(db, session_id, &message.permission_ceiling)?;
+    // Legacy adapters sent only the primary. Never scan new companions after
+    // acceptance unless the adapter froze a batch before sending it.
+    if super::completion::has_snapshot(db, message_id)? {
+        super::completion::claim_buffer(db, &message, turn_id)?;
+    }
     let status = if message.kind == "completion" {
         "completed"
     } else {
@@ -233,6 +240,7 @@ pub(super) fn claim_steered(
 /// delivery never got a turn of its own, so this is the only place its outcome
 /// is recorded — and the only place its receipt is written.
 pub fn settle_turn(db: &Database, turn_id: &str) -> Result<Option<Message>> {
+    super::completion::cleanup(db)?;
     let original = db
         .conn()
         .prepare_cached(&format!("{} WHERE turn_id=?1", repository::SELECT))?
@@ -365,6 +373,7 @@ pub(super) fn cancel(db: &Database, input: &Value) -> Result<Value> {
         }
     }
     tx.commit()?;
+    super::completion::cleanup(db)?;
     Ok(
         json!({"sessionId":id,"cancelled":true,"sessionRetained":true,
         "messageIds":message_ids,"runningTurnIds":turn_ids}),
@@ -430,6 +439,7 @@ pub fn recover(db: &Database) -> Result<()> {
     for (id, _seq) in &interrupted {
         super::notices::delivery_interrupted(&tx, id)?;
     }
+    super::completion::cleanup(db)?;
     tx.commit()?;
     Ok(())
 }

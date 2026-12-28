@@ -14318,6 +14318,52 @@ describe("DesktopAgentRuntime keep-warm (ADR 0339)", () => {
     }
   });
 
+  it("frames a Host-resolved steering batch once at the actual model boundary", async () => {
+    const runtime = createRuntime();
+    const internals = runtime as unknown as Internals;
+    const requests: AgentMessage[][] = [];
+    let release!: () => void;
+    let ready!: () => void;
+    const started = new Promise<void>((resolve) => { ready = resolve; });
+    internals.models.streamSimple = (_model: unknown, context: { messages: AgentMessage[] }) => {
+      requests.push([...context.messages]);
+      const stream = createAssistantMessageEventStream();
+      const finish = () => {
+        const message = assistantMessage({ content: [{ type: "text", text: "Acknowledged." }] }) as AssistantMessage;
+        stream.push({ type: "start", partial: message });
+        stream.push({ type: "done", reason: "stop", message });
+        stream.end(message);
+      };
+      if (requests.length === 1) { release = finish; ready(); }
+      else { queueMicrotask(finish); }
+      return stream;
+    };
+    const origin: SessionMessageOrigin = {
+      messageId: "receipt-primary", sourceSessionId: "worker-a", sourceTitle: "Worker A",
+      targetSessionId: "parent", kind: "completion",
+    };
+    const content = JSON.stringify({ result: "primary-unique", completions: [{
+      origin: { ...origin, messageId: "receipt-companion", sourceSessionId: "worker-b" },
+      content: "companion-unique",
+    }] });
+    const running = runtime.prompt("Start the review.", "user-1", "batch-turn");
+    try {
+      await started;
+      runtime.steer({ text: content }, "batch-turn", {
+        id: "batch-user", role: "user", content, sessionMessage: origin,
+        steering: true, createdAt: new Date(NOW_MS).toISOString(),
+      });
+      release();
+      await running;
+      const text = JSON.stringify(requests.at(-1));
+      for (const marker of ["primary-unique", "companion-unique", "worker-a", "worker-b", "receipt-primary", "receipt-companion"]) {
+        expect(text.split(marker).length - 1, marker).toBe(1);
+      }
+      expect(text.split("[Session communication —").length - 1).toBe(1);
+      expect(text).toContain("not by the user");
+    } finally { await runtime.dispose(); }
+  });
+
   it("stores a steering message in the shape a rebuild produces", async () => {
     // A steering message never reaches pi's prompt normalization, so before this
     // fix it was stored as a bare string while a rebuild produced a text block

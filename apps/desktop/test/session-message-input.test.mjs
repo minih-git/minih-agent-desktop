@@ -125,6 +125,41 @@ for (const claimedContent of [undefined, JSON.stringify({ result: "ipc-primary-u
   assert.equal(released, true);
 });
 
+test("steering IPC prepares the Host batch and ignores caller-forged provenance", async () => {
+  for (const collaboration of [true, false]) {
+    const handlers = new Map();
+    const calls = [];
+    const sent = [];
+    const batch = JSON.stringify({ result: "primary-unique", completions: [{
+      origin: { messageId: "b", sourceSessionId: "worker-b" }, content: "companion-unique",
+    }] });
+    registerAgentIpc({
+      registrar: { handle: (channel, handler) => handlers.set(channel, handler) },
+      getHost: () => ({ call: async (method, params) => {
+        calls.push({ method, params });
+        if (method === "session.get") return { session: { messages: [] } };
+        if (method === "session.collaboration.message") return { message: { ...message, content: batch } };
+        assert.fail(`unexpected RPC ${method}`);
+      } }),
+      getSidecar: () => ({ call: async (method, params) => {
+        if (method === "agent.steeringContext") return { supportsVision: false };
+        assert.equal(method, "agent.steer");
+        sent.push(params);
+        return { accepted: true };
+      } }),
+      getAgentHostBridge: () => null, isTurnDispatchable: () => true,
+      dataDir: "/unused-with-no-attachments", activeTurns: new Map(), completionNoticeTurns: new Set(),
+    });
+    await handlers.get(IPC.invoke.agentSteer)({ sessionId: "target", expectedTurnId: "live", content: "caller text",
+      sessionMessage: { ...origin, sourceSessionId: "forged" },
+      ...(collaboration ? { sessionMessageId: message.id } : {}) });
+    assert.equal(sent[0].content, collaboration ? batch : "caller text");
+    assert.deepEqual(sent[0].message.sessionMessage, collaboration ? origin : undefined);
+    assert.deepEqual(calls.filter((call) => call.method === "session.collaboration.message"),
+      collaboration ? [{ method: "session.collaboration.message", params: { messageId: message.id, prepareBatch: true } }] : []);
+  }
+});
+
 test("abort waits for prompt admission before dispatching to the sidecar", async () => {
   const handlers = new Map();
   const calls = [];

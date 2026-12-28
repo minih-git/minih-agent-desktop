@@ -39,7 +39,8 @@ pub fn prepare_append(
                 .unwrap_or_default();
             if let Some(carried) = repository::get(db, claimed_id)? {
                 if carried.target_session_id == session_id
-                    && carried.content == message.content
+                    && (carried.content == message.content
+                        || super::completion::prepared_content(db, &carried)? == message.content)
                     && !message
                         .attachments
                         .as_ref()
@@ -67,7 +68,7 @@ pub fn prepare_append(
                 return Ok(message);
             }
             if delivery.target_session_id != session_id
-                || delivery.content != message.content
+                || super::completion::prepared_content(db, &delivery)? != message.content
                 || message
                     .attachments
                     .as_ref()

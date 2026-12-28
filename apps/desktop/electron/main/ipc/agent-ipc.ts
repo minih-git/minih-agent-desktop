@@ -201,7 +201,7 @@ export function registerAgentIpc({
       ? await resolveSessionMessageInput(host, {
           sessionId: req.sessionId,
           sessionMessageId: req.sessionMessageId,
-        })
+        }, true)
       : undefined;
     const message: UiMessage = {
       id: durableUserMessageId(req.messageId, session.session?.messages ?? []),

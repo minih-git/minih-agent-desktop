@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Host, resolveHostBinary } from "./e2e/host.mjs";
 import { formatSessionMessage } from "../packages/shared/dist/index.js";
+import { resolveSessionMessageInput } from "../packages/host-runtime/dist/session-message-input.js";
 
 const dir = mkdtempSync(join(process.env.PI_SCRATCH_DIR ?? tmpdir(), "completion-buffer-"));
 const host = new Host(resolveHostBinary(), dir, { quiet: true });
@@ -92,6 +93,58 @@ try {
   await host.call("session.collaboration.settle", { turnId: turn.turnId });
   assert.equal((await host.call("session.collaboration.pending", { sessionId: parent })).messages.length, 0);
   console.log("PASS E2E-SESSION-busy-parent-batches-completion-results: 5 identities, one claim, errors and original results retained");
+
+  async function explicitReport(key) {
+    const child = await session(`Reporter ${key}`);
+    const { message: task } = await host.call("session.collaboration.send", {
+      sourceSessionId: parent, sessionId: child, kind: "task", pluginId: "pi.session-orchestrator",
+      content: `work ${key}`, idempotencyKey: `work-${key}`, notifyOnCompletion: true,
+    });
+    const childTurn = await host.call("session.beginTurn", { sessionId: child, origin: "owner", sessionMessageId: task.id });
+    const args = { sourceSessionId: child, sourceTurnId: childTurn.turnId, sessionId: parent,
+      kind: "message", pluginId: "pi.session-orchestrator", content: `explicit-${key}-unique`,
+      idempotencyKey: `report-${key}`, notifyOnCompletion: false };
+    return { ...(await host.call("session.collaboration.send", args)).message, args };
+  }
+  for (const appendFirst of [false, true]) {
+    const live = await host.call("session.beginTurn", { sessionId: parent, origin: "owner" });
+    const a = await explicitReport(`a-${appendFirst}`);
+    const b = await explicitReport(`b-${appendFirst}`);
+    const frozen = await resolveSessionMessageInput(host, { sessionId: parent, sessionMessageId: a.id }, true);
+    const late = await explicitReport(`late-${appendFirst}`);
+    const input = formatSessionMessage(frozen.content, frozen.origin);
+    for (const marker of [a.content, b.content, a.sourceSessionId, b.sourceSessionId]) {
+      assert.equal(input.split(marker).length - 1, 1);
+    }
+    assert.ok(!input.includes(late.content));
+    const row = { ...userMessage(frozen.content), steering: true, sessionMessage: frozen.origin };
+    const claim = () => host.call("session.collaboration.steered", { messageId: a.id, sessionId: parent, turnId: live.turnId });
+    if (appendFirst) await host.call("session.appendMessage", { sessionId: parent, turnId: live.turnId, message: row });
+    await claim();
+    await claim();
+    if (!appendFirst) await host.call("session.appendMessage", { sessionId: parent, turnId: live.turnId, message: row });
+    assert.equal((await host.call("session.collaboration.result", { sessionId: parent, messageId: a.id })).message.content, a.content);
+    assert.equal((await host.call("session.collaboration.send", a.args)).message.id, a.id);
+    const pending = (await host.call("session.collaboration.pendingDispatch", {})).messages;
+    assert.ok(!pending.some((m) => m.id === b.id));
+    assert.ok(pending.some((m) => m.id === late.id));
+    await host.call("session.endTurn", { turnId: live.turnId, status: "completed", createNotification: false });
+    await host.call("session.collaboration.settle", { turnId: live.turnId });
+    // A refused A+B attempt, followed by cancellation of B and arrival of C,
+    // must refresh before the automatic turn rather than reuse stale bytes.
+    const d = await explicitReport(`refused-${appendFirst}`);
+    const refused = await resolveSessionMessageInput(host, { sessionId: parent, sessionMessageId: late.id }, true);
+    assert.ok(refused.content.includes(d.content));
+    await host.call("session.collaboration.cancel", { sessionId: parent, messageId: d.id });
+    const c = await explicitReport(`new-${appendFirst}`);
+    const automatic = await host.call("session.beginTurn", { sessionId: parent, sessionMessageId: late.id, origin: "owner" });
+    assert.ok(automatic.sessionMessageContent.includes(c.content));
+    assert.ok(!automatic.sessionMessageContent.includes(d.content));
+    await host.call("session.appendMessage", { sessionId: parent, turnId: automatic.turnId, message: userMessage(automatic.sessionMessageContent) });
+    await host.call("session.endTurn", { turnId: automatic.turnId, status: "completed", createNotification: false });
+    await host.call("session.collaboration.settle", { turnId: automatic.turnId });
+  }
+  console.log("PASS E2E-SESSION-send-now-batches-reports: sources once, both append orders, late arrivals, original reads and refused-batch refresh");
 } finally {
   await host.stop();
   rmSync(dir, { recursive: true, force: true });
