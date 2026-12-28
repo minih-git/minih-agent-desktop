@@ -1,3 +1,4 @@
+import { withImageRequestState } from "./image-request-policy.js";
 import {
   createAssistantMessageEventStream,
   type Api,
@@ -505,6 +506,8 @@ export function createProviderRetryStream(
   // Keep the context in the signature: it prevents callers from accidentally
   // building a retry stream around a different request than the provider call.
   void context;
+  // Share image repair ownership across every transient attempt of this request.
+  options = withImageRequestState(options);
   const outer = createAssistantMessageEventStream();
   const sleep = controller.sleep ?? delayWithAbort;
 

@@ -2,9 +2,11 @@ import { once } from "node:events";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { deflateSync } from "node:zlib";
 import { Worker } from "node:worker_threads";
 import { expect, it } from "vitest";
+import { build } from "esbuild";
 import { bundleAgentRuntime } from "./bundle.mjs";
 
 function crc32(bytes) {
@@ -28,15 +30,15 @@ function pngChunk(type, data) {
   return Buffer.concat([length, body, checksum]);
 }
 
-function onePixelPng() {
+function fixturePng(width = 1, height = 1) {
   const header = Buffer.alloc(13);
-  header.writeUInt32BE(1, 0);
-  header.writeUInt32BE(1, 4);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
   header.set([8, 6, 0, 0, 0], 8);
   return Buffer.concat([
     Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
     pngChunk("IHDR", header),
-    pngChunk("IDAT", deflateSync(Buffer.from([0, 255, 0, 0, 255]))),
+    pngChunk("IDAT", deflateSync(Buffer.alloc((width * 4 + 1) * height))),
     pngChunk("IEND", Buffer.alloc(0)),
   ]);
 }
@@ -55,7 +57,7 @@ it("bundles a runnable image-resize worker and its Photon WASM asset", async () 
     const worker = new Worker(workerPath);
     try {
       const responsePromise = once(worker, "message");
-      const inputBytes = new Uint8Array(onePixelPng());
+      const inputBytes = new Uint8Array(fixturePng());
       worker.postMessage(
         {
           inputBytes,
@@ -72,7 +74,23 @@ it("bundles a runnable image-resize worker and its Photon WASM asset", async () 
     } finally {
       await worker.terminate();
     }
+    // Exercise the production request-side wrapper with bundled path resolution,
+    // not just a hand-built worker message. Both esbuild output layouts are valid.
+    for (const directory of [bundle, join(bundle, "chunks")]) {
+      const probe = join(directory, "request-image-probe.mjs");
+      await build({
+        entryPoints: [fileURLToPath(new URL("../src/request-image-resize.ts", import.meta.url))],
+        bundle: true, platform: "node", format: "esm", minify: true,
+        outfile: probe, define: { PI_BUNDLED_NODE: "true" },
+      });
+      const { resizeRequestImage } = await import(pathToFileURL(probe).href);
+      const result = await resizeRequestImage({ type: "image", data: fixturePng(3708, 20).toString("base64"), mimeType: "image/png" }, 3000);
+      expect(result?.mimeType).toBe("image/png");
+      const output = Buffer.from(result.data, "base64");
+      expect(output.readUInt32BE(16)).toBe(3000);
+      expect(output.readUInt32BE(20)).toBe(16);
+    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }
-});
+}, 30_000);

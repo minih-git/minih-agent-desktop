@@ -2578,6 +2578,44 @@ See ADR `sidecar-idle-runtime-reclaim`.
   original persisted values and image placement. The 10 MB/30 MB byte budgets and
   session-root confinement remain unchanged.
 
+### Claude many-image requests
+
+The final provider adapter projection recognizes Claude by the actual model ID,
+including gateway-qualified IDs, not by the Anthropic wire protocol alone. After
+the existing >8000px omission, requests containing more than 20 user/tool-result
+images proportionally resize known over-limit images to a 3000px longest edge.
+The count includes restored history even when the newest prompt is text-only.
+Non-Claude models and <=20-image requests retain their existing admission rules.
+Only request copies change: original attachment bytes, visible history, text,
+image order and tool-call/result pairing remain unchanged.
+
+The shared parent/delegate/one-shot adapter also covers keep-warm and
+`previous_on_switch` prefix replay. Successful results use an object-weak cache
+with at most two sizes per live image and source-data/MIME validation; failures
+and cancellation do not create cache entries. Photon uses the existing packaged
+worker/WASM, one decode at a time, a 30-second worker limit, a 10 MiB source-byte
+limit and a 16-million-pixel decode limit. Cancellation terminates the worker
+and prevents sending the request. Failed or resource-limited resizing replaces
+only that image with a safe omission notice asking the model to inform the user;
+it never forwards decoder errors, paths, image data or credentials.
+
+A pre-stream HTTP 400 may recover once at a 2000px longest edge only when a
+remaining image can shrink and the rejection has an exact structured
+`image_dimensions_too_large` code/error_code, the Router's fixed dimensions
+message, or a recognized native many-image dimensions sentence (including
+nested tool-result and short image paths; pixel limits must be positive integers).
+An arbitrary occurrence of the token in other error text does not qualify.
+The repair state belongs to the logical request: outer transient retries keep
+the 2000px projection and cannot restart the dimensions repair budget. No repair
+runs after any response event has escaped. Keep-warm carries an internal,
+non-serializable no-repair policy and sends at most one request. Terminal known
+dimensions failures give a safe `/compact`/smaller-image hint; ordinary 400s and
+the global retry policy are otherwise unchanged.
+
+Reference: [Anthropic vision limits](https://platform.claude.com/docs/en/build-with-claude/vision).
+3000px is the proactive many-image bound; 2000px handles older upstream limits
+only after an explicit rejection, without reducing every Claude image by default.
+
 ## Session cache keep-warm (ADR 0339)
 
 A provider's prompt cache lives about an hour and its hit rate decays the whole
